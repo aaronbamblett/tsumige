@@ -299,6 +299,185 @@ abstract class _$AdultFilter extends $Notifier<keys.AdultFilter> {
   }
 }
 
+/// Installed filter, stored by enum name (`all`, `installed`, `notInstalled`).
+
+@ProviderFor(InstalledFilterPref)
+final installedFilterPrefProvider = InstalledFilterPrefProvider._();
+
+/// Installed filter, stored by enum name (`all`, `installed`, `notInstalled`).
+final class InstalledFilterPrefProvider
+    extends $NotifierProvider<InstalledFilterPref, keys.InstalledFilter> {
+  /// Installed filter, stored by enum name (`all`, `installed`, `notInstalled`).
+  InstalledFilterPrefProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'installedFilterPrefProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$installedFilterPrefHash();
+
+  @$internal
+  @override
+  InstalledFilterPref create() => InstalledFilterPref();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(keys.InstalledFilter value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<keys.InstalledFilter>(value),
+    );
+  }
+}
+
+String _$installedFilterPrefHash() =>
+    r'811bd3f898e13d40e54b92bc4e7357caaf7c2366';
+
+/// Installed filter, stored by enum name (`all`, `installed`, `notInstalled`).
+
+abstract class _$InstalledFilterPref extends $Notifier<keys.InstalledFilter> {
+  keys.InstalledFilter build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<keys.InstalledFilter, keys.InstalledFilter>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<keys.InstalledFilter, keys.InstalledFilter>,
+              keys.InstalledFilter,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}
+
+/// Play statuses included in the library filter (any-of). Empty means no
+/// include filter. Keys are `none`, `playing`, `finished`, `stalled`, `dropped`.
+
+@ProviderFor(StatusInclude)
+final statusIncludeProvider = StatusIncludeProvider._();
+
+/// Play statuses included in the library filter (any-of). Empty means no
+/// include filter. Keys are `none`, `playing`, `finished`, `stalled`, `dropped`.
+final class StatusIncludeProvider
+    extends $NotifierProvider<StatusInclude, List<String>> {
+  /// Play statuses included in the library filter (any-of). Empty means no
+  /// include filter. Keys are `none`, `playing`, `finished`, `stalled`, `dropped`.
+  StatusIncludeProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'statusIncludeProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$statusIncludeHash();
+
+  @$internal
+  @override
+  StatusInclude create() => StatusInclude();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(List<String> value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<List<String>>(value),
+    );
+  }
+}
+
+String _$statusIncludeHash() => r'606c813b8f2b2cde8373b88372b685d495c56035';
+
+/// Play statuses included in the library filter (any-of). Empty means no
+/// include filter. Keys are `none`, `playing`, `finished`, `stalled`, `dropped`.
+
+abstract class _$StatusInclude extends $Notifier<List<String>> {
+  List<String> build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<List<String>, List<String>>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<List<String>, List<String>>,
+              List<String>,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}
+
+/// Play statuses excluded from the library filter (exclude wins over include).
+
+@ProviderFor(StatusExclude)
+final statusExcludeProvider = StatusExcludeProvider._();
+
+/// Play statuses excluded from the library filter (exclude wins over include).
+final class StatusExcludeProvider
+    extends $NotifierProvider<StatusExclude, List<String>> {
+  /// Play statuses excluded from the library filter (exclude wins over include).
+  StatusExcludeProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'statusExcludeProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$statusExcludeHash();
+
+  @$internal
+  @override
+  StatusExclude create() => StatusExclude();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(List<String> value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<List<String>>(value),
+    );
+  }
+}
+
+String _$statusExcludeHash() => r'8b920dc7c49ddec3af7c9541bcaa48aeef62bdb7';
+
+/// Play statuses excluded from the library filter (exclude wins over include).
+
+abstract class _$StatusExclude extends $Notifier<List<String>> {
+  List<String> build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<List<String>, List<String>>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<List<String>, List<String>>,
+              List<String>,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}
+
 /// Tags the library is filtered to; a game matches when it carries any of
 /// them. Empty means no include filter.
 

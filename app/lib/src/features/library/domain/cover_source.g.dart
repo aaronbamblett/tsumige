@@ -409,4 +409,4 @@ final class VisibleTilesProvider
   }
 }
 
-String _$visibleTilesHash() => r'3322a4142f933a7544c185a99fcb525c2853803a';
+String _$visibleTilesHash() => r'b3a2f266186a7e3384492ed6392bee5f501035a0';

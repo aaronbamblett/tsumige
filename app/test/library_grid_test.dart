@@ -339,7 +339,8 @@ void main() {
     final viewportTop = gridViewportRect(tester).top;
     final top = (viewportTop - LibraryGrid.topInset).round();
     final bottom = viewportTop.round() - 1;
-    final left = grid.left.round();
+    // Inset past LinuxWindowFrame's 2 px window outline border on the left edge.
+    final left = grid.left.round() + 4;
     final right = track.left.round();
     expect(bottom - top, greaterThanOrEqualTo(8));
     int pixelAt(int x, int y) => bytes.getUint32((y * image.width + x) * 4);

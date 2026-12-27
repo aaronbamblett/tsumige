@@ -152,6 +152,11 @@ class InfoTab extends ConsumerWidget {
           label: 'Played',
           child: Text(seconds > 0 ? formatPlaytime(seconds) : 'Never'),
         ),
+        if (game.playStatus != null)
+          DetailFact(
+            label: 'Status',
+            child: Text(game.playStatus!.label),
+          ),
       ],
     );
   }

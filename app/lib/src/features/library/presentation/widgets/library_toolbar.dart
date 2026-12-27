@@ -43,6 +43,28 @@ const Map<keys.AdultFilter, String> adultFilterLabels = {
   keys.AdultFilter.only: 'Adult only',
 };
 
+const Map<keys.InstalledFilter, String> installedFilterLabels = {
+  keys.InstalledFilter.all: 'All',
+  keys.InstalledFilter.installed: 'Installed',
+  keys.InstalledFilter.notInstalled: 'Not installed',
+};
+
+const List<({String key, String rowLabel, String chipLabel})> statusFilterRows =
+    [
+      (key: keys.statusFilterNone, rowLabel: 'None', chipLabel: 'No status'),
+      (key: 'playing', rowLabel: 'Playing', chipLabel: 'Playing'),
+      (key: 'finished', rowLabel: 'Finished', chipLabel: 'Finished'),
+      (key: 'stalled', rowLabel: 'Stalled', chipLabel: 'Stalled'),
+      (key: 'dropped', rowLabel: 'Dropped', chipLabel: 'Dropped'),
+    ];
+
+String _statusChipLabel(String key) {
+  for (final row in statusFilterRows) {
+    if (row.key == key) return row.chipLabel;
+  }
+  return key;
+}
+
 const double _kControlHeight = 40;
 const double _kGap = 10;
 const double _kSegmentsWidth = 170;
@@ -757,6 +779,9 @@ class _FilterButtonState extends ConsumerState<_FilterButton> {
       ref.watch(tagExcludeProvider),
       ref.watch(adultFilterProvider),
       ref.watch(developerFilterProvider),
+      installed: ref.watch(installedFilterPrefProvider),
+      includeStatuses: ref.watch(statusIncludeProvider),
+      excludeStatuses: ref.watch(statusExcludeProvider),
     );
     return CompositedTransformTarget(
       link: _link,
@@ -829,23 +854,32 @@ class _FilterButtonState extends ConsumerState<_FilterButton> {
   }
 }
 
-/// Number of filters in use: each included and excluded tag, a non-All adult
-/// setting and a developer.
+/// Number of filters in use: each included and excluded tag/status, non-All
+/// adult or installed setting, and a developer.
 int activeFilterCount(
   List<String> includeTags,
   List<String> excludeTags,
   keys.AdultFilter adult,
-  Developer? developer,
-) =>
+  Developer? developer, {
+  keys.InstalledFilter installed = keys.InstalledFilter.all,
+  List<String> includeStatuses = const [],
+  List<String> excludeStatuses = const [],
+}) =>
     includeTags.length +
     excludeTags.length +
     (adult != keys.AdultFilter.all ? 1 : 0) +
+    (installed != keys.InstalledFilter.all ? 1 : 0) +
+    includeStatuses.length +
+    excludeStatuses.length +
     (developer != null ? 1 : 0);
 
 void clearAllFilters(WidgetRef ref) {
   ref.read(tagIncludeProvider.notifier).set(const []);
   ref.read(tagExcludeProvider.notifier).set(const []);
   ref.read(adultFilterProvider.notifier).set(keys.AdultFilter.all);
+  ref.read(installedFilterPrefProvider.notifier).set(keys.InstalledFilter.all);
+  ref.read(statusIncludeProvider.notifier).set(const []);
+  ref.read(statusExcludeProvider.notifier).set(const []);
   ref.read(developerFilterProvider.notifier).set(null);
 }
 
@@ -857,10 +891,16 @@ class ActiveFilterChips extends ConsumerWidget {
     final includeTags = ref.watch(tagIncludeProvider);
     final excludeTags = ref.watch(tagExcludeProvider);
     final adult = ref.watch(adultFilterProvider);
+    final installed = ref.watch(installedFilterPrefProvider);
+    final includeStatuses = ref.watch(statusIncludeProvider);
+    final excludeStatuses = ref.watch(statusExcludeProvider);
     final developer = ref.watch(developerFilterProvider);
     if (includeTags.isEmpty &&
         excludeTags.isEmpty &&
         adult == keys.AdultFilter.all &&
+        installed == keys.InstalledFilter.all &&
+        includeStatuses.isEmpty &&
+        excludeStatuses.isEmpty &&
         developer == null) {
       return const SizedBox.shrink();
     }
@@ -882,6 +922,33 @@ class ActiveFilterChips extends ConsumerWidget {
               label: 'Developer: ${developer.name}',
               onRemove: () =>
                   ref.read(developerFilterProvider.notifier).set(null),
+            ),
+          if (installed != keys.InstalledFilter.all)
+            TagChip(
+              label: installedFilterLabels[installed]!,
+              onRemove: () => ref
+                  .read(installedFilterPrefProvider.notifier)
+                  .set(keys.InstalledFilter.all),
+            ),
+          for (final status in includeStatuses)
+            TagChip(
+              label: _statusChipLabel(status),
+              icon: Icons.check_box_rounded,
+              iconColor: scheme.primary,
+              onRemove: () => ref.read(statusIncludeProvider.notifier).set([
+                for (final s in includeStatuses)
+                  if (s != status) s,
+              ]),
+            ),
+          for (final status in excludeStatuses)
+            TagChip(
+              label: _statusChipLabel(status),
+              icon: Icons.disabled_by_default_rounded,
+              iconColor: scheme.error,
+              onRemove: () => ref.read(statusExcludeProvider.notifier).set([
+                for (final s in excludeStatuses)
+                  if (s != status) s,
+              ]),
             ),
           for (final tag in includeTags)
             TagChip(
@@ -999,6 +1066,9 @@ class _FilterPanelState extends ConsumerState<_FilterPanel> {
     final includeTags = ref.watch(tagIncludeProvider);
     final excludeTags = ref.watch(tagExcludeProvider);
     final adult = ref.watch(adultFilterProvider);
+    final installed = ref.watch(installedFilterPrefProvider);
+    final includeStatuses = ref.watch(statusIncludeProvider);
+    final excludeStatuses = ref.watch(statusExcludeProvider);
     final developer = ref.watch(developerFilterProvider);
     final needle = _query.trim().toLowerCase();
     final userTags = [
@@ -1017,6 +1087,9 @@ class _FilterPanelState extends ConsumerState<_FilterPanel> {
       excludeTags,
       adult,
       developer,
+      installed: installed,
+      includeStatuses: includeStatuses,
+      excludeStatuses: excludeStatuses,
     );
     return Material(
       color: scheme.surfaceContainer,
@@ -1049,6 +1122,56 @@ class _FilterPanelState extends ConsumerState<_FilterPanel> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    _PanelSection(
+                      title: 'Installed',
+                      child: ToolbarBox(
+                        child: Padding(
+                          padding: const EdgeInsets.all(3),
+                          child: Row(
+                            children: [
+                              for (final entry
+                                  in installedFilterLabels.entries) ...[
+                                if (entry.key != keys.InstalledFilter.all)
+                                  const SizedBox(width: 2),
+                                Expanded(
+                                  child: ToolbarSegment(
+                                    label: entry.value,
+                                    selected: installed == entry.key,
+                                    onTap: () => ref
+                                        .read(
+                                          installedFilterPrefProvider.notifier,
+                                        )
+                                        .set(entry.key),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const _PanelDivider(),
+                    _PanelSection(
+                      title: 'Status',
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (final row in statusFilterRows)
+                            _TagOption(
+                              label: row.rowLabel,
+                              state: _tagState(
+                                row.key,
+                                includeStatuses,
+                                excludeStatuses,
+                              ),
+                              onTap: () => ref
+                                  .read(statusIncludeProvider.notifier)
+                                  .cycle(row.key),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const _PanelDivider(),
                     _PanelSection(
                       title: 'Adult',
                       child: ToolbarBox(

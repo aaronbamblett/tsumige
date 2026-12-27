@@ -21,6 +21,10 @@ class LibraryQuery {
     this.excludeTags = const {},
     this.developerId,
     this.adult = AdultFilter.all,
+    this.installed = InstalledFilter.all,
+    this.notInstalledIds = const {},
+    this.includeStatuses = const {},
+    this.excludeStatuses = const {},
     this.field = SortField.added,
     this.ascending = true,
   });
@@ -31,6 +35,10 @@ class LibraryQuery {
   final Set<String> excludeTags;
   final String? developerId;
   final AdultFilter adult;
+  final InstalledFilter installed;
+  final Set<String> notInstalledIds;
+  final Set<String> includeStatuses;
+  final Set<String> excludeStatuses;
   final SortField field;
   final bool ascending;
 }
@@ -115,6 +123,16 @@ bool _matches(Game g, String needle, LibraryQuery q) {
   }
   if (q.adult == AdultFilter.hide && g.isAdult) return false;
   if (q.adult == AdultFilter.only && !g.isAdult) return false;
+  final isNotInstalled = q.notInstalledIds.contains(g.id);
+  if (q.installed == InstalledFilter.installed && isNotInstalled) return false;
+  if (q.installed == InstalledFilter.notInstalled && !isNotInstalled) {
+    return false;
+  }
+  final statusKey = g.playStatus?.name ?? statusFilterNone;
+  if (q.excludeStatuses.contains(statusKey)) return false;
+  if (q.includeStatuses.isNotEmpty && !q.includeStatuses.contains(statusKey)) {
+    return false;
+  }
   return true;
 }
 

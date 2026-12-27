@@ -4,6 +4,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
@@ -12,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:window_manager/window_manager.dart';
 
 import '../../../constants/app_distribution.dart';
 import '../../../core/app_update.dart';
@@ -25,6 +27,7 @@ import '../../../utils/toast.dart';
 import '../../settings/presentation/sections/app_update_dialog.dart';
 import '../data/library_repository.dart';
 import '../domain/cover_source.dart';
+import '../domain/installed_state.dart';
 import '../domain/launch_actions.dart';
 import '../domain/selection.dart';
 import 'add_game/add_game_dialog.dart';
@@ -90,6 +93,15 @@ final launchUpdateCheckerProvider = Provider<Future<AppUpdateInfo?> Function()>(
   (ref) => kReleaseMode ? ref.read(appUpdateCheckerProvider) : () async => null,
 );
 
+class _FocusInstalledRefreshListener with WindowListener {
+  _FocusInstalledRefreshListener(this.onFocus);
+
+  final VoidCallback onFocus;
+
+  @override
+  void onWindowFocus() => onFocus();
+}
+
 /// The library view: toolbar above a lazy cover grid. After the first frame
 /// with data it prints `startup_ms` and fills in missing thumbnails in the
 /// background, rebuilding tiles only when thumbnails were generated.
@@ -101,6 +113,14 @@ class LibraryScreen extends HookConsumerWidget {
     final libraryAsync = ref.watch(libraryProvider);
     final tiles = ref.watch(visibleTilesProvider);
     final kicked = useState(false);
+    useEffect(() {
+      if (!isDesktopPlatform) return null;
+      final listener = _FocusInstalledRefreshListener(() {
+        unawaited(ref.read(installedStatesProvider.notifier).refresh());
+      });
+      windowManager.addListener(listener);
+      return () => windowManager.removeListener(listener);
+    }, const []);
     useEffect(() {
       if (kicked.value || !libraryAsync.hasValue) return null;
       kicked.value = true;

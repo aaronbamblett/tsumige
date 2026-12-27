@@ -9,7 +9,7 @@ import 'package:path/path.dart' as p;
 
 import 'json_read.dart';
 
-const int schemaVersion = 1;
+const int schemaVersion = 2;
 
 /// Whether [name] is a plain single filename safe to join under `covers/` or
 /// `trash/`: no path separators, no `..`, not empty, and never `game.json`.
@@ -30,6 +30,25 @@ const String vndbReleasedKey = 'released';
 enum Language { japanese, english }
 
 enum LaunchMode { proton, wine, native, steam }
+
+enum PlayStatus {
+  playing('Playing'),
+  finished('Finished'),
+  stalled('Stalled'),
+  dropped('Dropped');
+
+  const PlayStatus(this.label);
+
+  final String label;
+}
+
+PlayStatus? parsePlayStatus(String? s) => switch (s) {
+      'playing' => PlayStatus.playing,
+      'finished' => PlayStatus.finished,
+      'stalled' => PlayStatus.stalled,
+      'dropped' => PlayStatus.dropped,
+      _ => null,
+    };
 
 Language? parseLanguage(String? s) => switch (s) {
       'japanese' => Language.japanese,
@@ -54,7 +73,7 @@ class Library {
   Set<String> dismissedGroupSuggestions;
 
   Library({
-    this.schemaVersion = 1,
+    this.schemaVersion = 2,
     List<Game>? games,
     List<GameGroup>? groups,
     Set<String>? dismissedGroupSuggestions,
@@ -131,6 +150,7 @@ class Game {
   List<VnRelation> relations;
   bool? adultVndb;
   bool? adultOverride;
+  PlayStatus? playStatus;
   DateTime? vndbDataFetchedAt;
   Map<String, Object?> vndbOriginals;
 
@@ -166,6 +186,7 @@ class Game {
     List<VnRelation>? relations,
     this.adultVndb,
     this.adultOverride,
+    this.playStatus,
     this.vndbDataFetchedAt,
     Map<String, Object?>? vndbOriginals,
   })  : vndbOriginals = vndbOriginals ?? {},
@@ -212,6 +233,7 @@ class Game {
         relations: readList(m, 'relations', (e) => VnRelation.fromJson(e)),
         adultVndb: _boolOrNull(m, 'adult_vndb'),
         adultOverride: _boolOrNull(m, 'adult_override'),
+        playStatus: parsePlayStatus(readStringOrNull(m, 'play_status')),
         vndbDataFetchedAt: readDateOrNull(m, 'vndb_data_fetched_at'),
         vndbOriginals: readVndbOriginals(m['vndb_originals']),
       );
@@ -253,6 +275,7 @@ class Game {
         'relations': [for (final r in relations) r.toJson()],
         'adult_vndb': adultVndb,
         'adult_override': adultOverride,
+        if (playStatus != null) 'play_status': playStatus!.name,
         'vndb_data_fetched_at': vndbDataFetchedAt?.toUtc().toIso8601String(),
         if (vndbOriginals.isNotEmpty) 'vndb_originals': vndbOriginals,
       };

@@ -120,7 +120,7 @@ void main() {
       await expectLater(loadLibrary(dir), throwsA(isA<InvalidJson>()));
 
       await dir.libraryJson.writeAsString(
-        jsonEncode({'schema_version': 2.0, 'games': []}),
+        jsonEncode({'schema_version': 3.0, 'games': []}),
       );
       await expectLater(loadLibrary(dir), throwsA(isA<NewerSchema>()));
 

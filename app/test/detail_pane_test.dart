@@ -1539,8 +1539,11 @@ void main() {
     expect(find.text('Remove Alpha?'), findsOneWidget);
     expect(find.textContaining('moves to the trash'), findsNothing);
     expect(
-      tester.widget<AlertDialog>(find.byType(AlertDialog)).content,
-      isNull,
+      find.text(
+        'Its playtime, play sessions and notes go with it. '
+        'To keep them after uninstalling, leave it in the library.',
+      ),
+      findsOneWidget,
     );
     await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
     await tester.pumpAndSettle();
@@ -1830,7 +1833,8 @@ void main() {
       (tester) async {
     late Directory temp;
     String? pickPath;
-    await pumpLibrary(tester, [core.Game(id: 'g1', title: 'Alpha')],
+    final game = core.Game(id: 'g1', title: 'Alpha');
+    await pumpLibrary(tester, [game],
         exposeTemp: (dir) => temp = dir,
         coverPicker: () async => pickPath);
     final bytes = Uint8List.fromList(
@@ -1840,16 +1844,18 @@ void main() {
     pickPath = coverFile.path;
     await openPane(tester, 'Alpha');
     final dir = core.DataDir(temp.path);
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Change art…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Choose file…'));
+    await tester.pumpAndSettle();
     await runRealFlow(tester, () async {
-      await tester.tap(find.byTooltip('More'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Change art…'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Choose file…'));
-      await tester.pumpAndSettle();
       await tester.tap(find.text('Save'));
       await tester.pump();
-    }, () => File(core.thumbPath(dir, 'g1', 512)).existsSync());
+    }, () =>
+        File(core.thumbPath(dir, 'g1', 512)).existsSync() &&
+        game.cover == 'g1.png');
     expect(File(p.join(dir.coversOriginal.path, 'g1.png')).existsSync(),
         isTrue);
     expect(File(core.thumbPath(dir, 'g1', 256)).existsSync(), isTrue);

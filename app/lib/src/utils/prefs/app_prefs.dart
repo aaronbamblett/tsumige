@@ -65,6 +65,96 @@ class AdultFilter extends _$AdultFilter with PrefsMixin<keys.AdultFilter> {
   void set(keys.AdultFilter value) => state = value;
 }
 
+/// Installed filter, stored by enum name (`all`, `installed`, `notInstalled`).
+@riverpod
+class InstalledFilterPref extends _$InstalledFilterPref
+    with PrefsMixin<keys.InstalledFilter> {
+  @override
+  keys.InstalledFilter build() {
+    persistOnChange(
+      (next) async => prefs.setString(keys.PrefKey.installedFilter.key, next.name),
+    );
+    final stored = prefs.getString(keys.PrefKey.installedFilter.key);
+    for (final value in keys.InstalledFilter.values) {
+      if (value.name == stored) return value;
+    }
+    return keys.InstalledFilter.all;
+  }
+
+  void set(keys.InstalledFilter value) => state = value;
+}
+
+const Set<String> _validStatusFilterKeys = {
+  keys.statusFilterNone,
+  'playing',
+  'finished',
+  'stalled',
+  'dropped',
+};
+
+List<String> _sanitizeStatusKeys(List<String> raw) {
+  final seen = <String>{};
+  return [
+    for (final item in raw)
+      if (_validStatusFilterKeys.contains(item) && seen.add(item)) item,
+  ];
+}
+
+/// Play statuses included in the library filter (any-of). Empty means no
+/// include filter. Keys are `none`, `playing`, `finished`, `stalled`, `dropped`.
+@riverpod
+class StatusInclude extends _$StatusInclude with PrefsMixin<List<String>> {
+  @override
+  List<String> build() {
+    persistOnChange(
+      (next) async => prefs.setStringList(keys.PrefKey.statusInclude.key, next),
+    );
+    final stored = prefs.getStringList(keys.PrefKey.statusInclude.key);
+    return stored == null ? const [] : _sanitizeStatusKeys(stored);
+  }
+
+  void set(List<String> value) => state = _sanitizeStatusKeys(value);
+
+  /// Cycles [key] off → include → exclude → off.
+  void cycle(String key) {
+    if (!_validStatusFilterKeys.contains(key)) return;
+    final exclude = ref.read(statusExcludeProvider);
+    if (exclude.contains(key)) {
+      ref.read(statusExcludeProvider.notifier).set([
+        for (final s in exclude)
+          if (s != key) s,
+      ]);
+    } else if (state.contains(key)) {
+      state = [
+        for (final s in state)
+          if (s != key) s,
+      ];
+      ref.read(statusExcludeProvider.notifier).set([...exclude, key]);
+    } else {
+      state = [...state, key];
+    }
+  }
+}
+
+/// Play statuses excluded from the library filter (exclude wins over include).
+@riverpod
+class StatusExclude extends _$StatusExclude with PrefsMixin<List<String>> {
+  @override
+  List<String> build() {
+    persistOnChange(
+      (next) async => prefs.setStringList(keys.PrefKey.statusExclude.key, next),
+    );
+    final include = ref.read(statusIncludeProvider);
+    final stored = prefs.getStringList(keys.PrefKey.statusExclude.key) ?? const [];
+    return _sanitizeStatusKeys([
+      for (final item in stored)
+        if (!include.contains(item)) item,
+    ]);
+  }
+
+  void set(List<String> value) => state = _sanitizeStatusKeys(value);
+}
+
 bool _hasTag(List<String> tags, String tag) {
   final lower = tag.toLowerCase();
   return tags.any((t) => t.toLowerCase() == lower);

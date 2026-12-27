@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
+import '../../../../core/groups.dart';
+import '../../domain/installed_state.dart';
 import '../../domain/library_query.dart';
 import '../../domain/selection.dart';
 import '../../../../utils/prefs/app_prefs.dart';
@@ -36,6 +38,7 @@ class LibraryGrid extends HookConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final coverWidth = ref.watch(coverWidthProvider);
+    final notInstalled = ref.watch(notInstalledGameIdsProvider);
     final scrollController = useScrollController();
     if (tiles.isEmpty) {
       return const Padding(
@@ -75,14 +78,26 @@ class LibraryGrid extends HookConsumerWidget {
                 SingleTile(:final game) => GameCoverTile(
                   key: ValueKey(game.id),
                   game: game,
+                  notInstalled: notInstalled.contains(game.id),
                 ),
-                GroupTile(:final group, :final visible) => GameCoverTile(
-                  key: ValueKey(group.id),
-                  game: tile.coverGame,
-                  titleOverride: group.name,
-                  badgeCount: visible.length,
-                  selectId: group.id,
-                ),
+                GroupTile(:final group, :final members, :final visible) =>
+                  GameCoverTile(
+                    key: ValueKey(group.id),
+                    game: tile.coverGame,
+                    titleOverride: group.name,
+                    badgeCount: visible.length,
+                    selectId: group.id,
+                    group: group,
+                    menuGame:
+                        resolvePickedMember(
+                          group,
+                          {for (final g in visible) g.id: g},
+                        ) ??
+                        tile.coverGame,
+                    notInstalled:
+                        members.isNotEmpty &&
+                        members.every((m) => notInstalled.contains(m.id)),
+                  ),
               };
             },
           ),

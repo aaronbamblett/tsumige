@@ -236,11 +236,28 @@ parseAppManifest(String text) {
   );
 }
 
-/// Every installed game under every Steam root: each root itself is a
-/// library, plus the libraries its `libraryfolders.vdf` lists. Tools are
-/// skipped, manifests that are not fully installed (StateFlags without the
-/// installed bit) are skipped, and games are deduplicated by app id.
-Future<List<InstalledSteamGame>> installedSteamGames(
+/// Result of scanning every Steam library on disk: installed games plus
+/// enough provenance to tell "definitely not installed" from "cannot tell".
+class SteamLibraryScan {
+  const SteamLibraryScan({
+    required this.hadRoots,
+    required this.installedAppIds,
+    required this.incompleteAppIds,
+    required this.unreadableLibraries,
+    required this.games,
+  });
+
+  final bool hadRoots;
+  final Set<int> installedAppIds;
+  final Set<int> incompleteAppIds;
+  final int unreadableLibraries;
+  final List<InstalledSteamGame> games;
+}
+
+/// Scans every Steam root and its `libraryfolders.vdf` libraries, reporting
+/// installed games, incomplete manifests (e.g. mid-update) and any library
+/// folders that could not be read (e.g. unmounted drives).
+Future<SteamLibraryScan> scanSteamLibraries(
   HostPlatform platform, {
   Map<String, String>? env,
   bool Function(String path)? dirExists,
@@ -251,6 +268,7 @@ Future<List<InstalledSteamGame>> installedSteamGames(
 }) async {
   final read = readFile ?? _readFile;
   final list = listDir ?? _listDir;
+  final exists = dirExists ?? (path) => Directory(path).existsSync();
   final context = _contextFor(platform);
   final roots = await steamRoots(
     platform,
@@ -261,26 +279,61 @@ Future<List<InstalledSteamGame>> installedSteamGames(
   );
   final games = <InstalledSteamGame>[];
   final seen = <int>{};
+  final installedAppIds = <int>{};
+  final incompleteAppIds = <int>{};
+  var unreadableLibraries = 0;
+
   for (final root in roots) {
     final libraries = <String>[root];
-    final foldersText = read(
-      context.join(root, 'steamapps', 'libraryfolders.vdf'),
-    );
+    final vdfPath = context.join(root, 'steamapps', 'libraryfolders.vdf');
+    final foldersText = read(vdfPath);
     if (foldersText != null) {
       libraries.addAll(parseLibraryFoldersVdf(foldersText));
     }
+    final seenLibraries = <String>{};
     for (final library in libraries) {
-      for (final entry in list(context.join(library, 'steamapps'))) {
+      final steamapps = context.join(library, 'steamapps');
+      if (!seenLibraries.add(steamapps)) continue;
+      // Only enforce dirExists for non-root libraries (or when dirExists is
+      // backed by real disk) so existing synthetic tests with virtual roots
+      // keep working while unmounted drives in libraryfolders.vdf are caught.
+      final checkDir = library != root || dirExists == null;
+      if (checkDir && !exists(steamapps)) {
+        unreadableLibraries++;
+        continue;
+      }
+      final List<String> entries;
+      try {
+        entries = list(steamapps);
+      } catch (_) {
+        unreadableLibraries++;
+        continue;
+      }
+      for (final entry in entries) {
         final fileName = context.basename(entry);
         final manifest = RegExp(r'^appmanifest_(\d+)\.acf$').firstMatch(
           fileName,
         );
         if (manifest == null) continue;
         final text = read(entry);
-        if (text == null) continue;
+        if (text == null) {
+          final manifestAppId = int.tryParse(manifest.group(1)!);
+          if (manifestAppId != null) incompleteAppIds.add(manifestAppId);
+          continue;
+        }
+        final fields = parseAppManifestFields(text);
+        final appId = int.tryParse(fields['appid'] ?? manifest.group(1)!);
+        final stateFlags = int.tryParse(fields['StateFlags'] ?? '') ?? 0;
+        if (appId != null && stateFlags != 0 && (stateFlags & 4) == 0) {
+          incompleteAppIds.add(appId);
+          continue;
+        }
         final parsed = parseAppManifest(text);
-        if (parsed == null || parsed.installDir.isEmpty) continue;
-        if (parsed.stateFlags != 0 && (parsed.stateFlags & 4) == 0) continue;
+        if (parsed == null || parsed.installDir.isEmpty) {
+          if (appId != null) incompleteAppIds.add(appId);
+          continue;
+        }
+        installedAppIds.add(parsed.appId);
         if (isSteamTool(appId: parsed.appId, name: parsed.name)) continue;
         if (!seen.add(parsed.appId)) continue;
         games.add(
@@ -299,5 +352,36 @@ Future<List<InstalledSteamGame>> installedSteamGames(
     }
   }
   games.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-  return games;
+  return SteamLibraryScan(
+    hadRoots: roots.isNotEmpty,
+    installedAppIds: installedAppIds,
+    incompleteAppIds: incompleteAppIds,
+    unreadableLibraries: unreadableLibraries,
+    games: games,
+  );
+}
+
+/// Every installed game under every Steam root: each root itself is a
+/// library, plus the libraries its `libraryfolders.vdf` lists. Tools are
+/// skipped, manifests that are not fully installed (StateFlags without the
+/// installed bit) are skipped, and games are deduplicated by app id.
+Future<List<InstalledSteamGame>> installedSteamGames(
+  HostPlatform platform, {
+  Map<String, String>? env,
+  bool Function(String path)? dirExists,
+  String Function(String path)? resolvePath,
+  Future<String?> Function()? readWindowsSteamPath,
+  String? Function(String path)? readFile,
+  List<String> Function(String dir)? listDir,
+}) async {
+  final scan = await scanSteamLibraries(
+    platform,
+    env: env,
+    dirExists: dirExists,
+    resolvePath: resolvePath,
+    readWindowsSteamPath: readWindowsSteamPath,
+    readFile: readFile,
+    listDir: listDir,
+  );
+  return scan.games;
 }

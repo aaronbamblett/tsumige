@@ -32,17 +32,30 @@ class GameEditor {
   GameEditor(this._ref);
 
   final Ref _ref;
-  Future<void> _queue = Future<void>.value();
+  Future<void>? _queue;
 
   Future<T> _enqueue<T>(Future<T> Function() action) {
+    final previous = _queue;
     final completer = Completer<T>();
-    _queue = _queue.then((_) async {
+    final gate = Completer<void>();
+    _queue = gate.future;
+    Future<void> run() async {
       try {
         completer.complete(await action());
       } catch (e, st) {
         completer.completeError(e, st);
+      } finally {
+        gate.complete();
+        if (identical(_queue, gate.future)) {
+          _queue = null;
+        }
       }
-    });
+    }
+    if (previous == null) {
+      unawaited(run());
+    } else {
+      previous.then((_) => run());
+    }
     return completer.future;
   }
 

@@ -15,6 +15,7 @@ import '../../../core/model.dart';
 import '../../../core/paths.dart';
 import '../../../utils/prefs/app_prefs.dart';
 import '../data/library_repository.dart';
+import 'installed_state.dart';
 import 'library_query.dart';
 
 part 'cover_source.g.dart';
@@ -125,6 +126,10 @@ List<LibraryTile> visibleTiles(Ref ref) {
     excludeTags: ref.watch(tagExcludeProvider).toSet(),
     developerId: ref.watch(developerFilterProvider)?.id,
     adult: ref.watch(adultFilterProvider),
+    installed: ref.watch(installedFilterPrefProvider),
+    notInstalledIds: ref.watch(notInstalledGameIdsProvider),
+    includeStatuses: ref.watch(statusIncludeProvider).toSet(),
+    excludeStatuses: ref.watch(statusExcludeProvider).toSet(),
     field: ref.watch(sortFieldProvider),
     ascending: ref.watch(sortAscendingProvider),
   );

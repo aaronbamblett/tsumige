@@ -168,6 +168,8 @@ void main() {
     );
     await openFilter(tester);
     final row = find.widgetWithText(InkWell, 'Romance');
+    await tester.ensureVisible(row);
+    await tester.pumpAndSettle();
 
     Icon icon() => tester.widget<Icon>(
       find.descendant(of: row, matching: find.byType(Icon)),
@@ -202,9 +204,15 @@ void main() {
       tester.element(find.byType(LibraryTopBar)),
     );
     await openFilter(tester);
-    await tester.tap(find.widgetWithText(InkWell, 'Romance'));
+    final romanceRow = find.widgetWithText(InkWell, 'Romance');
+    await tester.ensureVisible(romanceRow);
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(InkWell, 'Action'));
+    await tester.tap(romanceRow);
+    await tester.pumpAndSettle();
+    final actionRow = find.widgetWithText(InkWell, 'Action');
+    await tester.ensureVisible(actionRow);
+    await tester.pumpAndSettle();
+    await tester.tap(actionRow);
     await tester.pumpAndSettle();
     expect(container.read(tagIncludeProvider), ['Romance', 'Action']);
     expect(filterBadge(tester, '2'), findsOneWidget);
@@ -406,6 +414,8 @@ void main() {
     await tester.enterText(find.byWidgetPredicate(
         (w) => w is TextField && w.decoration?.hintText == 'Search tags…'), '');
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Romance'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Romance'));
     await tester.pumpAndSettle();
     expect(container.read(tagIncludeProvider), ['vndb:Romance']);
@@ -479,7 +489,11 @@ void main() {
     final container = ProviderScope.containerOf(
         tester.element(find.byType(LibraryTopBar)));
     await openFilter(tester);
+    await tester.ensureVisible(find.text('Romance'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Romance'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Hide adult'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Hide adult'));
     await tester.pumpAndSettle();
@@ -488,7 +502,10 @@ void main() {
         .set(core.Developer(id: 'p1', name: 'Azarashi Soft'));
     await tester.pumpAndSettle();
     expect(filterBadge(tester, '3'), findsOneWidget);
-    await tester.tap(find.widgetWithText(BrandGlassButton, 'Clear all'));
+    final clearBtn = find.widgetWithText(BrandGlassButton, 'Clear all');
+    await tester.ensureVisible(clearBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(clearBtn);
     await tester.pumpAndSettle();
     expect(container.read(tagIncludeProvider), isEmpty);
     expect(container.read(tagExcludeProvider), isEmpty);
