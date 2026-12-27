@@ -165,9 +165,13 @@ class _ArtPickerDialogState extends ConsumerState<ArtPickerDialog> {
       _coverMoved ||
       _backgroundMoved;
 
-  void _close() => Navigator.of(context).pop();
+  void _close() {
+    if (_saving) return;
+    Navigator.of(context).pop();
+  }
 
   Future<void> _pickFile() async {
+    if (_saving) return;
     final picked = await runPicker(
       context,
       () => ref.read(coverPickerProvider)(),
@@ -183,7 +187,8 @@ class _ArtPickerDialogState extends ConsumerState<ArtPickerDialog> {
   Future<List<int>> _download(String url) async {
     final response = await ref
         .read(addGameHttpClientProvider)
-        .get(Uri.parse(url));
+        .get(Uri.parse(url))
+        .timeout(VndbClient.defaultTimeout);
     if (response.statusCode != 200) {
       throw HttpException('HTTP ${response.statusCode}', uri: Uri.parse(url));
     }
@@ -271,7 +276,7 @@ class _ArtPickerDialogState extends ConsumerState<ArtPickerDialog> {
               context: context,
             );
       }
-      if (mounted) _close();
+      if (mounted) Navigator.of(context).pop();
     } catch (e) {
       debugPrint('$e');
       if (!mounted) return;
@@ -282,21 +287,24 @@ class _ArtPickerDialogState extends ConsumerState<ArtPickerDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return DialogShell(
-      frameKey: const Key('art-picker'),
-      size: widget.size,
-      eyebrow: 'Change art',
-      title: widget.game.title,
-      onClose: _close,
-      closeKey: const Key('art-picker-close'),
-      body: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(child: _left()),
-          _preview(context),
-        ],
+    return PopScope(
+      canPop: !_saving,
+      child: DialogShell(
+        frameKey: const Key('art-picker'),
+        size: widget.size,
+        eyebrow: 'Change art',
+        title: widget.game.title,
+        onClose: _close,
+        closeKey: const Key('art-picker-close'),
+        body: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(child: _left()),
+            _preview(context),
+          ],
+        ),
+        footer: _footer(),
       ),
-      footer: _footer(),
     );
   }
 
@@ -390,7 +398,7 @@ class _ArtPickerDialogState extends ConsumerState<ArtPickerDialog> {
         ? (_coverPick as _RemotePick).art.url
         : null,
     isCurrent: _isCurrentCover,
-    onPick: (art) => setState(() => _coverPick = _RemotePick(art)),
+    onPick: (art) => _setActivePick(_RemotePick(art)),
   );
 
   Widget _steamGridDbHeroesSection() => _SteamGridDbSection(
@@ -402,7 +410,7 @@ class _ArtPickerDialogState extends ConsumerState<ArtPickerDialog> {
         ? (_backgroundPick as _RemotePick).art.url
         : null,
     isCurrent: _isCurrentBackground,
-    onPick: (art) => setState(() => _backgroundPick = _RemotePick(art)),
+    onPick: (art) => _setActivePick(_RemotePick(art)),
   );
 
   Widget _vndbSnapshot(
@@ -782,7 +790,7 @@ class _ArtPickerDialogState extends ConsumerState<ArtPickerDialog> {
           BrandGlassButton(
             height: 40,
             expand: false,
-            onPressed: _pickFile,
+            onPressed: _saving ? null : _pickFile,
             icon: const Icon(Icons.folder_outlined),
             label: const Text('Choose file…'),
           ),
@@ -791,7 +799,7 @@ class _ArtPickerDialogState extends ConsumerState<ArtPickerDialog> {
           BrandGlassButton(
             height: 40,
             expand: false,
-            onPressed: _close,
+            onPressed: _saving ? null : _close,
             label: const Text('Cancel'),
           ),
           const SizedBox(width: 10),

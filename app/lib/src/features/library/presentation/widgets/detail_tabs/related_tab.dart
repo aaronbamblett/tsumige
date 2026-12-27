@@ -212,13 +212,16 @@ class _OwnedCover extends ConsumerWidget {
     final dir = ref.watch(dataDirProvider);
     final exists = ref.watch(coverExistsProvider);
     final version = ref.watch(artVersionProvider);
-    final settled =
-        ref.watch(settledCoverWidthProvider) *
-        MediaQuery.devicePixelRatioOf(context);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final settled = ref.watch(settledCoverWidthProvider) * dpr;
     final source = coverSourceFor(game, dir, settled, exists);
     if (source == null) return const _NoCover();
+    final provider = artFileImage(File(source.path), version: version(source.path));
+    final image = source.isThumbnail
+        ? provider
+        : ResizeImage(provider, width: (120 * dpr).round());
     return Image(
-      image: artFileImage(File(source.path), version: version(source.path)),
+      image: image,
       fit: BoxFit.cover,
       alignment: game.coverAlignment ?? kLibraryCoverAlignment,
       gaplessPlayback: true,

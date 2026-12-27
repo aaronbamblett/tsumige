@@ -46,8 +46,16 @@ class IoLibraryRepository implements LibraryRepository {
       core.saveLibrary(dir, loaded);
 
   @override
-  Future<core.VndbRefreshReport> refreshVndbData(core.LoadedLibrary loaded) =>
-      core.refreshVndbData(loaded, core.VndbClient());
+  Future<core.VndbRefreshReport> refreshVndbData(
+    core.LoadedLibrary loaded,
+  ) async {
+    final client = core.VndbClient();
+    try {
+      return await core.refreshVndbData(loaded, client);
+    } finally {
+      client.close();
+    }
+  }
 
   @override
   Future<core.ThumbReport> ensureThumbnails(core.Library library) =>

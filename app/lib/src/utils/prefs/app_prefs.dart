@@ -65,6 +65,27 @@ class AdultFilter extends _$AdultFilter with PrefsMixin<keys.AdultFilter> {
   void set(keys.AdultFilter value) => state = value;
 }
 
+bool _hasTag(List<String> tags, String tag) {
+  final lower = tag.toLowerCase();
+  return tags.any((t) => t.toLowerCase() == lower);
+}
+
+List<String> _withoutTag(List<String> tags, String tag) {
+  final lower = tag.toLowerCase();
+  return [
+    for (final t in tags)
+      if (t.toLowerCase() != lower) t,
+  ];
+}
+
+List<String> _dedupeTags(List<String> tags) {
+  final seen = <String>{};
+  return [
+    for (final t in tags)
+      if (seen.add(t.toLowerCase())) t,
+  ];
+}
+
 /// Tags the library is filtered to; a game matches when it carries any of
 /// them. Empty means no include filter.
 @riverpod
@@ -75,7 +96,7 @@ class TagInclude extends _$TagInclude with PrefsMixin<List<String>> {
       (next) async => prefs.setStringList(keys.PrefKey.tagInclude.key, next),
     );
     final stored = prefs.getStringList(keys.PrefKey.tagInclude.key);
-    if (stored != null) return stored;
+    if (stored != null) return _dedupeTags(stored);
     final legacy = prefs.getString(keys.PrefKey.tagFilter.key);
     if (legacy == null) return const [];
     if (legacy.isEmpty) {
@@ -87,35 +108,26 @@ class TagInclude extends _$TagInclude with PrefsMixin<List<String>> {
     return [legacy];
   }
 
-  void set(List<String> value) => state = value;
+  void set(List<String> value) => state = _dedupeTags(value);
 
   /// Adds [tag] to the include list, removing it from exclude first; an
-  /// already included tag is unchanged.
+  /// already included tag (case-insensitively) is unchanged.
   void include(String tag) {
-    if (state.contains(tag)) return;
+    if (_hasTag(state, tag)) return;
     final exclude = ref.read(tagExcludeProvider);
-    if (exclude.contains(tag)) {
-      ref.read(tagExcludeProvider.notifier).set([
-        for (final t in exclude)
-          if (t != tag) t,
-      ]);
+    if (_hasTag(exclude, tag)) {
+      ref.read(tagExcludeProvider.notifier).set(_withoutTag(exclude, tag));
     }
     state = [...state, tag];
   }
 
-  /// Cycles [tag] off, include, exclude and back to off.
+  /// Cycles [tag] off, include, exclude and back to off (case-insensitive).
   void cycle(String tag) {
     final exclude = ref.read(tagExcludeProvider);
-    if (exclude.contains(tag)) {
-      ref.read(tagExcludeProvider.notifier).set([
-        for (final t in exclude)
-          if (t != tag) t,
-      ]);
-    } else if (state.contains(tag)) {
-      state = [
-        for (final t in state)
-          if (t != tag) t,
-      ];
+    if (_hasTag(exclude, tag)) {
+      ref.read(tagExcludeProvider.notifier).set(_withoutTag(exclude, tag));
+    } else if (_hasTag(state, tag)) {
+      state = _withoutTag(state, tag);
       ref.read(tagExcludeProvider.notifier).set([...exclude, tag]);
     } else {
       state = [...state, tag];
@@ -134,13 +146,13 @@ class TagExclude extends _$TagExclude with PrefsMixin<List<String>> {
     );
     final include = ref.read(tagIncludeProvider);
     final stored = prefs.getStringList(keys.PrefKey.tagExclude.key) ?? const [];
-    return [
+    return _dedupeTags([
       for (final tag in stored)
-        if (!include.contains(tag)) tag,
-    ];
+        if (!_hasTag(include, tag)) tag,
+    ]);
   }
 
-  void set(List<String> value) => state = value;
+  void set(List<String> value) => state = _dedupeTags(value);
 }
 
 /// Default Wine/Proton prefix for games.

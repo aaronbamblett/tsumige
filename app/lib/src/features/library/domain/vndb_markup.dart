@@ -90,11 +90,17 @@ MarkupNode _nodeFor(_TagKind kind, String? arg, List<MarkupNode> children) =>
 }
 
 class _Parser {
+  static const int _maxDepth = 32;
+
   _Parser(this.s);
 
   final String s;
 
-  (List<MarkupNode>, int, bool) parseNodes(int pos, String? closer) {
+  (List<MarkupNode>, int, bool) parseNodes(
+    int pos,
+    String? closer, {
+    int depth = 0,
+  }) {
     final nodes = <MarkupNode>[];
     final text = StringBuffer();
     void flushText() {
@@ -114,21 +120,34 @@ class _Parser {
         pos++;
         continue;
       }
-      final open = _parseOpenTag(s, pos);
+      final open = depth < _maxDepth ? _parseOpenTag(s, pos) : null;
       if (open == null) {
-        // Not a known tag: only the bracket is literal, so an inner
-        // known tag (e.g. in "[From [url=..]..[/url]]") still parses.
+        // Not a known tag (or past depth limit): only the bracket is literal,
+        // so an inner known tag (e.g. in "[From [url=..]..[/url]]") still parses.
         text.write('[');
         pos++;
         continue;
       }
       final (kind, arg, length) = open;
-      final (children, next, closed) =
-          parseNodes(pos + length, _closeTag(kind));
+      final (children, next, closed) = parseNodes(
+        pos + length,
+        _closeTag(kind),
+        depth: depth + 1,
+      );
       if (!closed) {
+        // Leave only the unclosed opening tag as literal text, keeping any
+        // parsed children (such as a valid [spoiler]...[/spoiler] after it).
+        text.write(s.substring(pos, pos + length));
+        var start = 0;
+        if (children.isNotEmpty && children.first is TextNode) {
+          text.write((children.first as TextNode).text);
+          start = 1;
+        }
         flushText();
-        nodes.add(TextNode(s.substring(pos)));
-        return (nodes, s.length, false);
+        for (var i = start; i < children.length; i++) {
+          nodes.add(children[i]);
+        }
+        return (nodes, next, false);
       }
       flushText();
       nodes.add(_nodeFor(kind, arg, children));
@@ -177,6 +196,12 @@ class _VndbMarkupTextState extends State<VndbMarkupText> {
   final _recognizers = <GestureRecognizer>[];
 
   @override
+  void didUpdateWidget(VndbMarkupText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.text != widget.text) _revealed.clear();
+  }
+
+  @override
   void dispose() {
     _disposeRecognizers();
     super.dispose();
@@ -204,7 +229,11 @@ class _VndbMarkupTextState extends State<VndbMarkupText> {
     // onto the leaf spans. A hidden spoiler's reveal tap wins over a link
     // inside it: the first tap reveals, the next opens the link.
     TextSpan spanFor(
-        MarkupNode node, TextStyle? style, TapGestureRecognizer? recognizer) {
+      MarkupNode node,
+      TextStyle? style,
+      TapGestureRecognizer? recognizer, {
+      bool hiddenSpoiler = false,
+    }) {
       TextStyle merged(TextStyle add) =>
           style == null ? add : style.merge(add);
       switch (node) {
@@ -215,55 +244,68 @@ class _VndbMarkupTextState extends State<VndbMarkupText> {
           return TextSpan(children: [
             for (final child in children)
               spanFor(
-                  child,
-                  merged(
-                      const TextStyle(fontWeight: FontWeight.bold)),
-                  recognizer),
+                child,
+                merged(const TextStyle(fontWeight: FontWeight.bold)),
+                recognizer,
+                hiddenSpoiler: hiddenSpoiler,
+              ),
           ]);
         case ItalicNode(:final children):
           return TextSpan(children: [
             for (final child in children)
               spanFor(
-                  child,
-                  merged(
-                      const TextStyle(fontStyle: FontStyle.italic)),
-                  recognizer),
+                child,
+                merged(const TextStyle(fontStyle: FontStyle.italic)),
+                recognizer,
+                hiddenSpoiler: hiddenSpoiler,
+              ),
           ]);
         case LinkNode(:final url, :final children):
+          if (hiddenSpoiler) {
+            return TextSpan(children: [
+              for (final child in children)
+                spanFor(child, style, recognizer, hiddenSpoiler: true),
+            ]);
+          }
           return TextSpan(children: [
             for (final child in children)
               spanFor(
-                  child,
-                  merged(TextStyle(
-                    color: colorScheme.primary,
-                    decoration: TextDecoration.underline,
-                  )),
-                  _tapRecognizer(() {
-                    if (!isOpenableUrl(url)) return;
-                    final uri = Uri.tryParse(url);
-                    if (uri != null) {
-                      launchUrl(uri,
-                          mode: LaunchMode.externalApplication);
-                    }
-                  })),
+                child,
+                merged(TextStyle(
+                  color: colorScheme.primary,
+                  decoration: TextDecoration.underline,
+                )),
+                _tapRecognizer(() {
+                  if (!isOpenableUrl(url)) return;
+                  final uri = Uri.tryParse(url);
+                  if (uri != null) {
+                    launchUrl(uri, mode: LaunchMode.externalApplication);
+                  }
+                }),
+              ),
           ]);
         case SpoilerNode(:final children):
           final index = spoilerIndex++;
           if (_revealed.contains(index)) {
             return TextSpan(children: [
               for (final child in children)
-                spanFor(child, style, recognizer),
+                spanFor(
+                  child,
+                  style,
+                  recognizer,
+                  hiddenSpoiler: hiddenSpoiler,
+                ),
             ]);
           }
           final hidden = colorScheme.onSurface;
           return TextSpan(children: [
             for (final child in children)
               spanFor(
-                  child,
-                  merged(TextStyle(
-                      color: hidden, backgroundColor: hidden)),
-                  _tapRecognizer(() =>
-                      setState(() => _revealed.add(index)))),
+                child,
+                merged(TextStyle(color: hidden, backgroundColor: hidden)),
+                _tapRecognizer(() => setState(() => _revealed.add(index))),
+                hiddenSpoiler: true,
+              ),
           ]);
       }
     }

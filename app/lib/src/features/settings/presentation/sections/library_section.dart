@@ -56,9 +56,12 @@ class _LibrarySectionState extends ConsumerState<LibrarySection> {
             Toast(context).showError(core.changedOnDiskMessage);
           }
           return;
-        } catch (_) {
+        } catch (e) {
           await notifier.reload();
-          rethrow;
+          if (mounted) {
+            Toast(context).showError("Couldn't save library: $e");
+          }
+          return;
         }
       }
       await notifier.reload();

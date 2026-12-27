@@ -76,8 +76,9 @@ class GroupTile extends LibraryTile {
   /// visible member.
   final List<Game> visible;
 
-  /// The first member's cover shows on the group tile.
-  Game get coverGame => members.first;
+  /// The first visible member's cover shows on the group tile so hidden adult
+  /// or excluded-tag members never leak onto the grid.
+  Game get coverGame => visible.isNotEmpty ? visible.first : members.first;
 
   @override
   String get key => group.id;

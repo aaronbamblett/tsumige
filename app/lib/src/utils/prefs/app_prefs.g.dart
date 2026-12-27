@@ -338,7 +338,7 @@ final class TagIncludeProvider
   }
 }
 
-String _$tagIncludeHash() => r'8fd47bb1301882082371119c0642215df7804245';
+String _$tagIncludeHash() => r'8ffac47819e715b7cfd20ec50f4bcdf5c14e2492';
 
 /// Tags the library is filtered to; a game matches when it carries any of
 /// them. Empty means no include filter.
@@ -400,7 +400,7 @@ final class TagExcludeProvider
   }
 }
 
-String _$tagExcludeHash() => r'14ff7c58f43d97ef297867f82044a4768a4b541a';
+String _$tagExcludeHash() => r'6d71509f23525168b85d88835ef6c1eb075da41b';
 
 /// Tags that remove a game from the library even when it matches an include
 /// tag. A tag is never in both lists.

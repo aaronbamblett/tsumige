@@ -48,8 +48,8 @@ class LibraryGrid extends HookConsumerWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () {
-          ref.read(selectedGameIdProvider.notifier).clear();
           ref.read(multiSelectionProvider.notifier).clear();
+          ref.read(selectedGameIdProvider.notifier).clear();
         },
         child: Scrollbar(
           controller: scrollController,
@@ -76,11 +76,11 @@ class LibraryGrid extends HookConsumerWidget {
                   key: ValueKey(game.id),
                   game: game,
                 ),
-                GroupTile(:final group, :final members) => GameCoverTile(
+                GroupTile(:final group, :final visible) => GameCoverTile(
                   key: ValueKey(group.id),
-                  game: members.first,
+                  game: tile.coverGame,
                   titleOverride: group.name,
-                  badgeCount: members.length,
+                  badgeCount: visible.length,
                   selectId: group.id,
                 ),
               };

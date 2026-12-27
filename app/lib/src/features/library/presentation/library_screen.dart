@@ -105,21 +105,21 @@ class LibraryScreen extends HookConsumerWidget {
           ref.read(dataDirProvider),
           ref.read(sessionStoreProvider),
         );
+        if (!context.mounted) return;
         if (recovered > 0) {
           ref.invalidate(libraryProvider);
-          if (context.mounted) {
-            Toast(context).show(
-              recovered == 1
-                  ? 'Recovered 1 play session'
-                  : 'Recovered $recovered play sessions',
-            );
-          }
+          Toast(context).show(
+            recovered == 1
+                ? 'Recovered 1 play session'
+                : 'Recovered $recovered play sessions',
+          );
         }
         final loaded = ref.read(libraryProvider).value;
         if (loaded == null) return;
         final report = await ref
             .read(libraryRepositoryProvider)
             .ensureThumbnails(loaded.library);
+        if (!context.mounted) return;
         if (report.generated > 0) {
           ref.invalidate(coverExistsProvider);
         }

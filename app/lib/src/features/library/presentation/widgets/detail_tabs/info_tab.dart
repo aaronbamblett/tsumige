@@ -385,9 +385,11 @@ class _VndbTagChip extends ConsumerWidget {
     final scheme = Theme.of(context).colorScheme;
     return InkWell(
       borderRadius: _kChipRadius,
-      onTap: () => ref
-          .read(tagIncludeProvider.notifier)
-          .include(vndbTagFilter(tag.name)),
+      onTap: tag.rating >= 1.0
+          ? () => ref
+              .read(tagIncludeProvider.notifier)
+              .include(vndbTagFilter(tag.name))
+          : null,
       child: Container(
         height: _kChipHeight,
         padding: const EdgeInsets.symmetric(horizontal: 11),

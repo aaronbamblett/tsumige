@@ -1169,8 +1169,9 @@ _TagState _tagState(
   List<String> includeTags,
   List<String> excludeTags,
 ) {
-  if (excludeTags.contains(tag)) return _TagState.exclude;
-  if (includeTags.contains(tag)) return _TagState.include;
+  final lower = tag.toLowerCase();
+  if (excludeTags.any((t) => t.toLowerCase() == lower)) return _TagState.exclude;
+  if (includeTags.any((t) => t.toLowerCase() == lower)) return _TagState.include;
   return _TagState.off;
 }
 
@@ -1234,7 +1235,9 @@ class _ToolbarSearchFieldState extends ConsumerState<_ToolbarSearchField> {
   @override
   void initState() {
     super.initState();
-    _controller = TextEditingController();
+    _controller = TextEditingController(
+      text: ref.read(librarySearchProvider),
+    );
     _controller.addListener(() => setState(() {}));
   }
 

@@ -12,12 +12,14 @@ import 'model.dart';
 /// markers inside words (`Sleep 3`) from matching. The `第` branch also
 /// accepts fullwidth digits, normalised to ASCII before parsing.
 final RegExp _partPattern = RegExp(
-  r'(?:\b(?:episode|ep\.?|chapter|ch\.?|volume|vol\.?|part)\s*\.?\s*(\d+(?:\.\d+)?)|第\s*([0-9０-９]+(?:\.[0-9０-９]+)?)\s*[話章])',
+  r'(?:\b(?:episode|ep\.?|chapter|ch\.?|volume|vol\.?|part)\s*\.?\s*([0-9０-９]+(?:[.．][0-9０-９]+)?)|第\s*([0-9０-９]+(?:[.．][0-9０-９]+)?)\s*[話章])',
   caseSensitive: false,
 );
 
-/// Fullwidth digits to their ASCII value.
-String _asciiDigits(String raw) => raw.replaceAllMapped(
+/// Fullwidth digits and decimal point to their ASCII value.
+String _asciiDigits(String raw) => raw
+    .replaceAll('．', '.')
+    .replaceAllMapped(
       RegExp('[０-９]'),
       (m) => String.fromCharCode(m[0]!.codeUnitAt(0) - 0xFF10 + 0x30),
     );

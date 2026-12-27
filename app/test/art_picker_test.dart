@@ -353,14 +353,17 @@ void main() {
       temp,
       core.LoadedLibrary(library: core.Library(games: [g])),
     );
+    final pending = Completer<http.Response>();
     await harness.open(
       game: g,
-      http: MockClient((_) => Completer<http.Response>().future),
+      http: MockClient((_) => pending.future),
     );
     await tester.pump();
 
     expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(tester.getSize(find.byType(TsumigeLogoShimmer)), const Size(48, 48));
+    pending.complete(http.Response('{"results":[]}', 200));
+    await tester.pump();
   });
 
   testWidgets(

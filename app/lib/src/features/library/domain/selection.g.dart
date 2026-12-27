@@ -136,7 +136,7 @@ final class MultiSelectionProvider
   }
 }
 
-String _$multiSelectionHash() => r'490794ec413148132732add275f8c64cd1887797';
+String _$multiSelectionHash() => r'a3ff5598ce9f53933921053c01d30e919d21b198';
 
 /// Several grid tiles selected with Ctrl/Shift for Combine. The single
 /// selection ([SelectedGameId]) is untouched: while 2 or more tiles are
@@ -256,4 +256,4 @@ final class SelectedGameProvider
   }
 }
 
-String _$selectedGameHash() => r'6df81fd47f84b95290308e4b8cbbbcd7e74869bb';
+String _$selectedGameHash() => r'c514f35f6f649386fb8e09c8bc70e3ddd24fc94d';

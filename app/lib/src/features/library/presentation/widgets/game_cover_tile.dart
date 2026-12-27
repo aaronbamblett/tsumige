@@ -83,9 +83,11 @@ class _GameCoverTileState extends ConsumerState<GameCoverTile> {
     final settledPhysical = settled * MediaQuery.devicePixelRatioOf(context);
     final source = coverSourceFor(game, dir, settledPhysical, exists);
     final selectId = widget.selectId ?? game.id;
-    final selected =
-        ref.watch(selectedGameIdProvider) == selectId ||
-        ref.watch(multiSelectionProvider).contains(selectId);
+    final multiSelection = ref.watch(multiSelectionProvider);
+    final selected = multiSelection.length >= 2
+        ? multiSelection.contains(selectId)
+        : ref.watch(selectedGameIdProvider) == selectId ||
+            multiSelection.contains(selectId);
     final colorScheme = Theme.of(context).colorScheme;
     const coverRadius = BorderRadius.all(Radius.circular(10));
     final keyboardFocus =
@@ -109,7 +111,6 @@ class _GameCoverTileState extends ConsumerState<GameCoverTile> {
             selectId,
             [for (final tile in ref.read(visibleTilesProvider)) tile.key],
           );
-          single.select(selectId);
         } else if (HardwareKeyboard.instance.isControlPressed ||
             HardwareKeyboard.instance.isMetaPressed) {
           multi.toggle(selectId);
