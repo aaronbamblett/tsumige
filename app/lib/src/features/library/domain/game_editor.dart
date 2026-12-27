@@ -351,7 +351,11 @@ Future<String?> pickPath(
     {String? initialDirectory, PathPickMode mode = PathPickMode.file}) async {
   switch (mode) {
     case PathPickMode.folder:
-      return FilePicker.getDirectoryPath(initialDirectory: initialDirectory);
+      final uri = await FilePicker.pickDirectory(
+        initialDirectory: initialDirectory,
+      );
+      if (uri == null) return null;
+      return uri.isScheme('file') ? uri.toFilePath() : uri.path;
     case PathPickMode.file:
       final picked = await FilePicker.pickFiles(
         initialDirectory: initialDirectory,

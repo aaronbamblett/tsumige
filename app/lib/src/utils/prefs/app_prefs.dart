@@ -143,7 +143,7 @@ class TagExclude extends _$TagExclude with PrefsMixin<List<String>> {
   void set(List<String> value) => state = value;
 }
 
-/// Default Wine/Proton prefix for games. Nothing reads it yet.
+/// Default Wine/Proton prefix for games.
 @riverpod
 class LaunchPrefix extends _$LaunchPrefix with PrefsMixin<String> {
   @override
@@ -152,7 +152,7 @@ class LaunchPrefix extends _$LaunchPrefix with PrefsMixin<String> {
   void set(String value) => state = value;
 }
 
-/// Default runner override; null means umu's default. Nothing reads it yet.
+/// Default Proton runner override; null means umu's default.
 @riverpod
 class LaunchRunner extends _$LaunchRunner with PrefsMixin<String?> {
   @override
@@ -161,7 +161,7 @@ class LaunchRunner extends _$LaunchRunner with PrefsMixin<String?> {
   void set(String? value) => state = value;
 }
 
-/// Default locale for launched games. Nothing reads it yet.
+/// Default locale for launched games.
 @riverpod
 class LaunchLocale extends _$LaunchLocale with PrefsMixin<String> {
   @override
@@ -170,7 +170,7 @@ class LaunchLocale extends _$LaunchLocale with PrefsMixin<String> {
   void set(String value) => state = value;
 }
 
-/// Default UMU game id for launched games. Nothing reads it yet.
+/// Default UMU game id for launched games.
 @riverpod
 class LaunchUmuGameId extends _$LaunchUmuGameId with PrefsMixin<String> {
   @override

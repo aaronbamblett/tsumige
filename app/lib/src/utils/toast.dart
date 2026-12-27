@@ -4,7 +4,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 
 class Toast {
@@ -58,16 +58,22 @@ class _ToastBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(8),
-        color: backgroundColor,
-      ),
-      child: Text(
-        text,
-        style: TextStyle(color: textColor),
-        textAlign: TextAlign.center,
+    final textStyle =
+        Theme.of(context).textTheme.bodyMedium?.copyWith(color: textColor) ??
+        TextStyle(color: textColor);
+    return Material(
+      type: MaterialType.transparency,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(8),
+          color: backgroundColor,
+        ),
+        child: Text(
+          text,
+          style: textStyle,
+          textAlign: TextAlign.center,
+        ),
       ),
     );
   }

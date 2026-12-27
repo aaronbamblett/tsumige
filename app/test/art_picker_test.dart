@@ -9,7 +9,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:http/http.dart' as http;
@@ -442,16 +442,23 @@ void main() {
       await tester.tap(find.text('Choose file…'));
       await tester.pump();
       await tester.pump();
-      await runRealFlow(tester, () async {
-        await tester.tap(find.text('Save'));
-        await tester.pump();
-      }, () => harness.game.cover == 'g1.png');
+      await runRealFlow(
+        tester,
+        () async {
+          await tester.tap(find.text('Save'));
+          await tester.pump();
+        },
+        () =>
+            harness.game.cover == 'g1.png' &&
+            File(core.thumbPath(harness.dir, 'g1', 512)).existsSync(),
+      );
       expect(
         File(p.join(harness.dir.coversOriginal.path, 'g1.png')).existsSync(),
         isTrue,
       );
       expect(harness.game.background, isNull);
       expect(harness.game.coverSource, 'file');
+      expect(find.byType(ArtPickerDialog), findsNothing);
     },
   );
 

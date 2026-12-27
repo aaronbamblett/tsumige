@@ -8,17 +8,20 @@ part of 'launch_actions.dart';
 
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // ignore_for_file: type=lint, type=warning
-/// `umu-run` resolved from PATH. A seam so tests can force it missing.
+/// `umu-run` resolved from PATH, on the host when inside a Flatpak. A seam so
+/// tests can force it missing.
 
 @ProviderFor(umuRunPath)
 final umuRunPathProvider = UmuRunPathProvider._();
 
-/// `umu-run` resolved from PATH. A seam so tests can force it missing.
+/// `umu-run` resolved from PATH, on the host when inside a Flatpak. A seam so
+/// tests can force it missing.
 
 final class UmuRunPathProvider
     extends $FunctionalProvider<String?, String?, String?>
     with $Provider<String?> {
-  /// `umu-run` resolved from PATH. A seam so tests can force it missing.
+  /// `umu-run` resolved from PATH, on the host when inside a Flatpak. A seam so
+  /// tests can force it missing.
   UmuRunPathProvider._()
     : super(
         from: null,
@@ -52,7 +55,7 @@ final class UmuRunPathProvider
   }
 }
 
-String _$umuRunPathHash() => r'957306b128356837c69fc736846b5bc3a8a900f1';
+String _$umuRunPathHash() => r'f96527b20f9e082048a7ffeb60ebe8b242023eec';
 
 /// The real game runner, wired to the data folder and the repository.
 /// Tests override this with a fake that never starts a process.
@@ -101,7 +104,7 @@ final class GameRunnerProvider
   }
 }
 
-String _$gameRunnerHash() => r'953f0715bacf419b1af96fe06f1084f3cdc272ce';
+String _$gameRunnerHash() => r'8037ff8e3fa999cb68a4e7bcad2af246825bc608';
 
 /// The session store behind [gameRunnerProvider], shared with startup
 /// recovery so both write through the repository.

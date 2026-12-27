@@ -338,7 +338,7 @@ final class TagIncludeProvider
   }
 }
 
-String _$tagIncludeHash() => r'ad6ffee1c297d7715059bdc9f9b7f05126c209ce';
+String _$tagIncludeHash() => r'8fd47bb1301882082371119c0642215df7804245';
 
 /// Tags the library is filtered to; a game matches when it carries any of
 /// them. Empty means no include filter.
@@ -423,15 +423,15 @@ abstract class _$TagExclude extends $Notifier<List<String>> {
   }
 }
 
-/// Default Wine/Proton prefix for games. Nothing reads it yet.
+/// Default Wine/Proton prefix for games.
 
 @ProviderFor(LaunchPrefix)
 final launchPrefixProvider = LaunchPrefixProvider._();
 
-/// Default Wine/Proton prefix for games. Nothing reads it yet.
+/// Default Wine/Proton prefix for games.
 final class LaunchPrefixProvider
     extends $NotifierProvider<LaunchPrefix, String> {
-  /// Default Wine/Proton prefix for games. Nothing reads it yet.
+  /// Default Wine/Proton prefix for games.
   LaunchPrefixProvider._()
     : super(
         from: null,
@@ -461,7 +461,7 @@ final class LaunchPrefixProvider
 
 String _$launchPrefixHash() => r'8a7c03e64dbd282e1108a1c02e83cd58cdb6de30';
 
-/// Default Wine/Proton prefix for games. Nothing reads it yet.
+/// Default Wine/Proton prefix for games.
 
 abstract class _$LaunchPrefix extends $Notifier<String> {
   String build();
@@ -481,15 +481,15 @@ abstract class _$LaunchPrefix extends $Notifier<String> {
   }
 }
 
-/// Default runner override; null means umu's default. Nothing reads it yet.
+/// Default Proton runner override; null means umu's default.
 
 @ProviderFor(LaunchRunner)
 final launchRunnerProvider = LaunchRunnerProvider._();
 
-/// Default runner override; null means umu's default. Nothing reads it yet.
+/// Default Proton runner override; null means umu's default.
 final class LaunchRunnerProvider
     extends $NotifierProvider<LaunchRunner, String?> {
-  /// Default runner override; null means umu's default. Nothing reads it yet.
+  /// Default Proton runner override; null means umu's default.
   LaunchRunnerProvider._()
     : super(
         from: null,
@@ -519,7 +519,7 @@ final class LaunchRunnerProvider
 
 String _$launchRunnerHash() => r'55cec9eef11589afbac25570a8c52ba6e4002c92';
 
-/// Default runner override; null means umu's default. Nothing reads it yet.
+/// Default Proton runner override; null means umu's default.
 
 abstract class _$LaunchRunner extends $Notifier<String?> {
   String? build();
@@ -539,15 +539,15 @@ abstract class _$LaunchRunner extends $Notifier<String?> {
   }
 }
 
-/// Default locale for launched games. Nothing reads it yet.
+/// Default locale for launched games.
 
 @ProviderFor(LaunchLocale)
 final launchLocaleProvider = LaunchLocaleProvider._();
 
-/// Default locale for launched games. Nothing reads it yet.
+/// Default locale for launched games.
 final class LaunchLocaleProvider
     extends $NotifierProvider<LaunchLocale, String> {
-  /// Default locale for launched games. Nothing reads it yet.
+  /// Default locale for launched games.
   LaunchLocaleProvider._()
     : super(
         from: null,
@@ -577,7 +577,7 @@ final class LaunchLocaleProvider
 
 String _$launchLocaleHash() => r'2a5a3e48beb99e36da04a33c1745211cd040b5fa';
 
-/// Default locale for launched games. Nothing reads it yet.
+/// Default locale for launched games.
 
 abstract class _$LaunchLocale extends $Notifier<String> {
   String build();
@@ -597,15 +597,15 @@ abstract class _$LaunchLocale extends $Notifier<String> {
   }
 }
 
-/// Default UMU game id for launched games. Nothing reads it yet.
+/// Default UMU game id for launched games.
 
 @ProviderFor(LaunchUmuGameId)
 final launchUmuGameIdProvider = LaunchUmuGameIdProvider._();
 
-/// Default UMU game id for launched games. Nothing reads it yet.
+/// Default UMU game id for launched games.
 final class LaunchUmuGameIdProvider
     extends $NotifierProvider<LaunchUmuGameId, String> {
-  /// Default UMU game id for launched games. Nothing reads it yet.
+  /// Default UMU game id for launched games.
   LaunchUmuGameIdProvider._()
     : super(
         from: null,
@@ -635,7 +635,7 @@ final class LaunchUmuGameIdProvider
 
 String _$launchUmuGameIdHash() => r'97d5d0fad52354fdbcecc674b3dc0a327adb9234';
 
-/// Default UMU game id for launched games. Nothing reads it yet.
+/// Default UMU game id for launched games.
 
 abstract class _$LaunchUmuGameId extends $Notifier<String> {
   String build();

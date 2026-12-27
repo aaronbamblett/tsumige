@@ -12,7 +12,7 @@ Open a feature request that describes the problem you are trying to solve, not o
 
 ## Development
 
-Flutter is pinned in `.fvmrc` (3.47.7). Install it with fvm and run every command from `app/`:
+Flutter is pinned in `.fvmrc` (3.50.4). Install it with fvm and run every command from `app/`:
 
 ```sh
 cd app

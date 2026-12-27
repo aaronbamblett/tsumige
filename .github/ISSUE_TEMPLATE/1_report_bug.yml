@@ -96,4 +96,3 @@ body:
           required: true
         - label: "I am on the [latest release](https://github.com/aaronbamblett/tsumige/releases/latest)."
           required: true
-        - label: This report was written by AI with no human review.
