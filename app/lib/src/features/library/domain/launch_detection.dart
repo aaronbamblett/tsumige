@@ -12,6 +12,7 @@ import '../../../core/host_platform.dart';
 import '../../../core/launch/launch_modes.dart';
 import '../../../core/model.dart';
 import 'folder_import.dart';
+import 'steam_library.dart';
 
 /// The launch mode for the game at [path], a game file or a game folder,
 /// with the Steam app id when the game sits in a Steam library.
@@ -52,7 +53,8 @@ Future<int?> _steamAppId(String path) async {
   } on FileSystemException {
     return null;
   }
-  final manifest = RegExp(r'^appmanifest_\d+\.acf$');
+  final manifest = RegExp(r'^appmanifest_\d+\.acf$', caseSensitive: false);
+  final wantDir = installDir.toLowerCase();
   for (final entry in entries) {
     if (entry is! File || !manifest.hasMatch(p.basename(entry.path))) continue;
     final String text;
@@ -61,10 +63,11 @@ Future<int?> _steamAppId(String path) async {
     } on FileSystemException {
       continue;
     }
-    final dir = RegExp(r'"installdir"\s+"([^"]*)"').firstMatch(text)?.group(1);
-    if (dir != installDir) continue;
-    final id = RegExp(r'"appid"\s+"(\d+)"').firstMatch(text)?.group(1);
-    if (id != null) return int.parse(id);
+    final fields = parseAppManifestFields(text);
+    final dir = fields['installdir'];
+    if (dir == null || dir.toLowerCase() != wantDir) continue;
+    final id = int.tryParse(fields['appid'] ?? '');
+    if (id != null) return id;
   }
   return null;
 }
@@ -73,8 +76,8 @@ Future<int?> _steamAppId(String path) async {
   var current = p.normalize(path);
   while (true) {
     final parent = p.dirname(current);
-    if (p.basename(parent) == 'common' &&
-        p.basename(p.dirname(parent)) == 'steamapps') {
+    if (p.basename(parent).toLowerCase() == 'common' &&
+        p.basename(p.dirname(parent)).toLowerCase() == 'steamapps') {
       return (installDir: p.basename(current), steamapps: p.dirname(parent));
     }
     if (parent == current) return null;

@@ -23,6 +23,15 @@ const int webpQuality = 85;
 
 const List<String> _originalExtensions = ['png', 'jpg', 'webp', 'gif'];
 
+const int maxCoverBytes = 50 * 1024 * 1024;
+const int maxCoverDimension = 16384;
+
+final Random _tmpRng = Random();
+int _tmpSeq = 0;
+
+String _uniqueTmp(String path) =>
+    '$path.$pid.${++_tmpSeq}.${_tmpRng.nextInt(1 << 20)}.tmp';
+
 enum CoverError { unknownFormat, decodeFailed }
 
 class CoverException implements Exception {
@@ -74,10 +83,50 @@ String _extensionFor(Uint8List bytes, String gameId) {
   return ext;
 }
 
+img.Image _decodeSingleFrame(Uint8List bytes) {
+  if (bytes.length > maxCoverBytes) {
+    throw const CoverException.decodeFailed('image exceeds size limit');
+  }
+  final decoder = img.findDecoderForData(bytes);
+  if (decoder == null) {
+    throw const CoverException.decodeFailed('no decoder for image');
+  }
+  final info = decoder.startDecode(bytes);
+  if (info == null) {
+    throw const CoverException.decodeFailed('could not read image header');
+  }
+  if (info.width <= 0 ||
+      info.height <= 0 ||
+      info.width > maxCoverDimension ||
+      info.height > maxCoverDimension) {
+    throw const CoverException.decodeFailed('image dimensions out of range');
+  }
+  final frame = decoder.decodeFrame(0);
+  if (frame == null) {
+    throw const CoverException.decodeFailed('could not decode cover');
+  }
+  return frame;
+}
+
+void _validateDecodable(Uint8List bytes) {
+  try {
+    _decodeSingleFrame(bytes);
+  } catch (e) {
+    if (e is CoverException) rethrow;
+    throw CoverException.decodeFailed('$e');
+  }
+}
+
 Future<String> storeOriginal(
     DataDir dir, String gameId, Uint8List bytes) async {
   final ext = _extensionFor(bytes, gameId);
+  _validateDecodable(bytes);
   await dir.coversOriginal.create(recursive: true);
+  final name = '$gameId.$ext';
+  final dest = File(p.join(dir.coversOriginal.path, name));
+  final tmp = File(_uniqueTmp(dest.path));
+  await tmp.writeAsBytes(bytes, flush: true);
+  await tmp.rename(dest.path);
   for (final other in _originalExtensions) {
     if (other == ext) continue;
     final stale = File(p.join(dir.coversOriginal.path, '$gameId.$other'));
@@ -87,11 +136,6 @@ Future<String> storeOriginal(
     final stale = File(thumbPath(dir, gameId, width));
     if (await stale.exists()) await stale.delete();
   }
-  final name = '$gameId.$ext';
-  final dest = File(p.join(dir.coversOriginal.path, name));
-  final tmp = File('${dest.path}.$pid.tmp');
-  await tmp.writeAsBytes(bytes, flush: true);
-  await tmp.rename(dest.path);
   return name;
 }
 
@@ -100,17 +144,18 @@ Future<String> storeOriginal(
 Future<String> storeBackground(
     DataDir dir, String gameId, Uint8List bytes) async {
   final ext = _extensionFor(bytes, gameId);
+  _validateDecodable(bytes);
   await dir.coversBackground.create(recursive: true);
+  final name = '$gameId.$ext';
+  final dest = File(p.join(dir.coversBackground.path, name));
+  final tmp = File(_uniqueTmp(dest.path));
+  await tmp.writeAsBytes(bytes, flush: true);
+  await tmp.rename(dest.path);
   for (final other in _originalExtensions) {
     if (other == ext) continue;
     final stale = File(p.join(dir.coversBackground.path, '$gameId.$other'));
     if (await stale.exists()) await stale.delete();
   }
-  final name = '$gameId.$ext';
-  final dest = File(p.join(dir.coversBackground.path, name));
-  final tmp = File('${dest.path}.$pid.tmp');
-  await tmp.writeAsBytes(bytes, flush: true);
-  await tmp.rename(dest.path);
   return name;
 }
 
@@ -118,11 +163,7 @@ void _renderThumbnails(String root, String gameId, Uint8List bytes,
     {void Function(String finalPath, String tmpPath)? onBeforeRename}) {
   img.Image decoded;
   try {
-    final candidate = img.decodeImage(bytes);
-    if (candidate == null) {
-      throw const CoverException.decodeFailed('could not decode cover');
-    }
-    decoded = candidate;
+    decoded = _decodeSingleFrame(bytes);
   } catch (e) {
     if (e is CoverException) rethrow;
     throw CoverException.decodeFailed('$e');
@@ -137,7 +178,7 @@ void _renderThumbnails(String root, String gameId, Uint8List bytes,
             width: target, interpolation: img.Interpolation.average);
     final out = File(_thumbPath(root, gameId, width));
     out.parent.createSync(recursive: true);
-    final tmp = File('${out.path}.$pid.tmp');
+    final tmp = File(_uniqueTmp(out.path));
     tmp.writeAsBytesSync(encoder.encode(resized), flush: true);
     onBeforeRename?.call(out.path, tmp.path);
     tmp.renameSync(out.path);
@@ -147,6 +188,9 @@ void _renderThumbnails(String root, String gameId, Uint8List bytes,
 Future<void> writeThumbnails(
     DataDir dir, String gameId, String original,
     {void Function(String finalPath, String tmpPath)? onBeforeRename}) async {
+  if (!isSafeArtFilename(original)) {
+    throw CoverException.decodeFailed('invalid cover filename: $original');
+  }
   final bytes = await File(p.join(dir.coversOriginal.path, original))
       .readAsBytes();
   _renderThumbnails(dir.root, gameId, bytes,
@@ -155,6 +199,9 @@ Future<void> writeThumbnails(
 
 (String, String?)? _renderJob(String root, String id, String original) {
   try {
+    if (!isSafeArtFilename(original)) {
+      return (id, 'invalid cover filename');
+    }
     final bytes =
         File(p.join(root, 'covers', 'original', original)).readAsBytesSync();
     _renderThumbnails(root, id, bytes);
@@ -214,7 +261,7 @@ Future<ThumbReport> ensureThumbnails(
   final jobs = <(String, String)>[];
   for (final game in library.games) {
     final cover = game.cover;
-    if (cover == null) continue;
+    if (!isSafeArtFilename(cover)) continue;
     var missing = false;
     for (final width in thumbWidths) {
       if (!File(thumbPath(dir, game.id, width)).existsSync()) {
@@ -222,7 +269,7 @@ Future<ThumbReport> ensureThumbnails(
         break;
       }
     }
-    if (missing) jobs.add((game.id, cover));
+    if (missing) jobs.add((game.id, cover!));
   }
   if (jobs.isEmpty) return ThumbReport();
   return generateThumbnails(dir, jobs,

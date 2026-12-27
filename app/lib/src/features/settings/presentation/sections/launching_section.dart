@@ -7,6 +7,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
+import '../../../../constants/pref_keys.dart' as keys;
 import '../../../../core/launch/detect.dart';
 import '../../../../utils/prefs/app_prefs.dart';
 import '../../../../utils/theme/brand.dart';
@@ -56,7 +57,14 @@ class _PrefixField extends ConsumerWidget {
               initial: prefix,
               isPath: true,
               middleEllipsis: true,
-              onSave: set,
+              onSave: (value) {
+                final trimmed = value.trim();
+                set(
+                  trimmed.isEmpty
+                      ? keys.PrefKey.launchPrefix.defaultValue as String
+                      : trimmed,
+                );
+              },
             ),
           ),
           const SizedBox(width: 8),

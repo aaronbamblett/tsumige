@@ -142,6 +142,8 @@ Future<List<String>> steamRoots(
     } else {
       candidates.addAll([
         context.join(home, '.steam', 'steam'),
+        context.join(home, '.steam', 'root'),
+        context.join(home, '.steam', 'debian-installation'),
         context.join(home, '.local', 'share', 'Steam'),
         context.join(
           home,
@@ -150,6 +152,14 @@ Future<List<String>> steamRoots(
           'com.valvesoftware.Steam',
           '.local',
           'share',
+          'Steam',
+        ),
+        context.join(
+          home,
+          '.var',
+          'app',
+          'com.valvesoftware.Steam',
+          'data',
           'Steam',
         ),
       ]);
@@ -179,18 +189,42 @@ List<String> parseLibraryFoldersVdf(String text) {
 String _unescapeVdf(String value) =>
     value.replaceAllMapped(RegExp(r'\\(.)'), (m) => m.group(1)!);
 
+/// Top-level key/value fields from a Steam `.acf` manifest, with backslash
+/// escapes undone. When braces are present, only depth-1 fields (directly
+/// under `"AppState"`) are captured so nested blocks cannot shadow them.
+Map<String, String> parseAppManifestFields(String text) {
+  final values = <String, String>{};
+  final pair = RegExp(r'^\s*"([^"]+)"\s+"((?:[^"\\]|\\.)*)"\s*$');
+  final hasBraces = text.contains('{');
+  var depth = 0;
+  for (final rawLine in text.split('\n')) {
+    final line = rawLine.trim();
+    if (line.isEmpty || line.startsWith('//')) continue;
+    if (line == '{') {
+      depth++;
+      continue;
+    }
+    if (line == '}') {
+      if (depth > 0) depth--;
+      continue;
+    }
+    if (!hasBraces || depth == 1) {
+      final match = pair.firstMatch(line);
+      if (match != null) {
+        values[match.group(1)!] = _unescapeVdf(match.group(2)!);
+      }
+    }
+  }
+  return values;
+}
+
 /// The fields an `appmanifest_<appid>.acf` holds: the app id, the display
 /// name, the folder under `steamapps/common` (empty when the manifest has
 /// none) and the StateFlags (0 when the manifest has none). Null when the
 /// app id or the name is missing.
 ({int appId, String name, String installDir, int stateFlags})?
 parseAppManifest(String text) {
-  final values = <String, String>{};
-  for (final match in RegExp(
-    r'"([^"]+)"\s+"((?:[^"\\]|\\.)*)"',
-  ).allMatches(text)) {
-    values[match.group(1)!] = _unescapeVdf(match.group(2)!);
-  }
+  final values = parseAppManifestFields(text);
   final appId = int.tryParse(values['appid'] ?? '');
   final name = values['name'] ?? '';
   if (appId == null || name.isEmpty) return null;

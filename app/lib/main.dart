@@ -39,10 +39,26 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   HttpOverrides.global = TsumigeHttpOverrides();
   final env = Platform.environment;
-  if (Platform.isLinux) await migrateLegacyDataDir(env);
-  if (Platform.isLinux) await migrateLegacyPrefsFile(env);
+  if (Platform.isLinux) {
+    try {
+      await migrateLegacyDataDir(env);
+    } catch (e) {
+      debugPrint('Legacy data migration failed: $e');
+    }
+    try {
+      await migrateLegacyPrefsFile(env);
+    } catch (e) {
+      debugPrint('Legacy prefs migration failed: $e');
+    }
+  }
   final prefs = await SharedPreferences.getInstance();
-  await migrateLaunchPrefix(prefs, env);
+  if (Platform.isLinux) {
+    try {
+      await migrateLaunchPrefix(prefs, env);
+    } catch (e) {
+      debugPrint('Legacy prefix migration failed: $e');
+    }
+  }
   await initDesktopWindow(prefs);
   registerFontLicenses();
   runApp(

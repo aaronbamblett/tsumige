@@ -33,7 +33,7 @@ CoverSource? coverSourceFor(
   bool Function(String path) exists,
 ) {
   final cover = game.cover;
-  if (cover == null || cover.isEmpty) return null;
+  if (!isSafeArtFilename(cover)) return null;
   for (final width in thumbWidths) {
     if (width < settledPhysicalWidth) continue;
     final path = thumbPath(dir, game.id, width);
@@ -42,7 +42,7 @@ CoverSource? coverSourceFor(
     }
   }
   return CoverSource(
-    path: p.join(dir.coversOriginal.path, cover),
+    path: p.join(dir.coversOriginal.path, cover!),
     isThumbnail: false,
   );
 }

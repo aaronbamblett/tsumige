@@ -87,7 +87,7 @@ class _LaunchTabState extends ConsumerState<LaunchTab> {
             ? _WineRunnerField(
                 game: game,
                 runners: wines,
-                defaultRunner: defaultRunner,
+                defaultRunner: null,
               )
             : _ProtonRunnerField(
                 game: game,
@@ -129,6 +129,7 @@ class _LaunchTabState extends ConsumerState<LaunchTab> {
                   leading: Icons.refresh_rounded,
                   label: 'Rescan',
                   onTap: () {
+                    ref.invalidate(umuRunPathProvider);
                     ref.invalidate(wineRunnersProvider);
                     ref.invalidate(protonRunnersProvider);
                     ref.invalidate(steamPrefixesProvider);
@@ -407,7 +408,6 @@ class _LaunchTextFieldState extends ConsumerState<_LaunchTextField> {
     }
     setState(() => _error = null);
     if (text == _focusValue) return;
-    _focusValue = text;
     _saveTo(_editGameId ?? widget.gameId, text);
   }
 
@@ -419,6 +419,7 @@ class _LaunchTextFieldState extends ConsumerState<_LaunchTextField> {
       }
       return;
     }
+    _focusValue = text;
     widget.onSave(_editor, gameId, text);
   }
 
@@ -641,8 +642,11 @@ class _WineRunnerFieldState extends ConsumerState<_WineRunnerField> {
                   initial: _selected() == _customKey ? (stored ?? '') : '',
                   hint: widget.defaultRunner ?? 'wine',
                   isPath: true,
-                  onSave: (editor, id, text) =>
-                      editor.update(id, (g) => g.launch.runner = text),
+                  onSave: (editor, id, text) => editor.update(
+                    id,
+                    (g) => g.launch.runner =
+                        text.trim().isEmpty ? null : text.trim(),
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
@@ -764,8 +768,11 @@ class _ProtonRunnerFieldState extends ConsumerState<_ProtonRunnerField> {
                   initial: _selected() == _customKey ? (stored ?? '') : '',
                   hint: widget.defaultRunner ?? 'umu default',
                   isPath: true,
-                  onSave: (editor, id, text) =>
-                      editor.update(id, (g) => g.launch.runner = text),
+                  onSave: (editor, id, text) => editor.update(
+                    id,
+                    (g) => g.launch.runner =
+                        text.trim().isEmpty ? null : text.trim(),
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
@@ -888,8 +895,11 @@ class _PrefixFieldState extends ConsumerState<_PrefixField> {
                   initial: _selected() == _customKey ? (stored ?? '') : '',
                   hint: widget.defaultPrefix,
                   isPath: true,
-                  onSave: (editor, id, text) =>
-                      editor.update(id, (g) => g.launch.prefix = text),
+                  onSave: (editor, id, text) => editor.update(
+                    id,
+                    (g) => g.launch.prefix =
+                        text.trim().isEmpty ? null : text.trim(),
+                  ),
                 ),
               ),
               const SizedBox(width: 8),

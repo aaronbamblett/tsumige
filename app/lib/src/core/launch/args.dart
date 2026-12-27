@@ -35,9 +35,12 @@ List<String> splitArgs(String input) {
         continue;
       }
       if (c == '\\' && i + 1 < input.length) {
-        current.write(input[i + 1]);
-        i += 2;
-        continue;
+        final next = input[i + 1];
+        if (next == '"' || next == '\\') {
+          current.write(next);
+          i += 2;
+          continue;
+        }
       }
       current.write(c);
       i++;
@@ -51,6 +54,7 @@ List<String> splitArgs(String input) {
     }
     if (c == '\\' && i + 1 < input.length) {
       current.write(input[i + 1]);
+      inArg = true;
       i += 2;
       continue;
     }

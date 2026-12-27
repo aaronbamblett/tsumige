@@ -489,10 +489,16 @@ void main() {
       await tester.pump();
       await tester.tap(find.text('Use cover'));
       await tester.pump();
-      await runRealFlow(tester, () async {
-        await tester.tap(find.text('Save'));
-        await tester.pump();
-      }, () => harness.game.background == null);
+      await runRealFlow(
+        tester,
+        () async {
+          await tester.tap(find.text('Save'));
+          await tester.pump();
+        },
+        () =>
+            harness.game.background == null &&
+            !File(p.join(dir.coversBackground.path, 'g1.png')).existsSync(),
+      );
       expect(
         File(p.join(dir.coversBackground.path, 'g1.png')).existsSync(),
         isFalse,

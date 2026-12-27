@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 
 import '../host_platform.dart';
 import '../../features/library/domain/steam_library.dart';
+import 'launch_command.dart';
 
 class WineRunner {
   const WineRunner({
@@ -72,6 +73,38 @@ List<WineRunner> detectWineRunners(
   return _sortedRunners(runners);
 }
 
+const _linuxSteamRoots = [
+  '.local/share/Steam',
+  '.steam/steam',
+  '.steam/root',
+  '.steam/debian-installation',
+  '.var/app/com.valvesoftware.Steam/.local/share/Steam',
+  '.var/app/com.valvesoftware.Steam/data/Steam',
+];
+
+List<String> _steamLibraryDirs(String fsRoot, String home) {
+  final libs = <String>[];
+  final seen = <String>{};
+  void addLib(String dir) {
+    if (!Directory(dir).existsSync()) return;
+    if (seen.add(_realKey(dir))) libs.add(dir);
+  }
+  for (final rel in _linuxSteamRoots) {
+    final root = _under(fsRoot, home, rel);
+    if (!Directory(root).existsSync()) continue;
+    addLib(root);
+    final vdf = File(p.join(root, 'steamapps', 'libraryfolders.vdf'));
+    try {
+      if (vdf.existsSync()) {
+        for (final extra in parseLibraryFoldersVdf(vdf.readAsStringSync())) {
+          addLib(_rooted(fsRoot, extra));
+        }
+      }
+    } catch (_) {}
+  }
+  return libs;
+}
+
 List<ProtonRunner> detectProtonRunners(
   Map<String, String> hostEnv, {
   String fsRoot = '',
@@ -84,18 +117,17 @@ List<ProtonRunner> detectProtonRunners(
   try {
     final home = _hostHomeDir(hostEnv);
     if (home == null) return runners;
-    const protonDirs = [
-      '.local/share/Steam/compatibilitytools.d',
-      '.steam/root/compatibilitytools.d',
-      '.var/app/com.valvesoftware.Steam/data/Steam/compatibilitytools.d',
-      '.steam/debian-installation/compatibilitytools.d',
-      '.local/share/Steam/steamapps/common',
-      '.steam/root/steamapps/common',
-      '.steam/debian-installation/steamapps/common',
-      '.var/app/com.valvesoftware.Steam/data/Steam/steamapps/common',
-    ];
-    for (final dir in protonDirs) {
-      _addProtonRunnersFromDirectory(runners, _under(fsRoot, home, dir));
+    for (final rel in _linuxSteamRoots) {
+      _addProtonRunnersFromDirectory(
+        runners,
+        p.join(_under(fsRoot, home, rel), 'compatibilitytools.d'),
+      );
+    }
+    for (final lib in _steamLibraryDirs(fsRoot, home)) {
+      _addProtonRunnersFromDirectory(
+        runners,
+        p.join(lib, 'steamapps', 'common'),
+      );
     }
   } catch (_) {}
   runners.sort(
@@ -116,14 +148,11 @@ List<SteamPrefix> detectSteamPrefixes(
   try {
     final home = _hostHomeDir(hostEnv);
     if (home == null) return prefixes;
-    const compatdataDirs = [
-      '.local/share/Steam/steamapps/compatdata',
-      '.steam/root/steamapps/compatdata',
-      '.steam/debian-installation/steamapps/compatdata',
-      '.var/app/com.valvesoftware.Steam/data/Steam/steamapps/compatdata',
-    ];
-    for (final dir in compatdataDirs) {
-      _addSteamPrefixesFromDirectory(prefixes, _under(fsRoot, home, dir));
+    for (final lib in _steamLibraryDirs(fsRoot, home)) {
+      _addSteamPrefixesFromDirectory(
+        prefixes,
+        p.join(lib, 'steamapps', 'compatdata'),
+      );
     }
   } catch (_) {}
   prefixes.sort((a, b) {
@@ -217,6 +246,21 @@ void _addPathWineRunners(
   Map<String, String> hostEnv,
   String fsRoot,
 ) {
+  if (hostEnv.containsKey('FLATPAK_ID') && fsRoot.isEmpty) {
+    for (final binaryName in ['wine', 'wine64']) {
+      final binary = findOnHostPath(binaryName);
+      if (binary != null && _runnerMissing(runners, binary)) {
+        runners.add(
+          WineRunner(
+            name: 'System $binaryName',
+            binary: binary,
+            source: 'path',
+          ),
+        );
+      }
+    }
+    return;
+  }
   final pathValue = hostEnv['PATH'];
   if (pathValue == null || pathValue.isEmpty) return;
   for (final directory in pathValue.split(':')) {

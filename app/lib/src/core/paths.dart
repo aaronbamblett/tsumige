@@ -17,9 +17,14 @@ import 'host_platform.dart';
 /// rest joined back on, then normalised.
 void Function(String path)? onRealPath;
 
-String realPath(String path) {
+String realPath(String path, {Map<String, String>? env}) {
   onRealPath?.call(path);
   if (path.isEmpty) return path;
+  if (path == '~' || path.startsWith('~/')) {
+    final home = (env ?? Platform.environment)['HOME'];
+    if (home == null || home.isEmpty) return path;
+    path = path == '~' ? home : '$home/${path.substring(2)}';
+  }
   try {
     return File(path).resolveSymbolicLinksSync();
   } on FileSystemException {
@@ -46,7 +51,11 @@ String realPath(String path) {
 String xdgDataHome(Map<String, String> env) {
   final xdg = env['XDG_DATA_HOME'];
   if (xdg != null && xdg.isNotEmpty) return xdg;
-  return p.join(env['HOME'] ?? '', '.local', 'share');
+  final home = env['HOME'];
+  if (home == null || home.isEmpty) {
+    return p.join(Directory.systemTemp.path, '.local', 'share');
+  }
+  return p.join(home, '.local', 'share');
 }
 
 class DataDir {
@@ -61,14 +70,25 @@ class DataDir {
       case HostOs.linux:
         return DataDir(p.join(xdgDataHome(env), 'tsumige'));
       case HostOs.macos:
+        final home = env['HOME'];
+        final base = (home != null && home.isNotEmpty)
+            ? home
+            : Directory.systemTemp.path;
         return DataDir(p.join(
-          env['HOME'] ?? '',
+          base,
           'Library',
           'Application Support',
           'Tsumige',
         ));
       case HostOs.windows:
-        return DataDir(p.windows.join(env['APPDATA'] ?? '', 'Tsumige'));
+        final appData = env['APPDATA'];
+        final userProfile = env['USERPROFILE'];
+        final base = (appData != null && appData.isNotEmpty)
+            ? appData
+            : (userProfile != null && userProfile.isNotEmpty)
+                ? p.windows.join(userProfile, 'AppData', 'Roaming')
+                : Directory.systemTemp.path;
+        return DataDir(p.windows.join(base, 'Tsumige'));
     }
   }
 

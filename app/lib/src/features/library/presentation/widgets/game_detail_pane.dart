@@ -703,9 +703,11 @@ Future<void> _deleteGame(BuildContext context, WidgetRef ref, Game game) async {
   if (confirmed != true || !context.mounted) {
     return;
   }
-  await moveToTrash(ref.read(dataDirProvider), game);
-  if (!context.mounted) return;
-  await ref.read(gameEditorProvider).remove(game.id, context: context);
+  final dir = ref.read(dataDirProvider);
+  final removed =
+      await ref.read(gameEditorProvider).remove(game.id, context: context);
+  if (!removed) return;
+  await moveToTrash(dir, game);
 }
 
 class _Footer extends ConsumerWidget {

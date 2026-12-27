@@ -5,10 +5,22 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 import 'package:flutter/widgets.dart';
+import 'package:path/path.dart' as p;
 
 import 'json_read.dart';
 
 const int schemaVersion = 1;
+
+/// Whether [name] is a plain single filename safe to join under `covers/` or
+/// `trash/`: no path separators, no `..`, not empty, and never `game.json`.
+bool isSafeArtFilename(String? name) {
+  if (name == null || name.isEmpty) return false;
+  if (name == '.' || name == '..' || name == 'game.json') return false;
+  if (name.contains('/') || name.contains('\\') || name.contains('\x00')) {
+    return false;
+  }
+  return p.basename(name) == name;
+}
 
 const String vndbTitleKey = 'title';
 const String vndbOriginalTitleKey = 'original_title';
@@ -180,8 +192,8 @@ class Game {
         vndbVotecount: readIntOrNull(m, 'vndb_votecount'),
         vndbFetchedAt: readDateOrNull(m, 'vndb_fetched_at'),
         language: parseLanguage(readStringOrNull(m, 'language')),
-        cover: readStringOrNull(m, 'cover'),
-        background: readStringOrNull(m, 'background'),
+        cover: _safeArtOrNull(m, 'cover'),
+        background: _safeArtOrNull(m, 'background'),
         coverSource: readStringOrNull(m, 'cover_source'),
         backgroundSource: readStringOrNull(m, 'background_source'),
         coverAlignment: readAlignmentOrNull(m, 'cover_alignment'),
@@ -268,6 +280,11 @@ class Game {
 bool? _boolOrNull(Map m, String k) {
   final v = m[k];
   return v is bool ? v : null;
+}
+
+String? _safeArtOrNull(Map m, String k) {
+  final value = readStringOrNull(m, k);
+  return isSafeArtFilename(value) ? value : null;
 }
 
 /// Reads the VNDB values kept for fields the user edited. Kept in the same

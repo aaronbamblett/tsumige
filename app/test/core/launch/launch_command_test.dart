@@ -222,11 +222,14 @@ void main() {
     expect(command.workingDirectory, '/games/suba');
   });
 
-  test('overrideExe with wine uses the wine runner', () {
-    final game = gameWith(LaunchOverrides(mode: LaunchMode.wine));
+  test('overrideExe with wine uses the wine runner and omits game args', () {
+    final game = gameWith(LaunchOverrides(
+      mode: LaunchMode.wine,
+      arguments: '--fullscreen',
+    ));
     final command = build(game, overrideExe: '/games/suba/setup.exe');
-    expect(command.executable, '/defaults/proton');
-    expect(command.args.first, '/games/suba/setup.exe');
+    expect(command.executable, 'wine');
+    expect(command.args, ['/games/suba/setup.exe']);
     expect(command.workingDirectory, '/games/suba');
   });
 
@@ -307,7 +310,8 @@ void main() {
           '--env=LANG=ja_JP.UTF-8',
           '--env=LC_ALL=ja_JP.UTF-8',
           '--env=EXTRA=yes',
-          '/defaults/proton',
+          '--',
+          'wine',
           '/games/suba/game.exe',
           '--fullscreen',
         ],
@@ -330,6 +334,7 @@ void main() {
       [
         '--host',
         '--directory=/games/suba',
+        '--',
         '/games/suba/start.sh',
       ],
     );
@@ -386,7 +391,7 @@ void main() {
       );
       expect(found, '/usr/bin/umu-run');
       expect(executable, 'flatpak-spawn');
-      expect(arguments, ['--host', 'sh', '-c', 'command -v umu-run']);
+      expect(arguments, ['--host', 'sh', '-c', r'command -v "$1"', 'find', 'umu-run']);
     });
 
     test('returns null when the host shell exits non-zero', () {

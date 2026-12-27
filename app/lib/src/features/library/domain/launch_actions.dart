@@ -14,6 +14,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../../core/host_platform.dart';
 import '../../../core/launch/game_runner.dart';
 import '../../../core/launch/launch_command.dart';
+import '../../../core/launch/launch_modes.dart';
 import '../../../core/launch/process_table.dart';
 import '../../../core/launch/session_recorder.dart';
 import '../../../core/model.dart' as core;
@@ -22,6 +23,7 @@ import '../../../utils/prefs/app_prefs.dart';
 import '../../../utils/toast.dart';
 import '../data/library_repository.dart';
 import 'game_editor.dart';
+import 'runner_detection.dart';
 import 'running_games.dart';
 
 part 'launch_actions.g.dart';
@@ -97,6 +99,7 @@ class LaunchActions {
   LaunchActions(this._ref);
 
   final Ref _ref;
+  final Set<String> _busyGameIds = <String>{};
 
   LaunchDefaults _defaults() => LaunchDefaults(
         prefix: _ref.read(launchPrefixProvider),
@@ -109,22 +112,49 @@ class LaunchActions {
       _run(context, game);
 
   Future<void> runExeInPrefix(BuildContext context, core.Game game) async {
-    final picked = await runPicker(
-      context,
-      () => _ref.read(exePickerProvider)(game),
-    );
+    if (_busyGameIds.contains(game.id)) return;
+    _busyGameIds.add(game.id);
+    String? picked;
+    try {
+      picked = await runPicker(
+        context,
+        () => _ref.read(exePickerProvider)(game),
+      );
+    } finally {
+      _busyGameIds.remove(game.id);
+    }
     if (picked == null || !context.mounted) return;
+    if (isPortalPath(picked)) {
+      Toast(context).show(portalPathMessage);
+      return;
+    }
     await _run(context, game, overrideExe: picked);
+  }
+
+  Future<bool> _useFlatpakSteam(core.Game game) async {
+    final platform = _ref.read(hostPlatformProvider);
+    if (!platform.isLinux ||
+        effectiveLaunchMode(game, platform) != core.LaunchMode.steam) {
+      return false;
+    }
+    final hostSteam = platform.inFlatpak
+        ? await findOnHostPathAsync('steam')
+        : findOnPath('steam', Platform.environment, platform: platform);
+    if (hostSteam != null) return false;
+    return hasFlatpakSteam(platform);
   }
 
   Future<void> _run(BuildContext context, core.Game game,
       {String? overrideExe}) async {
+    if (!_busyGameIds.add(game.id)) return;
     try {
+      final flatpakSteam = await _useFlatpakSteam(game);
       final result = await _ref.read(gameRunnerProvider).launch(
             game,
             _defaults(),
             overrideExe: overrideExe,
             umuRunPath: _ref.read(umuRunPathProvider),
+            flatpakSteam: flatpakSteam,
             onPhase: (phase) {
               // Read the notifier fresh on every callback: it stays the same
               // live instance now that the provider is keep-alive.
@@ -159,6 +189,7 @@ class LaunchActions {
         Toast(context).showError('Failed to launch ${game.title}');
       }
     } finally {
+      _busyGameIds.remove(game.id);
       _ref.read(runningGamesProvider.notifier).remove(game.id);
     }
   }

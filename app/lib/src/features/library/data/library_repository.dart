@@ -71,7 +71,9 @@ class Library extends _$Library {
       ref.watch(libraryRepositoryProvider).load();
 
   Future<void> reload() async {
-    state = const AsyncLoading();
+    if (!state.hasValue) {
+      state = const AsyncLoading();
+    }
     state =
         await AsyncValue.guard(() => ref.read(libraryRepositoryProvider).load());
   }

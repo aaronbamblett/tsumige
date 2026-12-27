@@ -97,6 +97,7 @@ class FakeRunner extends GameRunner {
     LaunchDefaults defaults, {
     String? overrideExe,
     String? umuRunPath,
+    bool flatpakSteam = false,
     void Function(LaunchPhase)? onPhase,
   }) async {
     calls.add((game: game, overrideExe: overrideExe));

@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../../../utils/extensions/l10n.dart';
+import '../../../utils/platform/platform_runtime.dart';
 import 'sections/about_section.dart';
 import 'sections/advanced_section.dart';
 import 'sections/appearance_section.dart';
@@ -87,10 +88,24 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
     SettingsSection.about => const AboutSection(),
   };
 
+  List<SettingsSection> _visibleSections(bool isLinux) => [
+    for (final section in SettingsSection.values)
+      if (isLinux ||
+          (section != SettingsSection.launching &&
+              section != SettingsSection.advanced))
+        section,
+  ];
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final isLinux = ref.watch(hostPlatformProvider).isLinux;
+    final sections = _visibleSections(isLinux);
+    if (!sections.contains(_section)) {
+      _section = SettingsSection.appearance;
+      SettingsDialog.lastSection = _section;
+    }
     return Dialog(
       insetPadding: EdgeInsets.zero,
       backgroundColor: Colors.transparent,
@@ -147,7 +162,7 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
                         padding: const EdgeInsets.all(12),
                         child: Column(
                           children: [
-                            for (final section in SettingsSection.values)
+                            for (final section in sections)
                               Padding(
                                 padding: const EdgeInsets.only(bottom: 2),
                                 child: _NavItem(
