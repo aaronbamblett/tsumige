@@ -7,17 +7,22 @@
 import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
+import '../../../constants/app_distribution.dart';
+import '../../../core/app_update.dart';
 import '../../../core/launch/launch_modes.dart';
 import '../../../core/launch/session_recorder.dart';
 import '../../../core/model.dart' as core;
 import '../../../utils/platform/platform_runtime.dart';
+import '../../../utils/prefs/app_prefs.dart';
 import '../../../utils/startup_time.dart';
 import '../../../utils/toast.dart';
+import '../../settings/presentation/sections/app_update_dialog.dart';
 import '../data/library_repository.dart';
 import '../domain/cover_source.dart';
 import '../domain/launch_actions.dart';
@@ -79,6 +84,12 @@ class _PaneSlot extends StatelessWidget {
   }
 }
 
+/// Overridable startup update checker. Runs in release builds only so debug
+/// sessions and widget tests never hit the network unless overridden.
+final launchUpdateCheckerProvider = Provider<Future<AppUpdateInfo?> Function()>(
+  (ref) => kReleaseMode ? ref.read(appUpdateCheckerProvider) : () async => null,
+);
+
 /// The library view: toolbar above a lazy cover grid. After the first frame
 /// with data it prints `startup_ms` and fills in missing thumbnails in the
 /// background, rebuilding tiles only when thumbnails were generated.
@@ -122,6 +133,24 @@ class LibraryScreen extends HookConsumerWidget {
         if (!context.mounted) return;
         if (report.generated > 0) {
           ref.invalidate(coverExistsProvider);
+        }
+        if (!isFlatpakEnvironment() &&
+            ref.read(checkForUpdatesOnLaunchProvider)) {
+          try {
+            final update = await ref.read(launchUpdateCheckerProvider)();
+            if (!context.mounted || update == null) return;
+            final dismissed = ref.read(dismissedUpdateVersionProvider);
+            if (dismissed == update.version.toString()) return;
+            await showAppUpdateDialog(
+              context: context,
+              update: update,
+              onSkipChanged: (skip) => ref
+                  .read(dismissedUpdateVersionProvider.notifier)
+                  .set(skip ? update.version.toString() : null),
+            );
+          } catch (_) {
+            // Startup update checks fail silently; manual checks report errors.
+          }
         }
       });
       return null;

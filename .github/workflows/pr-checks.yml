@@ -9,16 +9,25 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: app
     steps:
       - uses: actions/checkout@v7
+      - name: Verify version consistency
+        run: |
+          pubspec_ver="$(grep -m1 '^version:' app/pubspec.yaml | sed -E 's/version:[[:space:]]*([0-9]+\.[0-9]+\.[0-9]+).*/\1/')"
+          dart_ver="$(sed -nE "s/^const String appVersion = '([0-9]+\.[0-9]+\.[0-9]+)';/\1/p" app/lib/src/core/version.dart)"
+          if [ "$pubspec_ver" != "$dart_ver" ]; then
+            echo "::error::app/pubspec.yaml version ($pubspec_ver) does not match app/lib/src/core/version.dart ($dart_ver)"
+            exit 1
+          fi
       - uses: subosito/flutter-action@v2
         with:
           flutter-version-file: .fvmrc
           channel: stable
       - run: flutter pub get
-      - run: dart run build_runner build --delete-conflicting-outputs
+        working-directory: app
+      - run: dart run build_runner build
+        working-directory: app
       - run: flutter analyze
+        working-directory: app
       - run: flutter test
+        working-directory: app

@@ -841,3 +841,121 @@ abstract class _$DismissedSuggestionNotice extends $Notifier<Set<String>> {
     return element.handleCreate(ref, build);
   }
 }
+
+/// Whether Tsumige checks GitHub releases for a newer version on launch.
+
+@ProviderFor(CheckForUpdatesOnLaunch)
+final checkForUpdatesOnLaunchProvider = CheckForUpdatesOnLaunchProvider._();
+
+/// Whether Tsumige checks GitHub releases for a newer version on launch.
+final class CheckForUpdatesOnLaunchProvider
+    extends $NotifierProvider<CheckForUpdatesOnLaunch, bool> {
+  /// Whether Tsumige checks GitHub releases for a newer version on launch.
+  CheckForUpdatesOnLaunchProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'checkForUpdatesOnLaunchProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$checkForUpdatesOnLaunchHash();
+
+  @$internal
+  @override
+  CheckForUpdatesOnLaunch create() => CheckForUpdatesOnLaunch();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(bool value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<bool>(value),
+    );
+  }
+}
+
+String _$checkForUpdatesOnLaunchHash() =>
+    r'bad79493191ae743da8050b9a8b2a9cd9c58bd23';
+
+/// Whether Tsumige checks GitHub releases for a newer version on launch.
+
+abstract class _$CheckForUpdatesOnLaunch extends $Notifier<bool> {
+  bool build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<bool, bool>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<bool, bool>,
+              bool,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}
+
+/// Version string the user chose to skip from launch update prompts.
+
+@ProviderFor(DismissedUpdateVersion)
+final dismissedUpdateVersionProvider = DismissedUpdateVersionProvider._();
+
+/// Version string the user chose to skip from launch update prompts.
+final class DismissedUpdateVersionProvider
+    extends $NotifierProvider<DismissedUpdateVersion, String?> {
+  /// Version string the user chose to skip from launch update prompts.
+  DismissedUpdateVersionProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'dismissedUpdateVersionProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$dismissedUpdateVersionHash();
+
+  @$internal
+  @override
+  DismissedUpdateVersion create() => DismissedUpdateVersion();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(String? value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<String?>(value),
+    );
+  }
+}
+
+String _$dismissedUpdateVersionHash() =>
+    r'ab9fa488562aaa26d0e1cf1ed66037d8854d69d2';
+
+/// Version string the user chose to skip from launch update prompts.
+
+abstract class _$DismissedUpdateVersion extends $Notifier<String?> {
+  String? build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<String?, String?>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<String?, String?>,
+              String?,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}

@@ -56,7 +56,9 @@ enum PrefKey {
   appTheme('appearance.appTheme', null),
   themeMode('appearance.themeMode', null),
   customThemeColor('appearance.customColor', null),
-  steamGridDbKey('artSources.steamGridDbKey', '');
+  steamGridDbKey('artSources.steamGridDbKey', ''),
+  checkForUpdatesOnLaunch('updates.checkOnLaunch', true),
+  dismissedUpdateVersion('updates.dismissedVersion', null);
 
   const PrefKey(this.key, this.defaultValue);
 

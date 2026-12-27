@@ -35,6 +35,8 @@ dependencies:
 
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
+  archive: ^4.7.1
+  crypto: ^3.0.8
   cupertino_icons: ^1.0.9
   cupertino_ui: ^1.1.4
   desktop_drop: ^0.8.4
@@ -53,6 +55,8 @@ dependencies:
   material_ui: ^1.8.0
   meta: ^1.19.0
   path: ^1.9.1
+  path_provider: ^2.1.5
+  pub_semver: ^2.1.2
   riverpod_annotation: ^4.0.8
   shared_preferences: ^2.0.15
   shimmer: ^4.0.0

@@ -242,3 +242,23 @@ class DismissedSuggestionNotice extends _$DismissedSuggestionNotice
 
   void dismiss(Set<String> keys) => state = keys;
 }
+
+/// Whether Tsumige checks GitHub releases for a newer version on launch.
+@riverpod
+class CheckForUpdatesOnLaunch extends _$CheckForUpdatesOnLaunch
+    with PrefsMixin<bool> {
+  @override
+  bool build() => initBool(keys.PrefKey.checkForUpdatesOnLaunch);
+
+  void set(bool value) => state = value;
+}
+
+/// Version string the user chose to skip from launch update prompts.
+@riverpod
+class DismissedUpdateVersion extends _$DismissedUpdateVersion
+    with PrefsMixin<String?> {
+  @override
+  String? build() => initString(keys.PrefKey.dismissedUpdateVersion);
+
+  void set(String? value) => state = value;
+}
