@@ -6,12 +6,14 @@
 
 import 'dart:math' as math;
 
+import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../../../utils/extensions/l10n.dart';
 import '../../../utils/platform/platform_runtime.dart';
+import '../../../utils/theme/brand.dart';
 import 'sections/about_section.dart';
 import 'sections/advanced_section.dart';
 import 'sections/appearance_section.dart';
@@ -22,11 +24,11 @@ export 'sections/settings_widgets.dart'
     show folderOpenerProvider, pickFolderOrNull;
 
 enum SettingsSection {
-  appearance('Appearance', Icons.palette_outlined),
-  library('Library', Icons.folder_outlined),
-  launching('Launching', Icons.rocket_launch_outlined),
-  advanced('Advanced', Icons.build_rounded),
-  about('About', Icons.info_outline_rounded);
+  appearance('Appearance', FluentIcons.color_24_regular),
+  library('Library', FluentIcons.folder_24_regular),
+  launching('Launching', FluentIcons.rocket_24_regular),
+  advanced('Advanced', FluentIcons.wrench_24_regular),
+  about('About', FluentIcons.info_24_regular);
 
   const SettingsSection(this.label, this.icon);
 
@@ -145,7 +147,7 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
                     IconButton(
                       key: const Key('settings-close'),
                       tooltip: 'Close',
-                      icon: const Icon(Icons.close_rounded),
+                      icon: const Icon(FluentIcons.dismiss_24_regular),
                       onPressed: _close,
                     ),
                   ],
@@ -214,13 +216,16 @@ class _NavItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final navFill = BrandColors.of(context).navSelectedFill;
+    final selectedBg = navFill ?? scheme.primaryContainer;
+    final selectedFg = navFill != null ? scheme.onSurface : scheme.primary;
     return Semantics(
       selected: selected,
       button: true,
       child: SizedBox(
         height: 44,
         child: Material(
-          color: selected ? scheme.primaryContainer : Colors.transparent,
+          color: selected ? selectedBg : Colors.transparent,
           borderRadius: BorderRadius.circular(10),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
@@ -241,7 +246,7 @@ class _NavItem extends StatelessWidget {
                 Icon(
                   section.icon,
                   size: 20,
-                  color: selected ? scheme.primary : scheme.onSurfaceVariant,
+                  color: selected ? selectedFg : scheme.onSurfaceVariant,
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -250,7 +255,7 @@ class _NavItem extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodyMedium?.copyWith(
-                      color: selected ? scheme.primary : scheme.onSurface,
+                      color: selected ? selectedFg : scheme.onSurface,
                       fontWeight: selected ? FontWeight.w600 : null,
                     ),
                   ),

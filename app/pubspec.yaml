@@ -40,6 +40,7 @@ dependencies:
   desktop_drop: ^0.8.4
   file_picker: ^13.6.3
   flex_color_picker: ^4.0.0
+  fluentui_system_icons: ^1.1.273
   flutter_hooks: ^0.21.4
   fluttertoast: ^10.0.3
   gap: ^3.1.1

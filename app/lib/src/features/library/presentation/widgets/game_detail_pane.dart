@@ -7,6 +7,7 @@
 import 'dart:io';
 import 'dart:math';
 
+import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -153,25 +154,25 @@ class GameDetailPane extends HookConsumerWidget {
                       Tab(
                         height: 60,
                         iconMargin: EdgeInsets.only(bottom: 4),
-                        icon: Icon(Icons.info_outline_rounded, size: 20),
+                        icon: Icon(FluentIcons.info_20_regular, size: 20),
                         text: 'Info',
                       ),
                       Tab(
                         height: 60,
                         iconMargin: EdgeInsets.only(bottom: 4),
-                        icon: Icon(Icons.settings_rounded, size: 20),
+                        icon: Icon(FluentIcons.settings_20_regular, size: 20),
                         text: 'Launch',
                       ),
                       Tab(
                         height: 60,
                         iconMargin: EdgeInsets.only(bottom: 4),
-                        icon: Icon(Icons.history_rounded, size: 20),
+                        icon: Icon(FluentIcons.history_20_regular, size: 20),
                         text: 'History',
                       ),
                       Tab(
                         height: 60,
                         iconMargin: EdgeInsets.only(bottom: 4),
-                        icon: Icon(Icons.link_rounded, size: 20),
+                        icon: Icon(FluentIcons.link_20_regular, size: 20),
                         text: 'Related',
                       ),
                     ],
@@ -213,9 +214,10 @@ class GameDetailPane extends HookConsumerWidget {
     final dir = ref.watch(dataDirProvider);
     final exists = ref.watch(coverExistsProvider);
     final version = ref.watch(artVersionProvider);
-    final physicalWidth = (width * MediaQuery.devicePixelRatioOf(context))
-        .round()
+    final rawPx = (width * MediaQuery.devicePixelRatioOf(context))
+        .ceil()
         .clamp(1, 1 << 16);
+    final physicalWidth = (((rawPx + 63) ~/ 64) * 64).clamp(64, 1 << 16);
     final background = game.background;
     if (background != null && background.isNotEmpty) {
       final file = File(p.join(dir.coversBackground.path, background));
@@ -446,7 +448,7 @@ class _EpisodePicker extends ConsumerWidget {
                 SizedBox(
                   width: 20,
                   child: m.id == game.id
-                      ? const Icon(Icons.check_rounded, size: 18)
+                      ? const Icon(FluentIcons.checkmark_20_regular, size: 18)
                       : null,
                 ),
                 Flexible(child: Text(memberShortName(group, m, byId))),
@@ -474,7 +476,7 @@ class _EpisodePicker extends ConsumerWidget {
           spacing: 6,
           children: [
             const Icon(
-              Icons.collections_bookmark_outlined,
+              FluentIcons.collections_20_regular,
               size: 16,
               color: OnImage.text,
             ),
@@ -491,13 +493,49 @@ class _EpisodePicker extends ConsumerWidget {
               ),
             ),
             const Icon(
-              Icons.arrow_drop_down_rounded,
-              size: 18,
+              FluentIcons.chevron_down_20_regular,
+              size: 16,
               color: OnImage.text,
             ),
           ],
         ),
       ),
+    );
+  }
+}
+
+class _MenuRow extends StatelessWidget {
+  const _MenuRow({
+    required this.icon,
+    required this.label,
+    this.color,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = color ?? Theme.of(context).colorScheme.onSurface;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 10,
+      children: [
+        Icon(
+          icon,
+          size: 18,
+          color: color ?? Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
+        Flexible(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: fg),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -562,8 +600,8 @@ class _HeroControls extends ConsumerWidget {
         _HeroButton(
           tooltip: game.favourite ? 'Unfavourite' : 'Favourite',
           icon: game.favourite
-              ? Icons.favorite_rounded
-              : Icons.favorite_border_rounded,
+              ? FluentIcons.heart_20_filled
+              : FluentIcons.heart_20_regular,
           onPressed: () => ref
               .read(gameEditorProvider)
               .update(
@@ -576,7 +614,7 @@ class _HeroControls extends ConsumerWidget {
           tooltip: 'More',
           padding: EdgeInsets.zero,
           splashRadius: 19,
-          child: const _HeroButton(icon: Icons.more_vert_rounded),
+          child: const _HeroButton(icon: FluentIcons.more_vertical_20_regular),
           onSelected: (value) async {
             switch (value) {
               case 'edit':
@@ -638,41 +676,74 @@ class _HeroControls extends ConsumerWidget {
             }
           },
           itemBuilder: (context) => [
-            const PopupMenuItem(value: 'edit', child: Text('Edit…')),
-            const PopupMenuItem(value: 'art', child: Text('Change art…')),
+            const PopupMenuItem(
+              value: 'edit',
+              child: _MenuRow(
+                icon: FluentIcons.edit_20_regular,
+                label: 'Edit…',
+              ),
+            ),
+            const PopupMenuItem(
+              value: 'art',
+              child: _MenuRow(
+                icon: FluentIcons.image_20_regular,
+                label: 'Change art…',
+              ),
+            ),
             if (game.vndbId != null)
               const PopupMenuItem(
                 value: 'vndb',
-                child: Text('Open on VNDB'),
+                child: _MenuRow(
+                  icon: FluentIcons.open_20_regular,
+                  label: 'Open on VNDB',
+                ),
               ),
             if (group != null)
               const PopupMenuItem(
                 value: 'rename',
-                child: Text('Rename group…'),
+                child: _MenuRow(
+                  icon: FluentIcons.rename_20_regular,
+                  label: 'Rename group…',
+                ),
               ),
             if (group != null)
               const PopupMenuItem(
                 value: 'split',
-                child: Text('Ungroup'),
+                child: _MenuRow(
+                  icon: FluentIcons.split_vertical_20_regular,
+                  label: 'Ungroup',
+                ),
               ),
             PopupMenuItem(
               value: 'adult',
-              child: Text(game.isAdult ? 'Mark as not adult' : 'Mark as adult'),
+              child: _MenuRow(
+                icon: game.isAdult
+                    ? FluentIcons.eye_20_regular
+                    : FluentIcons.eye_off_20_regular,
+                label: game.isAdult ? 'Mark as not adult' : 'Mark as adult',
+              ),
             ),
             if (game.adultOverride != null)
               const PopupMenuItem(
                 value: 'adult-vndb',
-                child: Text("Use VNDB's adult flag"),
+                child: _MenuRow(
+                  icon: FluentIcons.arrow_undo_20_regular,
+                  label: "Use VNDB's adult flag",
+                ),
               ),
-            const PopupMenuItem(
+            PopupMenuItem(
               value: 'delete',
-              child: Text('Remove from library…'),
+              child: _MenuRow(
+                icon: FluentIcons.delete_20_regular,
+                label: 'Remove from library…',
+                color: Theme.of(context).colorScheme.error,
+              ),
             ),
           ],
         ),
         _HeroButton(
           tooltip: 'Close',
-          icon: Icons.close_rounded,
+          icon: FluentIcons.dismiss_20_regular,
           onPressed: () => ref.read(selectedGameIdProvider.notifier).clear(),
         ),
       ],
@@ -751,8 +822,8 @@ class _Footer extends ConsumerWidget {
                 LaunchPhase.running => null,
                 // `ended` entries are removed, so this is unreachable.
                 LaunchPhase.ended || null => const Icon(
-                  Icons.play_arrow_rounded,
-                  size: 22,
+                  FluentIcons.play_24_filled,
+                  size: 20,
                 ),
               },
               label: Text(switch (phase) {

@@ -6,6 +6,7 @@
 
 import 'dart:math' as math;
 
+import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -14,6 +15,8 @@ import 'package:window_manager/window_manager.dart';
 
 import '../../../../constants/pref_keys.dart' as keys;
 import '../../../../core/model.dart' show Developer;
+import '../../../../utils/desktop/desktop_fullscreen.dart';
+import '../../../../utils/desktop/linux_button_layout.dart';
 import '../../../../utils/platform/platform_runtime.dart';
 import '../../../../widgets/desktop/desktop_title_bar.dart';
 import '../../data/library_repository.dart';
@@ -135,9 +138,53 @@ double leftGroupMinWidth(BuildContext context) =>
 /// Height of the merged title/toolbar bar: the toolbar's height.
 const double kLibraryTopBarHeight = 64;
 
-/// Width of the minimise / maximise-restore / close cluster: three buttons at
-/// window_manager's 46 px minimum width each.
+/// Width of the minimise / maximise-restore / close cluster on Windows: three
+/// buttons at window_manager's 46 px minimum width each.
 const double kWindowButtonsWidth = 3 * 46;
+
+/// Trailing window controls width for the current platform and layout.
+double trailingWindowButtonsWidth({
+  required bool isMacOS,
+  bool? isLinux,
+  LinuxButtonLayout? layout,
+  bool? isFullScreen,
+}) {
+  if (isMacOS) return 0;
+  final linux = isLinux ?? isLinuxRuntime;
+  final fullScreen = isFullScreen ?? desktopFullscreenNotifier.value;
+  final buttonsLayout = layout ?? linuxButtonLayoutNotifier.value;
+  if (fullScreen) {
+    final leadingOnly =
+        linux &&
+        buttonsLayout.leading.isNotEmpty &&
+        buttonsLayout.trailing.isEmpty;
+    return leadingOnly ? 0 : kDesktopExitFullscreenButtonWidth;
+  }
+  if (linux) {
+    return linuxWindowButtonsWidth(buttonsLayout.trailing.length);
+  }
+  return kWindowButtonsWidth;
+}
+
+/// Leading window controls width on Linux when buttons sit on the left.
+double leadingWindowButtonsWidth({
+  required bool isMacOS,
+  bool? isLinux,
+  LinuxButtonLayout? layout,
+  bool? isFullScreen,
+}) {
+  if (isMacOS) return 0;
+  final linux = isLinux ?? isLinuxRuntime;
+  if (!linux) return 0;
+  final fullScreen = isFullScreen ?? desktopFullscreenNotifier.value;
+  final buttonsLayout = layout ?? linuxButtonLayoutNotifier.value;
+  if (fullScreen) {
+    return buttonsLayout.leading.isNotEmpty && buttonsLayout.trailing.isEmpty
+        ? kDesktopExitFullscreenButtonWidth
+        : 0;
+  }
+  return linuxWindowButtonsWidth(buttonsLayout.leading.length);
+}
 
 /// Left inset on macOS: clears the native traffic lights, which AppKit keeps
 /// at the top-left of the window when the title bar is hidden. window_manager
@@ -156,11 +203,14 @@ double brandGroupWidth(BuildContext context) {
 }
 
 /// Window width at and above which the title bar and the toolbar merge into
-/// one 64 px bar. Below it the two rows stack as before. Built from the same
-/// widths and gaps as the bars themselves: the left inset, the brand group
-/// (or the macOS traffic-lights inset), the left group's minimum, the right
-/// group, the window buttons (not macOS) and one [_kGap] between each part.
-double oneBarBreakpoint(BuildContext context, {required bool isMacOS}) {
+/// one 64 px bar. Below it the two rows stack as before.
+double oneBarBreakpoint(
+  BuildContext context, {
+  required bool isMacOS,
+  bool? isLinux,
+  LinuxButtonLayout? layout,
+  bool? isFullScreen,
+}) {
   final leftMin = leftGroupMinWidth(context);
   if (isMacOS) {
     return kMacOSTrafficLightsInset +
@@ -170,14 +220,31 @@ double oneBarBreakpoint(BuildContext context, {required bool isMacOS}) {
         _kRightGroupWidth +
         _kRightInset;
   }
-  return LibraryGrid.horizontalPadding +
+  final leadingWidth = leadingWindowButtonsWidth(
+    isMacOS: false,
+    isLinux: isLinux,
+    layout: layout,
+    isFullScreen: isFullScreen,
+  );
+  final trailingWidth = trailingWindowButtonsWidth(
+    isMacOS: false,
+    isLinux: isLinux,
+    layout: layout,
+    isFullScreen: isFullScreen,
+  );
+  final brandStart = leadingWidth > 0
+      ? leadingWidth + _kGap
+      : LibraryGrid.horizontalPadding;
+  final rightReserve = trailingWidth > 0
+      ? trailingWidth + _kGap
+      : _kRightInset;
+  return brandStart +
       brandGroupWidth(context) +
       _kGap * 2 +
       leftMin +
       _kGap +
       _kRightGroupWidth +
-      _kGap +
-      kWindowButtonsWidth;
+      rightReserve;
 }
 
 /// Search, sort, favourites and the Filter panel on the left; Add and Settings
@@ -244,19 +311,43 @@ class LibraryTopBar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final isMacOS = ref.watch(hostPlatformProvider).isMacOS;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (constraints.maxWidth >=
-            oneBarBreakpoint(context, isMacOS: isMacOS)) {
-          return _MergedLibraryBar(gridRight: gridRight, isMacOS: isMacOS);
-        }
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const DesktopTitleBar(),
-            LibraryToolbar(gridRight: gridRight),
-          ],
+    final platform = ref.watch(hostPlatformProvider);
+    final isMacOS = platform.isMacOS;
+    final isLinux = platform.isLinux;
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        linuxButtonLayoutNotifier,
+        desktopFullscreenNotifier,
+      ]),
+      builder: (context, _) {
+        final layout = linuxButtonLayoutNotifier.value;
+        final isFullScreen = desktopFullscreenNotifier.value;
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            if (constraints.maxWidth >=
+                oneBarBreakpoint(
+                  context,
+                  isMacOS: isMacOS,
+                  isLinux: isLinux,
+                  layout: layout,
+                  isFullScreen: isFullScreen,
+                )) {
+              return _MergedLibraryBar(
+                gridRight: gridRight,
+                isMacOS: isMacOS,
+                isLinux: isLinux,
+                layout: layout,
+                isFullScreen: isFullScreen,
+              );
+            }
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const DesktopTitleBar(),
+                LibraryToolbar(gridRight: gridRight),
+              ],
+            );
+          },
         );
       },
     );
@@ -269,36 +360,60 @@ class LibraryTopBar extends ConsumerWidget {
 /// [DragToMoveArea] sits behind the controls, so every empty part drags the
 /// window and double-clicking it maximises/restores, as the title bar does.
 class _MergedLibraryBar extends ConsumerWidget {
-  const _MergedLibraryBar({required this.gridRight, required this.isMacOS});
+  const _MergedLibraryBar({
+    required this.gridRight,
+    required this.isMacOS,
+    required this.isLinux,
+    required this.layout,
+    required this.isFullScreen,
+  });
 
   final double gridRight;
   final bool isMacOS;
+  final bool isLinux;
+  final LinuxButtonLayout layout;
+  final bool isFullScreen;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final linuxButtons = isLinux && !isMacOS;
+    final leadingWidth = leadingWindowButtonsWidth(
+      isMacOS: isMacOS,
+      isLinux: isLinux,
+      layout: layout,
+      isFullScreen: isFullScreen,
+    );
+    final trailingWidth = trailingWindowButtonsWidth(
+      isMacOS: isMacOS,
+      isLinux: isLinux,
+      layout: layout,
+      isFullScreen: isFullScreen,
+    );
+    final leadingExit =
+        isFullScreen &&
+        linuxButtons &&
+        layout.leading.isNotEmpty &&
+        layout.trailing.isEmpty;
     return Container(
       height: kLibraryTopBarHeight,
       color: theme.colorScheme.surface,
       child: LayoutBuilder(
         builder: (context, constraints) {
           final maxWidth = constraints.maxWidth;
-          // Where the left group starts: past the brand on Linux/Windows,
-          // past the traffic-lights inset on macOS.
+          final brandStart = leadingWidth > 0
+              ? leadingWidth + _kGap
+              : LibraryGrid.horizontalPadding;
           final leftStart = isMacOS
               ? kMacOSTrafficLightsInset + _kGap * 2
-              : LibraryGrid.horizontalPadding +
-                    brandGroupWidth(context) +
-                    _kGap * 2;
-          // What the right side reserves: Add/Settings plus the window
-          // buttons on Linux/Windows, Add/Settings plus the edge inset on
-          // macOS.
+              : brandStart + brandGroupWidth(context) + _kGap * 2;
           final sortWidth = sortBoxWidth(context);
           final filterWidth = filterBoxWidth(context);
           final leftMin = leftGroupMinWidth(context);
-          final rightReserved = isMacOS
-              ? _kRightInset + _kRightGroupWidth
-              : kWindowButtonsWidth + _kGap + _kRightGroupWidth;
+          final rightOffset = trailingWidth > 0
+              ? trailingWidth + _kGap
+              : _kRightInset;
+          final rightReserved = rightOffset + _kRightGroupWidth;
           final leftEnd = math.min(
             gridRight,
             maxWidth - rightReserved - _kGap,
@@ -309,12 +424,26 @@ class _MergedLibraryBar extends ConsumerWidget {
           );
           return Stack(
             children: [
-              const Positioned.fill(
-                child: DragToMoveArea(child: SizedBox.expand()),
-              ),
+              if (!isFullScreen)
+                const Positioned.fill(
+                  child: DragToMoveArea(child: SizedBox.expand()),
+                ),
+              if (linuxButtons && layout.leading.isNotEmpty)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: isFullScreen
+                      ? (leadingExit
+                          ? const DesktopExitFullscreenButton()
+                          : const SizedBox.shrink())
+                      : DesktopWindowButtons(
+                          brightness: theme.brightness,
+                          linuxButtons: layout.leading,
+                          leading: true,
+                        ),
+                ),
               if (!isMacOS)
                 Positioned(
-                  left: LibraryGrid.horizontalPadding,
+                  left: brandStart,
                   top: 0,
                   bottom: 0,
                   child: const IgnorePointer(child: DesktopBrandTitle()),
@@ -330,15 +459,23 @@ class _MergedLibraryBar extends ConsumerWidget {
                 ),
               ),
               Positioned(
-                right: isMacOS ? _kRightInset : kWindowButtonsWidth + _kGap,
+                right: rightOffset,
                 top: 0,
                 bottom: 0,
                 child: _RightGroup(),
               ),
-              if (!isMacOS)
+              if (!isMacOS &&
+                  (isFullScreen
+                      ? !leadingExit
+                      : (!linuxButtons || layout.trailing.isNotEmpty)))
                 Align(
                   alignment: Alignment.centerRight,
-                  child: DesktopWindowButtons(brightness: theme.brightness),
+                  child: isFullScreen
+                      ? const DesktopExitFullscreenButton()
+                      : DesktopWindowButtons(
+                          brightness: theme.brightness,
+                          linuxButtons: linuxButtons ? layout.trailing : null,
+                        ),
                 ),
             ],
           );
@@ -396,8 +533,8 @@ class _LeftGroup extends ConsumerWidget {
                     width: _kControlHeight,
                     child: Icon(
                       ascending
-                          ? Icons.arrow_upward_rounded
-                          : Icons.arrow_downward_rounded,
+                          ? FluentIcons.arrow_up_20_regular
+                          : FluentIcons.arrow_down_20_regular,
                       size: 18,
                     ),
                   ),
@@ -458,7 +595,7 @@ class _RightGroup extends StatelessWidget {
             height: 40,
             expand: false,
             onPressed: () => showAddGameDialog(context),
-            icon: const Icon(Icons.add_rounded),
+            icon: const Icon(FluentIcons.add_20_regular),
             label: const Text('Add'),
           ),
         ),
@@ -470,7 +607,7 @@ class _RightGroup extends StatelessWidget {
             message: 'Settings',
             child: InkWell(
               onTap: () => showSettingsDialog(context),
-              child: const Icon(Icons.settings_rounded, size: 20),
+              child: const Icon(FluentIcons.settings_20_regular, size: 20),
             ),
           ),
         ),
@@ -548,7 +685,7 @@ class _SortMenu extends StatelessWidget {
         for (final entry in sortFieldLabels.entries)
           MenuItemButton(
             leadingIcon: entry.key == field
-                ? const Icon(Icons.check_rounded, size: 18)
+                ? const Icon(FluentIcons.checkmark_20_regular, size: 18)
                 : null,
             onPressed: () => onSelected(entry.key),
             child: Text(entry.value),
@@ -564,7 +701,7 @@ class _SortMenu extends StatelessWidget {
           child: Row(
             children: [
               Icon(
-                Icons.sort_rounded,
+                FluentIcons.arrow_sort_20_regular,
                 size: 18,
                 color: scheme.onSurfaceVariant,
               ),
@@ -576,7 +713,7 @@ class _SortMenu extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              const Icon(Icons.arrow_drop_down_rounded, size: 22),
+              const Icon(FluentIcons.chevron_down_20_regular, size: 18),
             ],
           ),
         ),
@@ -642,7 +779,7 @@ class _FilterButtonState extends ConsumerState<_FilterButton> {
               child: Row(
                 children: [
                   Icon(
-                    Icons.filter_list_rounded,
+                    FluentIcons.filter_20_regular,
                     size: 18,
                     color: scheme.onSurfaceVariant,
                   ),
@@ -681,7 +818,7 @@ class _FilterButtonState extends ConsumerState<_FilterButton> {
                   else
                     const SizedBox(width: 18),
                   const SizedBox(width: _kFilterBadgeGap),
-                  const Icon(Icons.arrow_drop_down_rounded, size: 22),
+                  const Icon(FluentIcons.chevron_down_20_regular, size: 18),
                 ],
               ),
             ),
@@ -968,7 +1105,7 @@ class _FilterPanelState extends ConsumerState<_FilterPanel> {
                               child: Row(
                                 children: [
                                   Icon(
-                                    Icons.search_rounded,
+                                    FluentIcons.search_20_regular,
                                     size: 18,
                                     color: scheme.onSurfaceVariant,
                                   ),
@@ -1257,7 +1394,7 @@ class _ToolbarSearchFieldState extends ConsumerState<_ToolbarSearchField> {
         child: Row(
           children: [
             Icon(
-              Icons.search_rounded,
+              FluentIcons.search_20_regular,
               size: 20,
               color: scheme.onSurfaceVariant,
             ),
@@ -1279,7 +1416,7 @@ class _ToolbarSearchFieldState extends ConsumerState<_ToolbarSearchField> {
                 tooltip: 'Clear search',
                 visualDensity: VisualDensity.compact,
                 iconSize: 18,
-                icon: const Icon(Icons.clear_rounded),
+                icon: const Icon(FluentIcons.dismiss_20_regular),
                 onPressed: () {
                   _controller.clear();
                   ref.read(librarySearchProvider.notifier).set('');

@@ -16,6 +16,10 @@ import '../../core/host_platform.dart';
 bool get isDesktopPlatform =>
     !kIsWeb && (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
 
+bool get isLinuxRuntime => !kIsWeb && Platform.isLinux;
+bool get isMacOSRuntime => !kIsWeb && Platform.isMacOS;
+bool get isWindowsRuntime => !kIsWeb && Platform.isWindows;
+
 /// The running OS and packaging, read once from the process environment.
 /// Tests override it to pick a platform.
 final hostPlatformProvider = Provider<HostPlatform>(

@@ -320,7 +320,10 @@ void main() {
         tester.getRect(find.byKey(const ValueKey('toolbar-settings'))).right;
     expect(
       mergedWidth - settingsRight,
-      moreOrLessEquals(kWindowButtonsWidth + 10, epsilon: 1.0),
+      moreOrLessEquals(
+        trailingWindowButtonsWidth(isMacOS: false) + 10,
+        epsilon: 1.0,
+      ),
     );
   });
 
@@ -337,7 +340,10 @@ void main() {
         tester.getRect(find.byKey(const ValueKey('toolbar-settings'))).right;
     expect(
       mergedWidth - settingsRight,
-      moreOrLessEquals(kWindowButtonsWidth + 10, epsilon: 1.0),
+      moreOrLessEquals(
+        trailingWindowButtonsWidth(isMacOS: false) + 10,
+        epsilon: 1.0,
+      ),
     );
   });
 

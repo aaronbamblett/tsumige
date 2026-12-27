@@ -7,6 +7,7 @@
 
 import 'dart:io';
 
+import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -18,6 +19,11 @@ import '../../domain/selection.dart';
 import 'art_image.dart';
 import 'art_overlay.dart';
 import 'game_cover_grid_delegate.dart';
+
+int _coverDecodeBucket(double physicalExtent) {
+  final px = physicalExtent.ceil().clamp(1, 1 << 16);
+  return (((px + 63) ~/ 64) * 64).clamp(64, 1 << 16);
+}
 
 class GameCoverTile extends ConsumerStatefulWidget {
   const GameCoverTile({
@@ -202,7 +208,7 @@ class _GameCoverTileState extends ConsumerState<GameCoverTile> {
             image: artFileImage(
               file,
               version: version(source.path),
-              cacheWidth: settledPhysical.round().clamp(1, 1 << 16),
+              cacheWidth: _coverDecodeBucket(settledPhysical),
             ),
             fit: BoxFit.cover,
             alignment: alignment,
@@ -227,7 +233,7 @@ class _FavouriteBadge extends StatelessWidget {
         border: Border.all(color: ArtOverlay.badgeRing),
       ),
       child: Icon(
-        Icons.favorite_rounded,
+        FluentIcons.heart_20_filled,
         size: 16,
         color: Theme.of(context).colorScheme.primary,
       ),
@@ -257,7 +263,7 @@ class _CountBadge extends StatelessWidget {
         spacing: 4,
         children: [
           const Icon(
-            Icons.collections_bookmark_outlined,
+            FluentIcons.collections_20_regular,
             size: 14,
             color: Colors.white,
           ),

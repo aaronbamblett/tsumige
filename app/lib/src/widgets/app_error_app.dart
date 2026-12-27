@@ -59,7 +59,10 @@ class AppErrorApp extends ConsumerWidget {
       ),
       themeMode: ref.watch(appThemeModeProvider) ?? ThemeMode.system,
       scrollBehavior: const AppScrollBehavior(),
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
       supportedLocales: AppLocalizations.supportedLocales,
       home: Builder(
         builder: (context) => Scaffold(
