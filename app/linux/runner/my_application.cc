@@ -211,6 +211,15 @@ static gboolean my_application_local_command_line(GApplication* application,
   return TRUE;
 }
 
+// Implements GApplication::startup.
+static void my_application_startup(GApplication* application) {
+  // GTK3 on Wayland ignores non-GNOME button layouts unless it reads the portal.
+  const bool set_portal = g_getenv("GTK_USE_PORTAL") == nullptr;
+  if (set_portal) g_setenv("GTK_USE_PORTAL", "1", TRUE);
+  G_APPLICATION_CLASS(my_application_parent_class)->startup(application);
+  if (set_portal) g_unsetenv("GTK_USE_PORTAL");
+}
+
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
@@ -220,6 +229,7 @@ static void my_application_dispose(GObject* object) {
 
 static void my_application_class_init(MyApplicationClass* klass) {
   G_APPLICATION_CLASS(klass)->activate = my_application_activate;
+  G_APPLICATION_CLASS(klass)->startup = my_application_startup;
   G_APPLICATION_CLASS(klass)->local_command_line =
       my_application_local_command_line;
   G_OBJECT_CLASS(klass)->dispose = my_application_dispose;
