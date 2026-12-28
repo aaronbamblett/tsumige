@@ -4,10 +4,12 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
+import '../../../../core/groups.dart';
+import '../../domain/installed_state.dart';
 import '../../domain/library_query.dart';
 import '../../domain/selection.dart';
 import '../../../../utils/prefs/app_prefs.dart';
@@ -36,6 +38,7 @@ class LibraryGrid extends HookConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final coverWidth = ref.watch(coverWidthProvider);
+    final notInstalled = ref.watch(notInstalledGameIdsProvider);
     final scrollController = useScrollController();
     if (tiles.isEmpty) {
       return const Padding(
@@ -48,8 +51,8 @@ class LibraryGrid extends HookConsumerWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () {
-          ref.read(selectedGameIdProvider.notifier).clear();
           ref.read(multiSelectionProvider.notifier).clear();
+          ref.read(selectedGameIdProvider.notifier).clear();
         },
         child: Scrollbar(
           controller: scrollController,
@@ -75,14 +78,26 @@ class LibraryGrid extends HookConsumerWidget {
                 SingleTile(:final game) => GameCoverTile(
                   key: ValueKey(game.id),
                   game: game,
+                  notInstalled: notInstalled.contains(game.id),
                 ),
-                GroupTile(:final group, :final members) => GameCoverTile(
-                  key: ValueKey(group.id),
-                  game: members.first,
-                  titleOverride: group.name,
-                  badgeCount: members.length,
-                  selectId: group.id,
-                ),
+                GroupTile(:final group, :final members, :final visible) =>
+                  GameCoverTile(
+                    key: ValueKey(group.id),
+                    game: tile.coverGame,
+                    titleOverride: group.name,
+                    badgeCount: visible.length,
+                    selectId: group.id,
+                    group: group,
+                    menuGame:
+                        resolvePickedMember(
+                          group,
+                          {for (final g in visible) g.id: g},
+                        ) ??
+                        tile.coverGame,
+                    notInstalled:
+                        members.isNotEmpty &&
+                        members.every((m) => notInstalled.contains(m.id)),
+                  ),
               };
             },
           ),

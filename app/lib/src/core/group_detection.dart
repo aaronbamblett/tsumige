@@ -111,12 +111,18 @@ List<GroupSuggestion> suggestGroups(
   Set<String> dismissed = const {},
 }) {
   final games = library.games;
-  final parts = [for (final g in games) _partOf(g.title)];
+  final grouped = <String>{
+    for (final group in library.groups) ...group.memberIds,
+  };
+  final parts = [
+    for (final g in games)
+      grouped.contains(g.id) ? null : _partOf(g.title),
+  ];
 
   final byPrefix = <String, List<int>>{};
   for (var i = 0; i < games.length; i++) {
     final part = parts[i];
-    if (part == null) continue;
+    if (part == null || part.prefix.isEmpty) continue;
     byPrefix.putIfAbsent(part.normalized, () => []).add(i);
   }
 
@@ -157,9 +163,6 @@ List<GroupSuggestion> suggestGroups(
     if (sequel) sequels[root] = true;
   }
 
-  final grouped = <String>{
-    for (final group in library.groups) ...group.memberIds,
-  };
   final partByGameId = <String, _Part>{
     for (var i = 0; i < games.length; i++)
       if (parts[i] != null) games[i].id: parts[i]!,

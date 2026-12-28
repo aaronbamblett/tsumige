@@ -7,7 +7,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -235,7 +235,7 @@ void main() {
     await openSection(tester, 'advanced');
     expect(find.text('UMU game ID'), findsOneWidget);
     await openSection(tester, 'about');
-    expect(find.text('Version 0.1.1'), findsOneWidget);
+    expect(find.text('Version 0.2.0'), findsOneWidget);
     expect(find.text('MPL-2.0'), findsOneWidget);
   });
 

@@ -5,9 +5,10 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:material_color_utilities/material_color_utilities.dart';
 
+import '../../widgets/hover_tap_target.dart';
 import '../../widgets/mini_circular_progress_indicator.dart';
 
 /// Brand visual language — the SINGLE source for the things Flutter's Material
@@ -46,6 +47,7 @@ class BrandColors extends ThemeExtension<BrandColors> {
     required this.onGradient,
     required this.success,
     this.neutral = false,
+    this.navSelectedFill,
   });
 
   final Gradient gradient;
@@ -61,17 +63,21 @@ class BrandColors extends ThemeExtension<BrandColors> {
   /// their hues.
   final bool neutral;
 
+  final Color? navSelectedFill;
+
   @override
   BrandColors copyWith({
     Gradient? gradient,
     Color? onGradient,
     Color? success,
     bool? neutral,
+    Color? navSelectedFill,
   }) => BrandColors(
     gradient: gradient ?? this.gradient,
     onGradient: onGradient ?? this.onGradient,
     success: success ?? this.success,
     neutral: neutral ?? this.neutral,
+    navSelectedFill: navSelectedFill ?? this.navSelectedFill,
   );
 
   @override
@@ -82,6 +88,7 @@ class BrandColors extends ThemeExtension<BrandColors> {
       onGradient: Color.lerp(onGradient, other.onGradient, t)!,
       success: Color.lerp(success, other.success, t)!,
       neutral: t < 0.5 ? neutral : other.neutral,
+      navSelectedFill: Color.lerp(navSelectedFill, other.navSelectedFill, t),
     );
   }
 
@@ -469,7 +476,25 @@ class BrandChip extends StatelessWidget {
       ),
     );
     if (onTap == null) return chip;
-    return GestureDetector(onTap: onTap, child: chip);
+    return HoverTapTarget(
+      builder: (context, hovered) => GestureDetector(
+        onTap: onTap,
+        child: Stack(
+          children: [
+            chip,
+            Positioned.fill(
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 120),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(999),
+                  color: cs.onSurface.withValues(alpha: hovered ? 0.08 : 0),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 

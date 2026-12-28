@@ -140,10 +140,15 @@ Future<List<ImportFolder>> scanImportFolder(
   }
   final exeDirs = await _launchableFolders(root, 0, platform);
   final exeDirSet = exeDirs.toSet();
-  final games = <String>{
-    for (final dir in exeDirs)
-      if (!_hasExeDirAbove(dir, exeDirSet, root)) _gameFolder(dir, root),
-  };
+  final seenGames = <String>{};
+  final games = <String>[];
+  for (final dir in exeDirs) {
+    if (_hasExeDirAbove(dir, exeDirSet, root)) continue;
+    final folder = _gameFolder(dir, root);
+    if (seenGames.add(realPath(folder))) {
+      games.add(folder);
+    }
+  }
   final folders = <ImportFolder>[
     for (final game in games) await _importFolder(game, platform),
   ];
@@ -178,15 +183,20 @@ Future<int> countImportGames(
   if (await holds(root)) return 1;
   final exeDirs = <String>{};
   final games = <String>{};
+  final visited = <String>{if (listSubfolders == null) realPath(root)};
   var frontier = [root];
   for (var depth = 0; depth < _maxGameDepth; depth++) {
     final next = <String>[];
     for (final folder in frontier) {
       for (final sub in await subs(folder)) {
+        if (listSubfolders == null && !visited.add(realPath(sub))) continue;
         if (await holds(sub)) {
           exeDirs.add(sub);
           if (!_hasExeDirAbove(sub, exeDirs, root)) {
-            games.add(_gameFolder(sub, root));
+            final gameDir = _gameFolder(sub, root);
+            games.add(
+              listSubfolders == null ? realPath(gameDir) : gameDir,
+            );
             if (games.length >= 2) return 2;
           }
         }
@@ -227,11 +237,13 @@ Future<List<String>> _launchableFolders(
   HostPlatform platform,
 ) async {
   final found = <String>[];
+  final visited = <String>{realPath(dir)};
   var frontier = [dir];
   for (var depth = level; depth < _maxGameDepth; depth++) {
     final next = <String>[];
     for (final folder in frontier) {
       for (final sub in await _subfolders(folder)) {
+        if (!visited.add(realPath(sub))) continue;
         if (await _holdsLaunchable(sub, platform)) found.add(sub);
         next.add(sub);
       }
@@ -343,11 +355,13 @@ Future<({List<ExeFile> exes, List<String> skipped})> _findExes(
   HostPlatform platform,
 ) async {
   final found = <ExeFile>[];
+  final visited = <String>{};
 
   Future<void> walk(String dir, int depth) async {
+    if (!visited.add(realPath(dir))) return;
     final List<FileSystemEntity> entries;
     try {
-      entries = await Directory(dir).list().toList();
+      entries = await Directory(dir).list(followLinks: false).toList();
     } on FileSystemException {
       return;
     }
@@ -355,6 +369,7 @@ Future<({List<ExeFile> exes, List<String> skipped})> _findExes(
     final subdirs = <String>[];
     for (final entry in entries) {
       final name = p.basename(entry.path);
+      if (entry is Link) continue;
       if (entry is Directory && !_isBundle(entry, platform)) {
         if (depth < _maxGameDepth &&
             !_excludedDirs.contains(name.toLowerCase())) {
@@ -363,11 +378,19 @@ Future<({List<ExeFile> exes, List<String> skipped})> _findExes(
         continue;
       }
       if (!await _isLaunchable(entry, platform)) continue;
+      var size = 0;
+      if (entry is File) {
+        try {
+          size = await entry.length();
+        } on FileSystemException {
+          continue;
+        }
+      }
       found.add(
         ExeFile(
           path: entry.path,
           relative: p.relative(entry.path, from: folder),
-          size: entry is File ? await entry.length() : 0,
+          size: size,
           topLevel: dir == folder,
         ),
       );
@@ -843,11 +866,23 @@ class VndbRequestQueue {
   Future<void> _tail = Future<void>.value();
   DateTime? _lastStart;
   bool _cancelled = false;
+  final Completer<void> _cancelSignal = Completer<void>();
 
-  /// Stops this queue: requests not yet sent, and any retry not yet
-  /// waited out, complete with [VndbCancelled]. Requests made afterwards
-  /// fail the same way.
-  void cancel() => _cancelled = true;
+  /// Stops this queue: requests not yet sent, and any retry or pacing sleep
+  /// in progress, complete with [VndbCancelled] immediately.
+  void cancel() {
+    _cancelled = true;
+    if (!_cancelSignal.isCompleted) _cancelSignal.complete();
+  }
+
+  Future<void> _sleepCancellable(Duration duration) async {
+    if (_cancelled) throw const VndbCancelled();
+    await Future.any<void>([
+      _delay(duration),
+      _cancelSignal.future,
+    ]);
+    if (_cancelled) throw const VndbCancelled();
+  }
 
   /// Runs [query] through the queue, serialized with the other queued
   /// requests.
@@ -875,7 +910,7 @@ class VndbRequestQueue {
     final last = _lastStart;
     if (last != null) {
       final wait = last.add(gap).difference(_now());
-      if (!wait.isNegative) await _delay(wait);
+      if (!wait.isNegative) await _sleepCancellable(wait);
     }
     var retries = 0;
     for (;;) {
@@ -886,8 +921,7 @@ class VndbRequestQueue {
       } on VndbException catch (e) {
         if (e.statusCode != 429 || retries >= maxRetries) rethrow;
         retries++;
-        if (_cancelled) throw const VndbCancelled();
-        await _delay(retryWait);
+        await _sleepCancellable(retryWait);
       }
     }
   }

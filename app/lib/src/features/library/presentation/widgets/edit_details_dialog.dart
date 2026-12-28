@@ -7,7 +7,7 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../../../../core/model.dart';
@@ -64,6 +64,7 @@ class _EditDetailsDialogState extends ConsumerState<EditDetailsDialog> {
 
   String? _releaseError;
   bool _saving = false;
+  final Set<String> _restoredKeys = <String>{};
 
   @override
   void initState() {
@@ -120,15 +121,17 @@ class _EditDetailsDialogState extends ConsumerState<EditDetailsDialog> {
     final title = _name.text.trim();
     final originalTitle = _nullIfEmpty(_originalTitle.text);
     final released = _nullIfEmpty(_released.text);
-    await ref.read(gameEditorProvider).update(
+    final saved = await ref.read(gameEditorProvider).update(
       widget.game.id,
       (game) {
-        if (_name.text != _initialTitle) {
+        if (_name.text != _initialTitle ||
+            _restoredKeys.contains(vndbTitleKey)) {
           _write(game, vndbTitleKey, _initialTitle, title, () {
             game.title = title;
           });
         }
-        if (_originalTitle.text != _initialOriginalTitleText) {
+        if (_originalTitle.text != _initialOriginalTitleText ||
+            _restoredKeys.contains(vndbOriginalTitleKey)) {
           _write(
             game,
             vndbOriginalTitleKey,
@@ -137,12 +140,14 @@ class _EditDetailsDialogState extends ConsumerState<EditDetailsDialog> {
             () => game.vndbOriginalTitle = originalTitle,
           );
         }
-        if (_released.text != _initialReleasedText) {
+        if (_released.text != _initialReleasedText ||
+            _restoredKeys.contains(vndbReleasedKey)) {
           _write(game, vndbReleasedKey, _initialReleased, released, () {
             game.released = released;
           });
         }
-        if (_developers.text != _initialDevelopersText) {
+        if (_developers.text != _initialDevelopersText ||
+            _restoredKeys.contains(vndbDevelopersKey)) {
           final developers =
               _parseDevelopers(_developers.text, _initialDevelopers,
                   _originalDevelopers);
@@ -158,7 +163,11 @@ class _EditDetailsDialogState extends ConsumerState<EditDetailsDialog> {
       context: context,
     );
     if (!mounted) return;
-    Navigator.of(context).pop();
+    if (saved) {
+      Navigator.of(context).pop();
+    } else {
+      setState(() => _saving = false);
+    }
   }
 
   /// Stores VNDB's value before an edit replaces the field, then writes the
@@ -184,6 +193,7 @@ class _EditDetailsDialogState extends ConsumerState<EditDetailsDialog> {
   }
 
   void _useVndbValue(String key) {
+    _restoredKeys.add(key);
     final original = _originals[key];
     switch (key) {
       case vndbTitleKey:
@@ -204,7 +214,9 @@ class _EditDetailsDialogState extends ConsumerState<EditDetailsDialog> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return DialogShell(
+    return PopScope(
+      canPop: !_saving,
+      child: DialogShell(
       frameKey: const Key('edit-details-frame'),
       size: _dialogSize(context),
       eyebrow: 'Edit',
@@ -283,6 +295,7 @@ class _EditDetailsDialogState extends ConsumerState<EditDetailsDialog> {
             ),
           ],
         ),
+      ),
       ),
     );
   }
@@ -383,8 +396,9 @@ List<Map<String, Object?>> _developersJson(List<Developer> developers) => [
   for (final developer in developers) developer.toJson(),
 ];
 
-/// Comma-separated names. A name that matches VNDB's developers or one of the
-/// game's own keeps that developer's VNDB id; a new name gets no VNDB id.
+/// Comma-separated names. Known developer names (including ones that contain
+/// commas, like `5pb., Inc.`) are matched longest-first before splitting the
+/// remainder on `,`, keeping their VNDB ids intact.
 List<Developer> _parseDevelopers(
     String raw, List<Developer> existing, List<Developer> vndb) {
   final byName = <String, Developer>{};
@@ -394,12 +408,46 @@ List<Developer> _parseDevelopers(
       byName.putIfAbsent(name.toLowerCase(), () => developer);
     }
   }
+  final commaKnown = [
+    for (final d in byName.values)
+      if (d.name.contains(',')) d,
+  ]..sort((a, b) => b.name.length.compareTo(a.name.length));
+
   final seen = <String>{};
   final out = <Developer>[];
-  for (final part in raw.split(',')) {
-    final name = part.trim();
-    if (name.isEmpty || !seen.add(name.toLowerCase())) continue;
-    out.add(byName[name.toLowerCase()] ?? Developer(id: '', name: name));
+  var pos = 0;
+  while (pos < raw.length) {
+    while (pos < raw.length && (raw[pos] == ',' || raw[pos].trim().isEmpty)) {
+      pos++;
+    }
+    if (pos >= raw.length) break;
+    Developer? matched;
+    final tail = raw.substring(pos);
+    final lowerTail = tail.toLowerCase();
+    for (final known in commaKnown) {
+      final kName = known.name.trim();
+      if (!lowerTail.startsWith(kName.toLowerCase())) continue;
+      final end = kName.length;
+      if (end == tail.length ||
+          tail[end] == ',' ||
+          tail.substring(end).trimLeft().startsWith(',')) {
+        matched = known;
+        pos += end;
+        break;
+      }
+    }
+    if (matched != null) {
+      final key = matched.name.trim().toLowerCase();
+      if (seen.add(key)) out.add(matched);
+      continue;
+    }
+    final nextComma = raw.indexOf(',', pos);
+    final part =
+        (nextComma < 0 ? raw.substring(pos) : raw.substring(pos, nextComma))
+            .trim();
+    pos = nextComma < 0 ? raw.length : nextComma + 1;
+    if (part.isEmpty || !seen.add(part.toLowerCase())) continue;
+    out.add(byName[part.toLowerCase()] ?? Developer(id: '', name: part));
   }
   return out;
 }

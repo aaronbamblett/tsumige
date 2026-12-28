@@ -28,7 +28,7 @@ final class AddGameHttpClientProvider
         argument: null,
         retry: null,
         name: r'addGameHttpClientProvider',
-        isAutoDispose: true,
+        isAutoDispose: false,
         dependencies: null,
         $allTransitiveDependencies: null,
       );
@@ -55,7 +55,7 @@ final class AddGameHttpClientProvider
   }
 }
 
-String _$addGameHttpClientHash() => r'a818d8a249be9e63da8ca051fb709d3082404f24';
+String _$addGameHttpClientHash() => r'1db5bd2473e7928f571081cb3c37e6a3b416ad04';
 
 /// VNDB client built on the overridable HTTP client above.
 

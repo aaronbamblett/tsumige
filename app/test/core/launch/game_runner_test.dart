@@ -59,7 +59,7 @@ class FakeStartedProcess implements StartedProcess {
   final Future<void> logClosed;
 }
 
-class FakeSteamRegistry implements SteamRegistry {
+class FakeSteamRegistry extends SteamRegistry {
   FakeSteamRegistry(this.values);
 
   final List<int?> values;

@@ -4,11 +4,13 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'src/constants/app_theme.dart';
@@ -20,16 +22,73 @@ import 'src/features/settings/widgets/app_theme_mode_tile/app_theme_mode_tile.da
 import 'src/l10n/generated/app_localizations.dart';
 import 'src/routes/router.dart';
 import 'src/utils/app_scroll_behavior.dart';
+import 'src/utils/desktop/desktop_fullscreen.dart';
 import 'src/utils/desktop/desktop_window.dart';
 import 'src/utils/font_licenses.dart';
+import 'src/utils/platform/platform_runtime.dart';
 import 'src/utils/prefs/prefs_mixin.dart';
 import 'src/utils/startup_time.dart';
 import 'src/utils/theme/app_theme_builder.dart';
 import 'src/widgets/app_error_app.dart';
+import 'src/widgets/desktop/linux_window_frame.dart';
 import 'src/widgets/tsumige_logo.dart';
 
-Widget tsumigeRouterBuilder(BuildContext context, Widget? child) =>
-    FToastBuilder()(context, child);
+const List<LocalizationsDelegate<dynamic>> _appLocalizationsDelegates = [
+  AppLocalizations.delegate,
+  // gen-l10n registers flutter/material's delegates, not material_ui's.
+  ...GlobalMaterialLocalizations.delegates,
+];
+
+Widget tsumigeRouterBuilder(BuildContext context, Widget? child) {
+  final wrapped = FToastBuilder()(context, child);
+  return _DesktopWindowHost(child: wrapped);
+}
+
+class _DesktopWindowHost extends StatefulWidget {
+  const _DesktopWindowHost({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_DesktopWindowHost> createState() => _DesktopWindowHostState();
+}
+
+class _DesktopWindowHostState extends State<_DesktopWindowHost> {
+  @override
+  void initState() {
+    super.initState();
+    HardwareKeyboard.instance.addHandler(_onKey);
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onKey);
+    super.dispose();
+  }
+
+  bool _onKey(KeyEvent event) {
+    if (!isDesktopPlatform || isMacOSRuntime) return false;
+    if (event is! KeyDownEvent) return false;
+    if (event.logicalKey != LogicalKeyboardKey.f11) return false;
+    final keys = HardwareKeyboard.instance;
+    if (keys.isControlPressed ||
+        keys.isAltPressed ||
+        keys.isMetaPressed ||
+        keys.isShiftPressed) {
+      return false;
+    }
+    unawaited(toggleDesktopFullscreen());
+    return true;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (isLinuxRuntime) {
+      return LinuxWindowFrame(child: widget.child);
+    }
+    return widget.child;
+  }
+}
 
 /// App entry. Never loads the library: the root widget does that through
 /// [libraryProvider] so startup always lands on a loading, error, or library
@@ -39,10 +98,26 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   HttpOverrides.global = TsumigeHttpOverrides();
   final env = Platform.environment;
-  if (Platform.isLinux) await migrateLegacyDataDir(env);
-  if (Platform.isLinux) await migrateLegacyPrefsFile(env);
+  if (Platform.isLinux) {
+    try {
+      await migrateLegacyDataDir(env);
+    } catch (e) {
+      debugPrint('Legacy data migration failed: $e');
+    }
+    try {
+      await migrateLegacyPrefsFile(env);
+    } catch (e) {
+      debugPrint('Legacy prefs migration failed: $e');
+    }
+  }
   final prefs = await SharedPreferences.getInstance();
-  await migrateLaunchPrefix(prefs, env);
+  if (Platform.isLinux) {
+    try {
+      await migrateLaunchPrefix(prefs, env);
+    } catch (e) {
+      debugPrint('Legacy prefix migration failed: $e');
+    }
+  }
   await initDesktopWindow(prefs);
   registerFontLicenses();
   runApp(
@@ -80,11 +155,13 @@ class TsumigeApp extends ConsumerWidget {
     }
     return library.when(
       loading: () => MaterialApp(
+        builder: (context, child) =>
+            _DesktopWindowHost(child: child ?? const SizedBox.shrink()),
         theme: theme,
         darkTheme: darkTheme,
         themeMode: themeMode,
         scrollBehavior: const AppScrollBehavior(),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        localizationsDelegates: _appLocalizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: Center(
@@ -103,7 +180,7 @@ class TsumigeApp extends ConsumerWidget {
         darkTheme: darkTheme,
         themeMode: themeMode,
         scrollBehavior: const AppScrollBehavior(),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        localizationsDelegates: _appLocalizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         routerConfig: ref.watch(routerProvider),
       ),

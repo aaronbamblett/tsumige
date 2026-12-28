@@ -6,7 +6,7 @@
 
 import 'dart:ui' show ImageFilter;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/vndb.dart';
 import '../../domain/vndb_markup.dart';

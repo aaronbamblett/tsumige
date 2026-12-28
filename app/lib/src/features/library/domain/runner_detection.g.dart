@@ -50,7 +50,7 @@ final class WineRunnersProvider
   }
 }
 
-String _$wineRunnersHash() => r'13aa0912c1d1417c6e1ddcb7e54d0ae5ff3eee5d';
+String _$wineRunnersHash() => r'772b81a98f2afa12a3a714ebabd52247ba7536ce';
 
 /// Detected Proton runners. Rescan with `ref.invalidate(protonRunnersProvider)`.
 
@@ -96,7 +96,7 @@ final class ProtonRunnersProvider
   }
 }
 
-String _$protonRunnersHash() => r'91ba3872630d4caac6ce380ef2349cc86cee250a';
+String _$protonRunnersHash() => r'bf7eb0749d106e44d1f4fca57eaec6170a0c9629';
 
 /// Detected Steam prefixes. Rescan with `ref.invalidate(steamPrefixesProvider)`.
 
@@ -142,4 +142,4 @@ final class SteamPrefixesProvider
   }
 }
 
-String _$steamPrefixesHash() => r'33b4b03a59841373372d4da973bfa68efb0e329c';
+String _$steamPrefixesHash() => r'4bbd7ce625b436324a5dfb62cb8912f5ab5d5988';

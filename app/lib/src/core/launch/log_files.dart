@@ -42,18 +42,29 @@ String safeLogTitle(String title) {
   return safe.isEmpty ? 'game' : safe;
 }
 
+int _latestLogSeq = 0;
+
 /// Creates `logs/<yyyyMMdd-HHmmss>-<safe title>.log` and returns it,
-/// creating `logs/` when it is missing.
+/// creating `logs/` when it is missing. Same-second collisions add `-2`, `-3`,
+/// etc. so concurrent launches never interleave into one file.
 File newLaunchLog(DataDir dir, Game game, DateTime nowUtc) {
   dir.logs.createSync(recursive: true);
-  final name = '${launchTimestamp(nowUtc)}-${safeLogTitle(game.title)}.log';
-  final log = File(p.join(dir.logs.path, name));
+  final base = '${launchTimestamp(nowUtc)}-${safeLogTitle(game.title)}';
+  var log = File(p.join(dir.logs.path, '$base.log'));
+  var suffix = 2;
+  while (log.existsSync()) {
+    log = File(p.join(dir.logs.path, '$base-$suffix.log'));
+    suffix++;
+  }
   log.createSync();
   return log;
 }
 
-/// Copies a finished launch log to `logs/latest.log`.
+/// Atomically copies a finished launch log to `logs/latest.log`.
 Future<void> updateLatestLog(DataDir dir, File log) async {
   await dir.logs.create(recursive: true);
-  await log.copy(p.join(dir.logs.path, 'latest.log'));
+  final dest = p.join(dir.logs.path, 'latest.log');
+  final tmp = File('$dest.$pid.${++_latestLogSeq}.tmp');
+  await log.copy(tmp.path);
+  await tmp.rename(dest);
 }

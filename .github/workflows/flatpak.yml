@@ -29,6 +29,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Verify version consistency
+        run: |
+          pubspec_ver="$(grep -m1 '^version:' app/pubspec.yaml | sed -E 's/version:[[:space:]]*([0-9]+\.[0-9]+\.[0-9]+).*/\1/')"
+          dart_ver="$(sed -nE "s/^const String appVersion = '([0-9]+\.[0-9]+\.[0-9]+)';/\1/p" app/lib/src/core/version.dart)"
+          if [ "$pubspec_ver" != "$dart_ver" ]; then
+            echo "::error::app/pubspec.yaml version ($pubspec_ver) does not match app/lib/src/core/version.dart ($dart_ver)"
+            exit 1
+          fi
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            tag_ver="${GITHUB_REF_NAME#v}"
+            if [ "$tag_ver" != "$pubspec_ver" ]; then
+              echo "::error::Tag $GITHUB_REF_NAME (version $tag_ver) does not match app/pubspec.yaml version $pubspec_ver"
+              exit 1
+            fi
+          fi
+          echo "Verified version: $pubspec_ver"
       - uses: subosito/flutter-action@v2
         with:
           flutter-version-file: .fvmrc
@@ -46,7 +62,7 @@ jobs:
         working-directory: app
       - run: flutter gen-l10n
         working-directory: app
-      - run: dart run build_runner build --delete-conflicting-outputs
+      - run: dart run build_runner build
         working-directory: app
       - name: Build Linux bundle
         run: flutter build linux --release
@@ -79,14 +95,8 @@ jobs:
           GPG_PRIVATE_KEY: ${{ secrets.FLATPAK_GPG_PRIVATE_KEY }}
         run: printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --import
       - name: Stamp the app version into the AppStream metainfo
-        # The checked-in <releases> list goes stale the moment it's written;
-        # generate the current entry from pubspec.yaml at package time instead.
-        run: |
-          version="$(sed -n 's/^version: \([0-9.]*\)+.*/\1/p' app/pubspec.yaml)"
-          today="$(date -u +%F)"
-          entry="<releases>\n    <release version=\"$version\" date=\"$today\">\n      <url>https://github.com/aaronbamblett/tsumige/releases/tag/v$version</url>\n    </release>\n  </releases>"
-          perl -0pi -e "s|<releases>.*</releases>|$entry|s" "flatpak/app.tsumige.Tsumige.metainfo.xml"
-          grep -A3 "<releases>" "flatpak/app.tsumige.Tsumige.metainfo.xml" | head -5
+        # Backfill a missing entry from app/pubspec.yaml; committed history is authoritative.
+        run: tool/add_metainfo_release.sh
       - uses: andyholmes/flatter@v1.0.0
         with:
           files: |

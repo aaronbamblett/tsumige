@@ -179,12 +179,12 @@ void main() {
   test('newer schema refused', () async {
     final dir = await freshDir();
     await dir.libraryJson
-        .writeAsString(jsonEncode({'schema_version': 2, 'games': []}));
+        .writeAsString(jsonEncode({'schema_version': 3, 'games': []}));
     await expectLater(
         loadLibrary(dir),
         throwsA(isA<NewerSchema>()
-            .having((e) => e.found, 'found', 2)
-            .having((e) => e.supported, 'supported', 1)));
+            .having((e) => e.found, 'found', 3)
+            .having((e) => e.supported, 'supported', 2)));
   });
 
   test('second writer refused', () async {

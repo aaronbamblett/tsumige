@@ -10,6 +10,7 @@ import 'dart:async';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../../core/launch/game_runner.dart';
 import 'window_geometry.dart';
 import 'window_geometry_store.dart';
 
@@ -42,6 +43,10 @@ class WindowGeometryListener with WindowListener {
   }
 
   Future<void> _persistNow() async {
+    if (await windowManager.isMinimized() ||
+        await windowManager.isFullScreen()) {
+      return;
+    }
     final maximized = await windowManager.isMaximized();
     if (shouldPersistSize(isMaximized: maximized)) {
       final size = await windowManager.getSize();
@@ -74,7 +79,10 @@ class WindowGeometryListener with WindowListener {
     _closing = true;
     _debounce?.cancel();
     try {
-      await _flush().timeout(const Duration(seconds: 2));
+      await Future.wait([
+        _flush(),
+        flushActiveRunningMarkers(),
+      ]).timeout(const Duration(seconds: 2));
     } catch (_) {
       // Best-effort save; shutdown proceeds regardless.
     } finally {

@@ -8,7 +8,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:path/path.dart' as p;
@@ -56,14 +56,17 @@ final folderGameCountProvider = Provider<FolderGameCount>(
   (ref) => countImportGames,
 );
 
+bool _dropInFlight = false;
+
 /// Starts adding the items dropped on the library window. Ignored while a
-/// dialog is open over it.
+/// dialog is open over it or another drop probe is already running.
 Future<void> dropOntoLibrary(BuildContext context, List<String> paths) async {
-  if (ModalRoute.of(context)?.isCurrent == false) return;
+  if (_dropInFlight || ModalRoute.of(context)?.isCurrent == false) return;
   if (paths.any(isPortalPath)) {
     Toast(context).show(portalPathMessage);
     return;
   }
+  _dropInFlight = true;
   final container = ProviderScope.containerOf(context);
   final platform = container.read(hostPlatformProvider);
   final countGames = container.read(folderGameCountProvider);
@@ -85,8 +88,9 @@ Future<void> dropOntoLibrary(BuildContext context, List<String> paths) async {
     );
   } finally {
     slow?.cancel();
+    _dropInFlight = false;
   }
-  if (!context.mounted) return;
+  if (!context.mounted || ModalRoute.of(context)?.isCurrent == false) return;
   switch (route) {
     case DropMatch(:final folder, :final file):
       await showAddGameDialog(context, folder: folder, file: file);
@@ -114,6 +118,7 @@ class _AddGameDialogState extends ConsumerState<AddGameDialog> {
   _AddStep _setupBack = _AddStep.start;
   bool _matchReturnsToSetup = false;
   String? _folder;
+  bool _folderOwned = false;
   String _folderName = '';
   List<ExeFile> _candidates = const [];
   List<String> _skipped = const [];
@@ -163,6 +168,12 @@ class _AddGameDialogState extends ConsumerState<AddGameDialog> {
   /// Refreshes the setup step's duplicate warning while the exe is edited.
   void _onExeChanged() {
     if (!mounted || _step != _AddStep.setup) return;
+    if (_folderOwned && _folder != null) {
+      final exe = _exe.text.trim();
+      if (exe.isNotEmpty && !p.isWithin(_folder!, exe)) {
+        _folderOwned = false;
+      }
+    }
     setState(() {});
   }
 
@@ -178,19 +189,20 @@ class _AddGameDialogState extends ConsumerState<AddGameDialog> {
   /// inputs so builds don't re-resolve symlinks on every rebuild.
   Game? _duplicate(List<Game> games) {
     final exe = _exe.text.trim();
+    final checkFolder = _folderOwned ? _folder : null;
     if (_dupSet &&
         identical(games, _dupGamesKey) &&
         exe == _dupExeKey &&
-        _folder == _dupFolderKey &&
+        checkFolder == _dupFolderKey &&
         _mode == _dupModeKey) {
       return _dupValue;
     }
     final value = _mode == LaunchMode.steam
         ? null
-        : duplicateLibraryGame(exe: exe, folder: _folder, games: games);
+        : duplicateLibraryGame(exe: exe, folder: checkFolder, games: games);
     _dupGamesKey = games;
     _dupExeKey = exe;
-    _dupFolderKey = _folder;
+    _dupFolderKey = checkFolder;
     _dupModeKey = _mode;
     _dupValue = value;
     _dupSet = true;
@@ -224,6 +236,7 @@ class _AddGameDialogState extends ConsumerState<AddGameDialog> {
     _debounce?.cancel();
     final query = value.trim();
     if (query.isEmpty) {
+      _searchToken++;
       setState(() {
         _loading = false;
         _searched = false;
@@ -344,6 +357,7 @@ class _AddGameDialogState extends ConsumerState<AddGameDialog> {
     _exe.text = file ?? chooseExe(found, const [])?.path ?? '';
     setState(() {
       _folder = folder;
+      _folderOwned = file == null;
       _folderName = name;
       _candidates = found.exes;
       _skipped = found.skipped;
@@ -462,7 +476,10 @@ class _AddGameDialogState extends ConsumerState<AddGameDialog> {
     final picked = await _pickGameFile();
     if (picked == null) return;
     if (!mounted) return;
-    setState(() => _exe.text = picked);
+    setState(() {
+      _folderOwned = false;
+      _exe.text = picked;
+    });
   }
 
   Future<void> _openImport({List<String> roots = const []}) async {
@@ -571,9 +588,14 @@ class _AddGameDialogState extends ConsumerState<AddGameDialog> {
       game.launch.steamAppId = steamAppId;
     }
     if (!mounted) return;
-    await ref.read(gameEditorProvider).add(game, context: context);
-    ref.read(selectedGameIdProvider.notifier).select(game.id);
+    final saved =
+        await ref.read(gameEditorProvider).add(game, context: context);
     if (!mounted) return;
+    if (!saved) {
+      setState(() => _saving = false);
+      return;
+    }
+    ref.read(selectedGameIdProvider.notifier).select(game.id);
     Toast(context).show(
       coverFailed ? 'Added $title. Cover download failed.' : 'Added $title',
     );

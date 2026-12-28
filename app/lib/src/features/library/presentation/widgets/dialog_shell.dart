@@ -6,7 +6,8 @@
 
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:fluentui_system_icons/fluentui_system_icons.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 /// Dialog size: 960 x 720, shrunk to 90% of a smaller window.
@@ -113,7 +114,7 @@ class DialogShell extends StatelessWidget {
                     IconButton(
                       key: closeKey,
                       tooltip: 'Close',
-                      icon: const Icon(Icons.close_rounded),
+                      icon: const Icon(FluentIcons.dismiss_24_regular),
                       onPressed: onClose,
                     ),
                   ],

@@ -19,6 +19,28 @@ const _legacyPrefixRelative = 'Games/vnl/prefix';
 
 typedef RenameDir = Future<void> Function(Directory from, String to);
 
+List<String> _legacyDataCandidates(Map<String, String> env) {
+  final candidates = <String>[p.join(xdgDataHome(env), _legacyDataName)];
+  final home = env['HOME'];
+  if (env.containsKey('FLATPAK_ID') && home != null && home.isNotEmpty) {
+    candidates.add(p.join(home, '.var', 'app', _legacyAppId, 'data', _legacyDataName));
+    candidates.add(p.join(home, '.local', 'share', _legacyDataName));
+  }
+  return candidates;
+}
+
+List<String> _legacyPrefsCandidates(Map<String, String> env) {
+  final candidates = <String>[
+    p.join(xdgDataHome(env), _legacyAppId, 'shared_preferences.json'),
+  ];
+  final home = env['HOME'];
+  if (env.containsKey('FLATPAK_ID') && home != null && home.isNotEmpty) {
+    candidates.add(p.join(home, '.var', 'app', _legacyAppId, 'data', _legacyAppId, 'shared_preferences.json'));
+    candidates.add(p.join(home, '.local', 'share', _legacyAppId, 'shared_preferences.json'));
+  }
+  return candidates;
+}
+
 /// Moves the pre-rename data folder to the new location when the new folder
 /// is missing. Nothing is deleted: a cross-device move is copied and the old
 /// folder stays in place.
@@ -29,8 +51,16 @@ Future<void> migrateLegacyDataDir(
   final override = env['TSUMIGE_DATA_DIR'];
   if (override != null && override.isNotEmpty) return;
   final target = DataDir.resolve(env);
-  final legacy = Directory(p.join(xdgDataHome(env), _legacyDataName));
-  if (await Directory(target.root).exists() || !await legacy.exists()) return;
+  if (await Directory(target.root).exists()) return;
+  Directory? legacy;
+  for (final path in _legacyDataCandidates(env)) {
+    final dir = Directory(path);
+    if (await dir.exists()) {
+      legacy = dir;
+      break;
+    }
+  }
+  if (legacy == null) return;
   await Directory(xdgDataHome(env)).create(recursive: true);
   var how = 'moved';
   try {
@@ -56,10 +86,15 @@ Future<void> migrateLegacyPrefsFile(Map<String, String> env) async {
   );
   await target.parent.create(recursive: true);
   if (await target.exists()) return;
-  final legacy = File(
-    p.join(xdgDataHome(env), _legacyAppId, 'shared_preferences.json'),
-  );
-  if (!await legacy.exists()) return;
+  File? legacy;
+  for (final path in _legacyPrefsCandidates(env)) {
+    final file = File(path);
+    if (await file.exists()) {
+      legacy = file;
+      break;
+    }
+  }
+  if (legacy == null) return;
   final staging = File('${target.path}.migrating');
   await legacy.copy(staging.path);
   await staging.rename(target.path);
@@ -73,7 +108,9 @@ Future<void> migrateLaunchPrefix(
 ) async {
   final key = PrefKey.launchPrefix.key;
   if (prefs.containsKey(key)) return;
-  final legacy = Directory(p.join(env['HOME'] ?? '', _legacyPrefixRelative));
+  final home = env['HOME'];
+  if (home == null || home.isEmpty) return;
+  final legacy = Directory(p.join(home, _legacyPrefixRelative));
   if (!await legacy.exists()) return;
   await prefs.setString(key, '~/$_legacyPrefixRelative');
 }
@@ -86,10 +123,22 @@ Future<void> _copyTree(Directory from, Directory to) async {
   await to.create(recursive: true);
   await for (final entry in from.list(followLinks: false)) {
     final name = p.basename(entry.path);
-    if (entry is Directory) {
-      await _copyTree(entry, Directory(p.join(to.path, name)));
+    final destPath = p.join(to.path, name);
+    if (entry is Link) {
+      final existing = await FileSystemEntity.type(
+        destPath,
+        followLinks: false,
+      );
+      if (existing == FileSystemEntityType.link) {
+        await Link(destPath).delete();
+      } else if (existing == FileSystemEntityType.file) {
+        await File(destPath).delete();
+      }
+      await Link(destPath).create(await entry.target());
+    } else if (entry is Directory) {
+      await _copyTree(entry, Directory(destPath));
     } else if (entry is File) {
-      await entry.copy(p.join(to.path, name));
+      await entry.copy(destPath);
     }
   }
 }

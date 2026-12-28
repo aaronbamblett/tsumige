@@ -5,6 +5,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
@@ -15,24 +16,27 @@ part 'runner_detection.g.dart';
 
 /// Detected Wine runners. Rescan with `ref.invalidate(wineRunnersProvider)`.
 @Riverpod(keepAlive: true)
-Future<List<WineRunner>> wineRunners(Ref ref) async => detectWineRunners(
-      Platform.environment,
-      platform: ref.watch(hostPlatformProvider),
-    );
+Future<List<WineRunner>> wineRunners(Ref ref) {
+  final platform = ref.watch(hostPlatformProvider);
+  final env = Map<String, String>.from(Platform.environment);
+  return Isolate.run(() => detectWineRunners(env, platform: platform));
+}
 
 /// Detected Proton runners. Rescan with `ref.invalidate(protonRunnersProvider)`.
 @Riverpod(keepAlive: true)
-Future<List<ProtonRunner>> protonRunners(Ref ref) async => detectProtonRunners(
-      Platform.environment,
-      platform: ref.watch(hostPlatformProvider),
-    );
+Future<List<ProtonRunner>> protonRunners(Ref ref) {
+  final platform = ref.watch(hostPlatformProvider);
+  final env = Map<String, String>.from(Platform.environment);
+  return Isolate.run(() => detectProtonRunners(env, platform: platform));
+}
 
 /// Detected Steam prefixes. Rescan with `ref.invalidate(steamPrefixesProvider)`.
 @Riverpod(keepAlive: true)
-Future<List<SteamPrefix>> steamPrefixes(Ref ref) async => detectSteamPrefixes(
-      Platform.environment,
-      platform: ref.watch(hostPlatformProvider),
-    );
+Future<List<SteamPrefix>> steamPrefixes(Ref ref) {
+  final platform = ref.watch(hostPlatformProvider);
+  final env = Map<String, String>.from(Platform.environment);
+  return Isolate.run(() => detectSteamPrefixes(env, platform: platform));
+}
 
 /// Game language choices shared by the launch tab and the settings defaults:
 /// stored value, option label, and a widget-key suffix.

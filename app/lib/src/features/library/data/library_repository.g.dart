@@ -132,7 +132,7 @@ final class LibraryProvider
   Library create() => Library();
 }
 
-String _$libraryHash() => r'1ae40f463bd72aab0d3a92e570cfdd907c1c02aa';
+String _$libraryHash() => r'b5eae8c888cbc9de147461d6883c6f4b52c1a915';
 
 /// The only code that loads the library, through [libraryRepositoryProvider].
 

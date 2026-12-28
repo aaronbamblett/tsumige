@@ -9,7 +9,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:http/http.dart' as http;
@@ -145,12 +145,16 @@ Future<void> runRealFlow(
   Future<void> Function() flow,
   bool Function() done,
 ) async {
-  await tester.runAsync(() async {
-    await flow();
-    for (var i = 0; i < 200 && !done(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 25));
+  await tester.runAsync(flow);
+  for (var i = 0; i < 200; i++) {
+    await tester.pump();
+    if (done() && find.byType(CircularProgressIndicator).evaluate().isEmpty) {
+      break;
     }
-  });
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 25)),
+    );
+  }
   expect(done(), isTrue);
   await tester.pumpAndSettle();
 }
@@ -353,14 +357,17 @@ void main() {
       temp,
       core.LoadedLibrary(library: core.Library(games: [g])),
     );
+    final pending = Completer<http.Response>();
     await harness.open(
       game: g,
-      http: MockClient((_) => Completer<http.Response>().future),
+      http: MockClient((_) => pending.future),
     );
     await tester.pump();
 
     expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(tester.getSize(find.byType(TsumigeLogoShimmer)), const Size(48, 48));
+    pending.complete(http.Response('{"results":[]}', 200));
+    await tester.pump();
   });
 
   testWidgets(
@@ -442,16 +449,23 @@ void main() {
       await tester.tap(find.text('Choose file…'));
       await tester.pump();
       await tester.pump();
-      await runRealFlow(tester, () async {
-        await tester.tap(find.text('Save'));
-        await tester.pump();
-      }, () => harness.game.cover == 'g1.png');
+      await runRealFlow(
+        tester,
+        () async {
+          await tester.tap(find.text('Save'));
+          await tester.pump();
+        },
+        () =>
+            harness.game.cover == 'g1.png' &&
+            File(core.thumbPath(harness.dir, 'g1', 512)).existsSync(),
+      );
       expect(
         File(p.join(harness.dir.coversOriginal.path, 'g1.png')).existsSync(),
         isTrue,
       );
       expect(harness.game.background, isNull);
       expect(harness.game.coverSource, 'file');
+      expect(find.byType(ArtPickerDialog), findsNothing);
     },
   );
 
@@ -482,10 +496,16 @@ void main() {
       await tester.pump();
       await tester.tap(find.text('Use cover'));
       await tester.pump();
-      await runRealFlow(tester, () async {
-        await tester.tap(find.text('Save'));
-        await tester.pump();
-      }, () => harness.game.background == null);
+      await runRealFlow(
+        tester,
+        () async {
+          await tester.tap(find.text('Save'));
+          await tester.pump();
+        },
+        () =>
+            harness.game.background == null &&
+            !File(p.join(dir.coversBackground.path, 'g1.png')).existsSync(),
+      );
       expect(
         File(p.join(dir.coversBackground.path, 'g1.png')).existsSync(),
         isFalse,

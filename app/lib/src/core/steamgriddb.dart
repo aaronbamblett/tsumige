@@ -53,15 +53,25 @@ const String _heroQuery =
     'dimensions=1920x620,3840x1240,1600x650&types=static&nsfw=false&humor=false';
 
 class SteamGridDbClient {
+  static const Duration defaultTimeout = Duration(seconds: 30);
+
   final String apiKey;
   final http.Client _client;
+  final bool _ownsClient;
   final String baseUrl;
+  final Duration timeout;
 
   SteamGridDbClient({
     required this.apiKey,
     http.Client? client,
     this.baseUrl = steamGridDbApi,
-  }) : _client = client ?? http.Client();
+    this.timeout = defaultTimeout,
+  }) : _client = client ?? http.Client(),
+       _ownsClient = client == null;
+
+  void close() {
+    if (_ownsClient) _client.close();
+  }
 
   Map<String, String> get _realHeaders => {
     'Authorization': 'Bearer $apiKey',
@@ -70,9 +80,9 @@ class SteamGridDbClient {
 
   Future<http.Response> _get(Uri uri) async {
     try {
-      return await _client.get(uri, headers: _realHeaders);
+      return await _client.get(uri, headers: _realHeaders).timeout(timeout);
     } catch (e) {
-      throw SteamGridDbException('request failed');
+      throw const SteamGridDbException('request failed');
     }
   }
 

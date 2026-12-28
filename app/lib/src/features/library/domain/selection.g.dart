@@ -14,7 +14,8 @@ part of 'selection.dart';
 ///
 /// Selecting a game id that belongs to a group selects the group instead and
 /// remembers that member, so every caller of [select] (grid, Related tab)
-/// opens the group with that member shown.
+/// opens the group with that member shown. The pick saves through
+/// [GameEditor.pickGroupMember], the same path the episode picker uses.
 
 @ProviderFor(SelectedGameId)
 final selectedGameIdProvider = SelectedGameIdProvider._();
@@ -25,7 +26,8 @@ final selectedGameIdProvider = SelectedGameIdProvider._();
 ///
 /// Selecting a game id that belongs to a group selects the group instead and
 /// remembers that member, so every caller of [select] (grid, Related tab)
-/// opens the group with that member shown.
+/// opens the group with that member shown. The pick saves through
+/// [GameEditor.pickGroupMember], the same path the episode picker uses.
 final class SelectedGameIdProvider
     extends $NotifierProvider<SelectedGameId, String?> {
   /// Selected tile id: a game id, or a group id. Null means the detail pane is
@@ -34,7 +36,8 @@ final class SelectedGameIdProvider
   ///
   /// Selecting a game id that belongs to a group selects the group instead and
   /// remembers that member, so every caller of [select] (grid, Related tab)
-  /// opens the group with that member shown.
+  /// opens the group with that member shown. The pick saves through
+  /// [GameEditor.pickGroupMember], the same path the episode picker uses.
   SelectedGameIdProvider._()
     : super(
         from: null,
@@ -62,7 +65,7 @@ final class SelectedGameIdProvider
   }
 }
 
-String _$selectedGameIdHash() => r'e07b4077cc43928645432404a0f92a98a187b4c3';
+String _$selectedGameIdHash() => r'd4feca3f19bfedede8d531031109706b1e488ecd';
 
 /// Selected tile id: a game id, or a group id. Null means the detail pane is
 /// closed. When a group is selected, the pane shows one of its members (see
@@ -70,7 +73,8 @@ String _$selectedGameIdHash() => r'e07b4077cc43928645432404a0f92a98a187b4c3';
 ///
 /// Selecting a game id that belongs to a group selects the group instead and
 /// remembers that member, so every caller of [select] (grid, Related tab)
-/// opens the group with that member shown.
+/// opens the group with that member shown. The pick saves through
+/// [GameEditor.pickGroupMember], the same path the episode picker uses.
 
 abstract class _$SelectedGameId extends $Notifier<String?> {
   String? build();
@@ -132,7 +136,7 @@ final class MultiSelectionProvider
   }
 }
 
-String _$multiSelectionHash() => r'5bb41100401fb947a79bce625e2caff4bad2213b';
+String _$multiSelectionHash() => r'a3ff5598ce9f53933921053c01d30e919d21b198';
 
 /// Several grid tiles selected with Ctrl/Shift for Combine. The single
 /// selection ([SelectedGameId]) is untouched: while 2 or more tiles are
@@ -252,4 +256,4 @@ final class SelectedGameProvider
   }
 }
 
-String _$selectedGameHash() => r'6df81fd47f84b95290308e4b8cbbbcd7e74869bb';
+String _$selectedGameHash() => r'55d4546d342196a78ed6c8f239cfde6f694cd967';

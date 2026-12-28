@@ -13,6 +13,7 @@ import '../../../core/model.dart';
 import '../data/library_repository.dart';
 import 'cover_source.dart';
 import 'game_editor.dart';
+import 'library_query.dart';
 
 part 'selection.g.dart';
 
@@ -103,12 +104,21 @@ class MultiSelection extends _$MultiSelection {
 
   /// Ctrl+click toggles a tile in or out, in click order. The first one
   /// seeds the selection with the open tile, so it stays selected too.
+  /// Deselecting down to one tile opens that remaining tile directly.
   void toggle(String id) {
     _anchor = id;
     if (state.contains(id)) {
       final rest = [for (final other in state) if (other != id) other];
-      if (rest.isEmpty) _resumeId = null;
-      state = rest;
+      if (rest.isEmpty) {
+        _resumeId = null;
+        state = const [];
+      } else if (rest.length == 1) {
+        _resumeId = null;
+        state = const [];
+        ref.read(selectedGameIdProvider.notifier).select(rest.single);
+      } else {
+        state = rest;
+      }
     } else {
       if (state.isEmpty) {
         final open = ref.read(selectedGameIdProvider);
@@ -138,12 +148,21 @@ class MultiSelection extends _$MultiSelection {
     if (state.isEmpty) _resumeId ??= ref.read(selectedGameIdProvider);
     if (a < 0) {
       _anchor = id;
-      state = [id];
+      _resumeId = null;
+      state = const [];
+      ref.read(selectedGameIdProvider.notifier).select(id);
       return;
     }
     final from = a < b ? a : b;
     final to = a < b ? b : a;
-    state = orderedKeys.sublist(from, to + 1);
+    final next = orderedKeys.sublist(from, to + 1);
+    if (next.length == 1) {
+      _resumeId = null;
+      state = const [];
+      ref.read(selectedGameIdProvider.notifier).select(next.single);
+      return;
+    }
+    state = next;
   }
 
   /// Clears the multi-select and the anchor, leaving the pane on the tile
@@ -182,7 +201,25 @@ Game? selectedGame(Ref ref) {
   if (library == null) return null;
   final byId = {for (final game in library.games) game.id: game};
   for (final group in library.groups) {
-    if (group.id == id) return resolvePickedMember(group, byId);
+    if (group.id == id) {
+      // Honour an explicit episode pick even if the current filter hides it;
+      // otherwise prefer the first visible member so hidden members don't leak.
+      final explicit = group.lastPickedId;
+      if (explicit != null &&
+          group.memberIds.contains(explicit) &&
+          byId[explicit] != null) {
+        return byId[explicit];
+      }
+      final visible = ref.watch(visibleTilesProvider);
+      for (final tile in visible) {
+        if (tile is GroupTile && tile.group.id == id && tile.visible.isNotEmpty) {
+          final visibleById = {for (final g in tile.visible) g.id: g};
+          final picked = resolvePickedMember(group, visibleById);
+          if (picked != null) return picked;
+        }
+      }
+      return resolvePickedMember(group, byId);
+    }
   }
   return byId[id];
 }

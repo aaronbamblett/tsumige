@@ -154,12 +154,16 @@ String expandTilde(String value, Map<String, String> hostEnv) {
   return '$home/${value.substring(2)}';
 }
 
+String? _nonEmpty(String? value) =>
+    value == null || value.isEmpty ? null : value;
+
 LaunchCommand buildLaunchCommand(
   Game game,
   LaunchDefaults defaults, {
   String? overrideExe,
   required Map<String, String> hostEnv,
   String? umuRunPath,
+  bool flatpakSteam = false,
   HostPlatform? platform,
 }) {
   final host = platform ?? HostPlatform.fromEnvironment(hostEnv);
@@ -179,12 +183,24 @@ LaunchCommand buildLaunchCommand(
       throw const LaunchConfigError('Steam App ID is not set');
     }
     command = switch (host.os) {
-      HostOs.linux => LaunchCommand(
-          executable: 'steam',
-          args: ['-applaunch', '$appId'],
-          env: extraEnv,
-          workingDirectory: null,
-        ),
+      HostOs.linux => flatpakSteam
+          ? LaunchCommand(
+              executable: 'flatpak',
+              args: [
+                'run',
+                'com.valvesoftware.Steam',
+                '-applaunch',
+                '$appId',
+              ],
+              env: extraEnv,
+              workingDirectory: null,
+            )
+          : LaunchCommand(
+              executable: 'steam',
+              args: ['-applaunch', '$appId'],
+              env: extraEnv,
+              workingDirectory: null,
+            ),
       HostOs.macos => LaunchCommand(
           executable: 'open',
           args: ['steam://rungameid/$appId'],
@@ -208,29 +224,38 @@ LaunchCommand buildLaunchCommand(
       throw const LaunchConfigError('No game file set');
     }
     final exe = expandTilde(rawExe, hostEnv);
-    final extraArgs = splitArgs(game.launch.arguments ?? '');
+    // Run EXE inside prefix launches a patcher/config tool, never with the
+    // game's own launch arguments.
+    final extraArgs = overrideExe != null
+        ? const <String>[]
+        : splitArgs(game.launch.arguments ?? '', windows: host.isWindows);
     final workingDirectory = _parentDir(
       exe,
       p.Context(style: host.isWindows ? p.Style.windows : p.Style.posix),
     );
     switch (mode) {
       case LaunchMode.native:
-        final isAppBundle = host.isMacOS && exe.endsWith('.app');
+        final trimmedExe = exe.endsWith('/') && exe.length > 1
+            ? exe.substring(0, exe.length - 1)
+            : exe;
+        final isAppBundle =
+            host.isMacOS && trimmedExe.toLowerCase().endsWith('.app');
         command = LaunchCommand(
           executable: isAppBundle ? 'open' : exe,
           args: isAppBundle
-              ? ['-W', '-n', exe, '--args', ...extraArgs]
+              ? ['-W', '-n', trimmedExe, '--args', ...extraArgs]
               : extraArgs,
           env: extraEnv,
           workingDirectory: isAppBundle ? null : workingDirectory,
         );
       case LaunchMode.wine:
-        final runner = expandTilde(
-            game.launch.runner ?? defaults.runner ?? 'wine', hostEnv);
+        // defaults.runner holds the Proton version folder, so Wine mode only
+        // uses a per-game Wine binary override or `wine` on PATH.
+        final runner = expandTilde(_nonEmpty(game.launch.runner) ?? 'wine', hostEnv);
         final locale = game.launch.locale ?? defaults.locale;
+        final prefix = _nonEmpty(game.launch.prefix) ?? defaults.prefix;
         final env = <String, String>{
-          'WINEPREFIX': expandTilde(
-              game.launch.prefix ?? defaults.prefix, hostEnv),
+          'WINEPREFIX': expandTilde(prefix, hostEnv),
         };
         if (locale.isNotEmpty) {
           env['LANG'] = locale;
@@ -247,14 +272,15 @@ LaunchCommand buildLaunchCommand(
         if (umuRunPath == null) {
           throw const LaunchConfigError('umu-run not found on PATH');
         }
-        final rawRunner = game.launch.runner ?? defaults.runner;
+        final rawRunner =
+            _nonEmpty(game.launch.runner) ?? _nonEmpty(defaults.runner);
         final runner =
             rawRunner == null ? null : expandTilde(rawRunner, hostEnv);
         final locale = game.launch.locale ?? defaults.locale;
+        final prefix = _nonEmpty(game.launch.prefix) ?? defaults.prefix;
         final env = <String, String>{
-          'WINEPREFIX': expandTilde(
-              game.launch.prefix ?? defaults.prefix, hostEnv),
-          'GAMEID': game.launch.umuGameId ?? defaults.umuGameId,
+          'WINEPREFIX': expandTilde(prefix, hostEnv),
+          'GAMEID': _nonEmpty(game.launch.umuGameId) ?? defaults.umuGameId,
         };
         if (runner != null) env['PROTONPATH'] = runner;
         if (locale.isNotEmpty) {
@@ -282,6 +308,7 @@ LaunchCommand buildLaunchCommand(
   for (final entry in command.env.entries) {
     wrapped.add('--env=${entry.key}=${entry.value}');
   }
+  wrapped.add('--');
   wrapped.add(command.executable);
   wrapped.addAll(command.args);
   return LaunchCommand(
@@ -343,12 +370,57 @@ String? findOnHostPath(
       '--host',
       'sh',
       '-c',
-      'command -v $name',
+      r'command -v "$1"',
+      'find',
+      name,
     ]);
     if (result.exitCode != 0) return null;
     final path = (result.stdout as String).trim();
     return path.isEmpty ? null : path;
   } catch (_) {
     return null;
+  }
+}
+
+Future<String?> findOnHostPathAsync(
+  String name, {
+  Future<ProcessResult> Function(String, List<String>)? runProcess,
+}) async {
+  final run = runProcess ?? Process.run;
+  try {
+    final result = await run('flatpak-spawn', [
+      '--host',
+      'sh',
+      '-c',
+      r'command -v "$1"',
+      'find',
+      name,
+    ]);
+    if (result.exitCode != 0) return null;
+    final path = (result.stdout as String).trim();
+    return path.isEmpty ? null : path;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Whether Flatpak Steam (`com.valvesoftware.Steam`) is installed on the host.
+Future<bool> hasFlatpakSteam(
+  HostPlatform platform, {
+  Future<ProcessResult> Function(String, List<String>)? runProcess,
+}) async {
+  if (!platform.isLinux) return false;
+  final run = runProcess ?? Process.run;
+  try {
+    final args = [
+      if (platform.inFlatpak) ...['--host', 'flatpak'],
+      'info',
+      'com.valvesoftware.Steam',
+    ];
+    final exe = platform.inFlatpak ? 'flatpak-spawn' : 'flatpak';
+    final result = await run(exe, args);
+    return result.exitCode == 0;
+  } catch (_) {
+    return false;
   }
 }

@@ -75,7 +75,9 @@ Future<void> recordSession(
 
 Directory runningDir(DataDir dir) => Directory(p.join(dir.root, 'running'));
 
-/// Writes `running/<gameId>.json` with `{started_at, last_seen, seen}`.
+int _markerTmpSeq = 0;
+
+/// Writes `running/<gameId>.json` atomically with `{started_at, last_seen, seen}`.
 /// `seen` records whether the game process was ever observed: Steam waits
 /// start unseen and flip it on the first sighting.
 Future<void> writeRunningMarker(
@@ -88,7 +90,10 @@ Future<void> writeRunningMarker(
     'last_seen': lastSeen.toUtc().toIso8601String(),
     'seen': seen,
   });
-  await File(p.join(folder.path, '$gameId.json')).writeAsString(payload);
+  final dest = p.join(folder.path, '$gameId.json');
+  final tmp = File('$dest.$pid.${++_markerTmpSeq}.tmp');
+  await tmp.writeAsString(payload, flush: true);
+  await tmp.rename(dest);
 }
 
 Future<void> deleteRunningMarker(DataDir dir, String gameId) async {

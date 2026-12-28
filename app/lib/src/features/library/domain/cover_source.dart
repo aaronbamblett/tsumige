@@ -15,6 +15,7 @@ import '../../../core/model.dart';
 import '../../../core/paths.dart';
 import '../../../utils/prefs/app_prefs.dart';
 import '../data/library_repository.dart';
+import 'installed_state.dart';
 import 'library_query.dart';
 
 part 'cover_source.g.dart';
@@ -33,7 +34,7 @@ CoverSource? coverSourceFor(
   bool Function(String path) exists,
 ) {
   final cover = game.cover;
-  if (cover == null || cover.isEmpty) return null;
+  if (!isSafeArtFilename(cover)) return null;
   for (final width in thumbWidths) {
     if (width < settledPhysicalWidth) continue;
     final path = thumbPath(dir, game.id, width);
@@ -42,7 +43,7 @@ CoverSource? coverSourceFor(
     }
   }
   return CoverSource(
-    path: p.join(dir.coversOriginal.path, cover),
+    path: p.join(dir.coversOriginal.path, cover!),
     isThumbnail: false,
   );
 }
@@ -121,9 +122,14 @@ List<LibraryTile> visibleTiles(Ref ref) {
   final query = LibraryQuery(
     search: ref.watch(librarySearchProvider),
     favouritesOnly: ref.watch(favouritesOnlyProvider),
-    tag: ref.watch(tagFilterProvider),
+    includeTags: ref.watch(tagIncludeProvider).toSet(),
+    excludeTags: ref.watch(tagExcludeProvider).toSet(),
     developerId: ref.watch(developerFilterProvider)?.id,
     adult: ref.watch(adultFilterProvider),
+    installed: ref.watch(installedFilterPrefProvider),
+    notInstalledIds: ref.watch(notInstalledGameIdsProvider),
+    includeStatuses: ref.watch(statusIncludeProvider).toSet(),
+    excludeStatuses: ref.watch(statusExcludeProvider).toSet(),
     field: ref.watch(sortFieldProvider),
     ascending: ref.watch(sortAscendingProvider),
   );

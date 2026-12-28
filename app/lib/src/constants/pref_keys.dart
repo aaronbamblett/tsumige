@@ -10,6 +10,12 @@ enum SortField { added, title, lastPlayed, playtime, vndbRating }
 /// Toolbar filter on adult games.
 enum AdultFilter { all, hide, only }
 
+/// Filter panel filter on installed state.
+enum InstalledFilter { all, installed, notInstalled }
+
+/// Status filter key representing games with no play status set.
+const String statusFilterNone = 'none';
+
 /// Cover grid tile width bounds, in logical pixels.
 const int coverWidthMin = 100;
 const int coverWidthMax = 400;
@@ -39,7 +45,14 @@ enum PrefKey {
   sortAscending('library.sortAscending', true),
   favouritesOnly('library.favouritesOnly', false),
   adultFilter('library.adultFilter', 0),
+  installedFilter('library.installedFilter', 'all'),
+  statusInclude('library.statusInclude', null),
+  statusExclude('library.statusExclude', null),
+
+  /// Legacy single-tag filter, migrated into [tagInclude] on load.
   tagFilter('library.tagFilter', null),
+  tagInclude('library.tagInclude', null),
+  tagExclude('library.tagExclude', null),
   dismissedSuggestionNotice('library.dismissedSuggestionNotice', null),
   launchPrefix('launch.prefix', '~/Games/tsumige/prefix'),
   launchRunner('launch.runner', null),
@@ -52,7 +65,9 @@ enum PrefKey {
   appTheme('appearance.appTheme', null),
   themeMode('appearance.themeMode', null),
   customThemeColor('appearance.customColor', null),
-  steamGridDbKey('artSources.steamGridDbKey', '');
+  steamGridDbKey('artSources.steamGridDbKey', ''),
+  checkForUpdatesOnLaunch('updates.checkOnLaunch', true),
+  dismissedUpdateVersion('updates.dismissedVersion', null);
 
   const PrefKey(this.key, this.defaultValue);
 

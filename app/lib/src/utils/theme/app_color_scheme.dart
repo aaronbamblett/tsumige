@@ -5,7 +5,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'theme_tokens.dart';
 
@@ -30,11 +30,10 @@ ColorScheme schemeFromTokens(ThemeTokens t, Brightness brightness) {
     // Contrast against the accent, not always white: a light accent (e.g. the
     // Monochrome theme's near-white grey) needs dark text so the unread-count
     // badge and other primary-filled elements stay legible.
-    onPrimary: accentBg != null
-        ? t.onAccent!
-        : ThemeData.estimateBrightnessForColor(t.accent) == Brightness.light
+    onPrimary: t.onAccent ??
+        (ThemeData.estimateBrightnessForColor(t.accent) == Brightness.light
             ? Colors.black
-            : Colors.white,
+            : Colors.white),
     primaryContainer: accentBg ?? mix(t.accent, t.bg, 0.72),
     onPrimaryContainer: t.accent,
     secondary: t.accent2,

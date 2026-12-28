@@ -37,8 +37,8 @@ Future<void> moveToTrash(DataDir dir, Game game, {DateTime? now}) async {
   await File(p.join(folder.path, 'game.json'))
       .writeAsString(jsonEncode(game.toJson()), flush: true);
   final cover = game.cover;
-  if (cover != null && cover.isNotEmpty) {
-    await _moveIfPresent(p.join(dir.coversOriginal.path, cover),
+  if (isSafeArtFilename(cover)) {
+    await _moveIfPresent(p.join(dir.coversOriginal.path, cover!),
         p.join(folder.path, cover));
   }
   for (final width in thumbWidths) {
@@ -58,7 +58,7 @@ Future<void> trashBackground(DataDir dir, Game game, {DateTime? now}) async {
 
 Future<void> _moveBackgroundIfSet(DataDir dir, Game game, Directory folder) async {
   final background = game.background;
-  if (background == null || background.isEmpty) return;
-  await _moveIfPresent(p.join(dir.coversBackground.path, background),
+  if (!isSafeArtFilename(background)) return;
+  await _moveIfPresent(p.join(dir.coversBackground.path, background!),
       p.join(folder.path, 'background-$background'));
 }

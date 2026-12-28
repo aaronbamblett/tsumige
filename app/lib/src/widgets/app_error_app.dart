@@ -4,7 +4,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:gap/gap.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:tsumige/src/core/paths.dart' as core;
@@ -17,7 +17,10 @@ import '../features/settings/widgets/app_theme_mode_tile/app_theme_mode_tile.dar
 import '../l10n/generated/app_localizations.dart';
 import '../utils/app_scroll_behavior.dart';
 import '../utils/extensions/l10n.dart';
+import '../utils/platform/platform_runtime.dart';
 import '../utils/theme/app_theme_builder.dart';
+import 'desktop/desktop_title_bar.dart';
+import 'desktop/linux_window_frame.dart';
 
 /// The message for a library load failure. Corrupt-file and newer-schema
 /// errors name the library file and the backups folder so the data can be
@@ -59,35 +62,49 @@ class AppErrorApp extends ConsumerWidget {
       ),
       themeMode: ref.watch(appThemeModeProvider) ?? ThemeMode.system,
       scrollBehavior: const AppScrollBehavior(),
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
       supportedLocales: AppLocalizations.supportedLocales,
+      builder: (context, child) {
+        final content = child ?? const SizedBox.shrink();
+        return isLinuxRuntime ? LinuxWindowFrame(child: content) : content;
+      },
       home: Builder(
         builder: (context) => Scaffold(
-          body: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 640),
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      context.l10n.errorTitle,
-                      style: Theme.of(context).textTheme.headlineSmall,
+          body: Column(
+            children: [
+              if (isDesktopPlatform) const DesktopTitleBar(),
+              Expanded(
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 640),
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            context.l10n.errorTitle,
+                            style: Theme.of(context).textTheme.headlineSmall,
+                          ),
+                          const Gap(12),
+                          Text(libraryErrorMessage(error, dir)),
+                          const Gap(16),
+                          FilledButton(
+                            onPressed: () =>
+                                ref.read(libraryProvider.notifier).reload(),
+                            child: Text(context.l10n.retry),
+                          ),
+                        ],
+                      ),
                     ),
-                    const Gap(12),
-                    Text(libraryErrorMessage(error, dir)),
-                    const Gap(16),
-                    FilledButton(
-                      onPressed: () =>
-                          ref.read(libraryProvider.notifier).reload(),
-                      child: Text(context.l10n.retry),
-                    ),
-                  ],
+                  ),
                 ),
               ),
-            ),
+            ],
           ),
         ),
       ),

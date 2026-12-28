@@ -6,7 +6,7 @@
 
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
@@ -33,6 +33,7 @@ import 'package:tsumige/src/features/library/presentation/widgets/detail_tabs/re
 import 'package:tsumige/src/features/library/presentation/widgets/game_cover_tile.dart';
 import 'package:tsumige/src/features/library/presentation/widgets/game_detail_pane.dart';
 import 'package:tsumige/src/widgets/clamped_wrap.dart';
+import 'package:tsumige/src/utils/prefs/app_prefs.dart';
 import 'package:tsumige/src/utils/prefs/prefs_mixin.dart';
 import 'package:tsumige/src/utils/theme/brand.dart';
 
@@ -152,12 +153,16 @@ Finder notesField() => find.byKey(const ValueKey('notes-field'));
 /// polling for the file effect before returning for assertions.
 Future<void> runRealFlow(
     WidgetTester tester, Future<void> Function() flow, bool Function() done) async {
-  await tester.runAsync(() async {
-    await flow();
-    for (var i = 0; i < 200 && !done(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 25));
+  await tester.runAsync(flow);
+  for (var i = 0; i < 200; i++) {
+    await tester.pump();
+    if (done() && find.byType(CircularProgressIndicator).evaluate().isEmpty) {
+      break;
     }
-  });
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 25)),
+    );
+  }
   expect(done(), isTrue);
   await tester.pumpAndSettle();
 }
@@ -1538,8 +1543,11 @@ void main() {
     expect(find.text('Remove Alpha?'), findsOneWidget);
     expect(find.textContaining('moves to the trash'), findsNothing);
     expect(
-      tester.widget<AlertDialog>(find.byType(AlertDialog)).content,
-      isNull,
+      find.text(
+        'Its playtime, play sessions and notes go with it. '
+        'To keep them after uninstalling, leave it in the library.',
+      ),
+      findsOneWidget,
     );
     await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
     await tester.pumpAndSettle();
@@ -1829,7 +1837,8 @@ void main() {
       (tester) async {
     late Directory temp;
     String? pickPath;
-    await pumpLibrary(tester, [core.Game(id: 'g1', title: 'Alpha')],
+    final game = core.Game(id: 'g1', title: 'Alpha');
+    await pumpLibrary(tester, [game],
         exposeTemp: (dir) => temp = dir,
         coverPicker: () async => pickPath);
     final bytes = Uint8List.fromList(
@@ -1839,16 +1848,18 @@ void main() {
     pickPath = coverFile.path;
     await openPane(tester, 'Alpha');
     final dir = core.DataDir(temp.path);
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Change art…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Choose file…'));
+    await tester.pumpAndSettle();
     await runRealFlow(tester, () async {
-      await tester.tap(find.byTooltip('More'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Change art…'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Choose file…'));
-      await tester.pumpAndSettle();
       await tester.tap(find.text('Save'));
       await tester.pump();
-    }, () => File(core.thumbPath(dir, 'g1', 512)).existsSync());
+    }, () =>
+        File(core.thumbPath(dir, 'g1', 512)).existsSync() &&
+        game.cover == 'g1.png');
     expect(File(p.join(dir.coversOriginal.path, 'g1.png')).existsSync(),
         isTrue);
     expect(File(core.thumbPath(dir, 'g1', 256)).existsSync(), isTrue);
@@ -2129,6 +2140,60 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Beta'), findsNothing);
+  });
+
+  testWidgets('clicking a VNDB tag adds it to the include filter', (
+    tester,
+  ) async {
+    await pumpLibrary(tester, [
+      core.Game(
+        id: 'g1',
+        title: 'Alpha',
+        vndbTags: const [
+          core.VndbTag(
+            name: 'Romance',
+            rating: 2.5,
+            spoiler: 0,
+            category: 'cont',
+          ),
+        ],
+      ),
+      core.Game(id: 'g2', title: 'Beta'),
+    ]);
+    await openPane(tester, 'Alpha');
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(GameDetailPane)),
+    );
+    final chip = paneText(tester, 'Romance');
+
+    await tester.ensureVisible(chip);
+    await tester.tap(chip);
+    await tester.pumpAndSettle();
+    expect(container.read(tagIncludeProvider), ['vndb:Romance']);
+    expect(container.read(tagExcludeProvider), isEmpty);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('toolbar-filter')),
+        matching: find.text('1'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Beta'), findsNothing);
+
+    container.read(tagExcludeProvider.notifier).set(['vndb:Romance']);
+    container.read(tagIncludeProvider.notifier).set(const []);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(chip);
+    await tester.tap(chip);
+    await tester.pumpAndSettle();
+    expect(container.read(tagIncludeProvider), ['vndb:Romance']);
+    expect(container.read(tagExcludeProvider), isEmpty);
+
+    await tester.ensureVisible(chip);
+    await tester.tap(chip);
+    await tester.pumpAndSettle();
+    expect(container.read(tagIncludeProvider), ['vndb:Romance']);
+    expect(container.read(tagExcludeProvider), isEmpty);
   });
 
   testWidgets('related tab orders sequels and prequels first', (tester) async {

@@ -5,13 +5,14 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-// lib/src/utils/theme/app_theme_builder.dart
-import 'package:flutter/material.dart';
+import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../constants/app_theme.dart';
 import 'app_color_scheme.dart';
 import 'brand.dart';
+import 'oklch_contrast.dart';
 import 'theme_tokens.dart';
 
 /// The [ColorScheme] a theme uses at [brightness]; Custom is seed-derived.
@@ -19,9 +20,25 @@ ColorScheme schemeFor(
   AppTheme theme,
   Brightness brightness,
   Color customSeed,
-) => theme == AppTheme.custom
-    ? ColorScheme.fromSeed(seedColor: customSeed, brightness: brightness)
-    : schemeFromTokens(tokensFor(theme, brightness), brightness);
+) {
+  if (theme != AppTheme.custom) {
+    return schemeFromTokens(tokensFor(theme, brightness), brightness);
+  }
+  final seeded = ColorScheme.fromSeed(
+    seedColor: customSeed,
+    brightness: brightness,
+  );
+  if (brightness == Brightness.light) return seeded;
+  return seeded.copyWith(
+    primary: solveContrast(
+      seeded.primary,
+      seeded.surface,
+      contrastRatio(seeded.onSurfaceVariant, seeded.surface),
+      lighten: true,
+    ),
+    onPrimary: const Color(0xFF0A0A12),
+  );
+}
 
 /// Single source of truth for app ThemeData. Named themes use brand tokens;
 /// custom uses ColorScheme.fromSeed.
@@ -33,25 +50,39 @@ ThemeData buildAppTheme({
   final tokens = theme == AppTheme.custom ? null : tokensFor(theme, brightness);
   final ColorScheme scheme = schemeFor(theme, brightness, customSeed);
 
-  // theme-kit's own light gradients and on-accent colour; the dark blocks and
-  // Custom keep the accent→accent2 gradient and its dark content colour.
+  final navFill =
+      tokens?.accentFill ??
+      (brightness == Brightness.dark
+          ? solveContrast(scheme.primary, scheme.onSurface, 7, lighten: false)
+          : null);
+
   final brandColors = BrandColors(
     gradient: tokens?.grad ?? schemeBrandGradient(scheme),
     onGradient: tokens?.onAccent ?? const Color(0xFF0B0D1A),
     success: brandSuccessColor(brightness),
     neutral: theme == AppTheme.mono && brightness == Brightness.light,
+    navSelectedFill: navFill,
   );
 
   final primary = scheme.primary;
   final outline = scheme.outlineVariant;
-  // A lighter, more vibrant blue for text/outline actions (Uninstall, links…).
   final brightPrimary = brandBrightAccent(scheme);
 
   ButtonStyle filledLike() => ButtonStyle(
-    backgroundColor: WidgetStatePropertyAll(primary),
-    foregroundColor: WidgetStatePropertyAll(scheme.onPrimary),
+    backgroundColor: WidgetStateProperty.resolveWith(
+      (s) => s.contains(WidgetState.disabled)
+          ? scheme.onSurface.withValues(alpha: 0.12)
+          : primary,
+    ),
+    foregroundColor: WidgetStateProperty.resolveWith(
+      (s) => s.contains(WidgetState.disabled)
+          ? scheme.onSurface.withValues(alpha: 0.38)
+          : scheme.onPrimary,
+    ),
     shadowColor: WidgetStatePropertyAll(primary.withValues(alpha: 0.6)),
-    elevation: const WidgetStatePropertyAll(6),
+    elevation: WidgetStateProperty.resolveWith(
+      (s) => s.contains(WidgetState.disabled) ? 0 : 6,
+    ),
     shape: WidgetStatePropertyAll(
       RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
     ),
@@ -59,22 +90,16 @@ ThemeData buildAppTheme({
 
   return ThemeData(
     useMaterial3: true,
-    // Bundled Inter covers Latin text; glyphs it lacks fall back to the
-    // platform fonts, which keeps every other script on its system font.
     fontFamily: 'Inter',
     colorScheme: scheme,
     extensions: [brandColors],
     scaffoldBackgroundColor: scheme.surface,
-    // Left-aligned titles app-wide; flat surface app bar (no grey elevation).
     appBarTheme: AppBarTheme(
       centerTitle: false,
       backgroundColor: scheme.surface,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       scrolledUnderElevation: 0,
-      // Make the status-bar and bottom system-navigation-bar icons track the
-      // theme brightness. Without this the system nav-bar icons stayed light
-      // and went invisible on the light surface in light themes.
       systemOverlayStyle: SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
         statusBarIconBrightness: brightness == Brightness.dark
@@ -90,41 +115,52 @@ ThemeData buildAppTheme({
         systemNavigationBarDividerColor: Colors.transparent,
       ),
     ),
+    actionIconTheme: ActionIconThemeData(
+      backButtonIconBuilder: (context) => Icon(
+        FluentIcons.arrow_left_24_regular,
+        semanticLabel: MaterialLocalizations.of(context).backButtonTooltip,
+      ),
+      closeButtonIconBuilder: (context) =>
+          const Icon(FluentIcons.dismiss_24_regular),
+    ),
     tabBarTheme: const TabBarThemeData(tabAlignment: TabAlignment.center),
-    // Bottom navigation: brand-tinted selected indicator + accent selection.
     navigationBarTheme: NavigationBarThemeData(
-      backgroundColor: scheme.surface,
+      backgroundColor: scheme.surfaceContainer,
       elevation: 0,
-      indicatorColor: primary.withValues(alpha: 0.22),
+      indicatorColor: navFill ?? scheme.secondaryContainer,
       iconTheme: WidgetStateProperty.resolveWith(
         (s) => IconThemeData(
           color: s.contains(WidgetState.selected)
-              ? primary
+              ? (navFill != null
+                  ? scheme.onSurface
+                  : scheme.onSecondaryContainer)
               : scheme.onSurfaceVariant,
         ),
       ),
-      labelTextStyle: WidgetStateProperty.resolveWith(
-        (s) => TextStyle(
+      labelTextStyle: WidgetStateProperty.resolveWith((s) {
+        final selected = s.contains(WidgetState.selected);
+        return TextStyle(
           fontSize: 12,
-          fontWeight: FontWeight.w600,
-          color: s.contains(WidgetState.selected)
-              ? primary
-              : scheme.onSurfaceVariant,
-        ),
-      ),
+          fontWeight: selected && navFill != null
+              ? FontWeight.w700
+              : FontWeight.w600,
+          color: selected ? scheme.onSurface : scheme.onSurfaceVariant,
+        );
+      }),
     ),
     navigationRailTheme: NavigationRailThemeData(
       backgroundColor: scheme.surface,
-      indicatorColor: primary.withValues(alpha: 0.22),
-      selectedIconTheme: IconThemeData(color: primary),
+      indicatorColor: navFill ?? primary.withValues(alpha: 0.22),
+      selectedIconTheme: IconThemeData(
+        color: navFill != null ? scheme.onSurface : primary,
+      ),
       unselectedIconTheme: IconThemeData(color: scheme.onSurfaceVariant),
       selectedLabelTextStyle: TextStyle(
-        color: primary,
-        fontWeight: FontWeight.w600,
+        color: navFill != null ? scheme.onSurface : primary,
+        fontWeight: navFill != null ? FontWeight.w700 : FontWeight.w600,
       ),
       unselectedLabelTextStyle: TextStyle(color: scheme.onSurfaceVariant),
     ),
-    // Accent the leading icons of list rows (More/Settings etc.).
     listTileTheme: ListTileThemeData(
       iconColor: primary,
       selectedColor: primary,
@@ -140,7 +176,6 @@ ThemeData buildAppTheme({
     ),
     dividerTheme: DividerThemeData(color: outline, thickness: 1, space: 1),
     chipTheme: tokens?.accentBg != null
-        // Light: unselected chips are outlined, selected ones take the accent tint.
         ? ChipThemeData(
             backgroundColor: Colors.transparent,
             selectedColor: tokens!.accentBg,
@@ -213,7 +248,11 @@ ThemeData buildAppTheme({
     ),
     textButtonTheme: TextButtonThemeData(
       style: ButtonStyle(
-        foregroundColor: WidgetStatePropertyAll(brightPrimary),
+        foregroundColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.disabled)
+              ? scheme.onSurface.withValues(alpha: 0.38)
+              : brightPrimary,
+        ),
       ),
     ),
   );

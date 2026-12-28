@@ -7,6 +7,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:tsumige/src/utils/desktop/window_geometry.dart';
 import 'package:tsumige/src/utils/desktop/window_geometry_listener.dart';
 import 'package:tsumige/src/utils/desktop/window_geometry_store.dart';
 
@@ -16,14 +17,22 @@ void main() {
   const channel = MethodChannel('window_manager');
   final calls = <String>[];
   var throwOnIsMaximized = false;
+  var minimized = false;
+  var fullScreen = false;
 
   setUp(() {
     calls.clear();
     throwOnIsMaximized = false;
+    minimized = false;
+    fullScreen = false;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
           calls.add(call.method);
           switch (call.method) {
+            case 'isMinimized':
+              return minimized;
+            case 'isFullScreen':
+              return fullScreen;
             case 'isMaximized':
               if (throwOnIsMaximized) {
                 throw PlatformException(code: 'unavailable');
@@ -58,7 +67,10 @@ void main() {
 
     await listener.onWindowClose();
 
-    expect(calls, ['isMaximized', 'getBounds', 'destroy']);
+    expect(
+      calls,
+      ['isMinimized', 'isFullScreen', 'isMaximized', 'getBounds', 'destroy'],
+    );
     final prefs = await SharedPreferences.getInstance();
     final geometry = loadWindowGeometry(prefs);
     expect(geometry.size, const Size(800, 600));
@@ -73,9 +85,15 @@ void main() {
 
       await listener.onWindowClose();
 
-      expect(calls, ['isMaximized', 'getBounds', 'destroy']);
+      expect(
+        calls,
+        ['isMinimized', 'isFullScreen', 'isMaximized', 'getBounds', 'destroy'],
+      );
       await Future<void>.delayed(const Duration(milliseconds: 600));
-      expect(calls, ['isMaximized', 'getBounds', 'destroy']);
+      expect(
+        calls,
+        ['isMinimized', 'isFullScreen', 'isMaximized', 'getBounds', 'destroy'],
+      );
     },
   );
 
@@ -85,7 +103,7 @@ void main() {
 
     await listener.onWindowClose();
 
-    expect(calls, ['isMaximized', 'destroy']);
+    expect(calls, ['isMinimized', 'isFullScreen', 'isMaximized', 'destroy']);
   });
 
   test('two close events destroy exactly once', () async {
@@ -94,6 +112,29 @@ void main() {
     await listener.onWindowClose();
     await listener.onWindowClose();
 
-    expect(calls, ['isMaximized', 'getBounds', 'destroy']);
+    expect(
+      calls,
+      ['isMinimized', 'isFullScreen', 'isMaximized', 'getBounds', 'destroy'],
+    );
+  });
+
+  test('minimized and fullscreen states do not overwrite saved bounds', () async {
+    final listener = await newListener();
+    final prefs = await SharedPreferences.getInstance();
+    await saveWindowGeometry(
+      prefs,
+      const WindowGeometry(size: Size(1200, 900), maximized: true),
+    );
+    minimized = true;
+    await listener.onWindowClose();
+    expect(loadWindowGeometry(prefs).size, const Size(1200, 900));
+    expect(loadWindowGeometry(prefs).maximized, isTrue);
+
+    final listener2 = WindowGeometryListener(prefs);
+    minimized = false;
+    fullScreen = true;
+    await listener2.onWindowClose();
+    expect(loadWindowGeometry(prefs).size, const Size(1200, 900));
+    expect(loadWindowGeometry(prefs).maximized, isTrue);
   });
 }

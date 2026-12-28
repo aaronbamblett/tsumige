@@ -7,11 +7,14 @@
 
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../platform/platform_runtime.dart';
+import 'desktop_fullscreen.dart';
+import 'linux_button_layout.dart';
 import 'window_geometry.dart';
 import 'window_geometry_listener.dart';
 import 'window_geometry_store.dart';
@@ -43,11 +46,27 @@ Future<void> initDesktopWindow(SharedPreferences prefs) async {
     min: kMinWindowSize,
   );
 
+  var composited = false;
+  if (Platform.isLinux) {
+    try {
+      final state = await const MethodChannel('tsumige/linux_window_frame')
+          .invokeMapMethod<Object?, Object?>('getState');
+      composited = state?['composited'] == true;
+      linuxButtonLayoutNotifier.value =
+          parseLinuxButtonLayout(state?['decorationLayout']);
+    } on PlatformException {
+      // Keep the plain window if the native frame state is unavailable.
+    } on MissingPluginException {
+      // Keep the plain window if the native frame channel is unavailable.
+    }
+  }
+
   final options = WindowOptions(
     size: restoreSize,
     minimumSize: kMinWindowSize,
     center: saved.size == null,
-    titleBarStyle: TitleBarStyle.hidden,
+    // Linux's empty GTK titlebar keeps CSD enabled without a native title strip.
+    titleBarStyle: composited ? TitleBarStyle.normal : TitleBarStyle.hidden,
     // macOS: keep the native traffic lights floating over our surface.
     windowButtonVisibility: Platform.isMacOS,
   );
@@ -60,6 +79,7 @@ Future<void> initDesktopWindow(SharedPreferences prefs) async {
       await windowManager.setSize(restoreSize);
     }
     await windowManager.setPreventClose(true);
+    await initDesktopFullscreen();
     attachWindowGeometryListener(prefs);
     // Show after Flutter's first frame, not here — the rest of startup still
     // runs before runApp, and showing early flashes a blank window.

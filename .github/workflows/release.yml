@@ -44,29 +44,30 @@ jobs:
           - os: macos-latest
             target: macos
           # Pinned to 2022: windows-latest (Server 2025) ships VS 2022 in a
-          # layout Flutter 3.32.4 fails to detect, so CMake falls back to the
-          # "Visual Studio 16 2019" generator and can't find an instance.
+          # layout some Flutter toolchains fail to detect cleanly.
           - os: windows-2022
             target: windows
 
     steps:
       - uses: actions/checkout@v7
 
-      - name: Verify tag matches pubspec version
-        if: startsWith(github.ref, 'refs/tags/v')
-        # Stops a release built from a commit whose pubspec version doesn't match
-        # the tag (e.g. tagging v0.9.2 while pubspec still says 0.9.1); the
-        # artifacts would report the wrong in-app version.
-        # Windows defaults to PowerShell, which can't parse this script.
+      - name: Verify version consistency
         shell: bash
         run: |
-          tag_ver="${GITHUB_REF_NAME#v}"
           pubspec_ver="$(grep -m1 '^version:' app/pubspec.yaml | sed -E 's/version:[[:space:]]*([0-9]+\.[0-9]+\.[0-9]+).*/\1/')"
-          if [ "$tag_ver" != "$pubspec_ver" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME (version $tag_ver) does not match app/pubspec.yaml version $pubspec_ver"
+          dart_ver="$(sed -nE "s/^const String appVersion = '([0-9]+\.[0-9]+\.[0-9]+)';/\1/p" app/lib/src/core/version.dart)"
+          if [ "$pubspec_ver" != "$dart_ver" ]; then
+            echo "::error::app/pubspec.yaml version ($pubspec_ver) does not match app/lib/src/core/version.dart ($dart_ver)"
             exit 1
           fi
-          echo "Tag matches pubspec version: $pubspec_ver"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            tag_ver="${GITHUB_REF_NAME#v}"
+            if [ "$tag_ver" != "$pubspec_ver" ]; then
+              echo "::error::Tag $GITHUB_REF_NAME (version $tag_ver) does not match app/pubspec.yaml version $pubspec_ver"
+              exit 1
+            fi
+          fi
+          echo "Verified version: $pubspec_ver"
 
       - uses: subosito/flutter-action@v2
         with:
@@ -92,7 +93,7 @@ jobs:
         working-directory: app
       - run: flutter gen-l10n
         working-directory: app
-      - run: dart run build_runner build --delete-conflicting-outputs
+      - run: dart run build_runner build
         working-directory: app
 
       # ---- builds ----
@@ -103,34 +104,74 @@ jobs:
           # appimagetool is itself an AppImage; extract-and-run avoids needing FUSE on CI.
           APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
-          # Official appimagetool (fastforge shells out to it).
-          sudo wget -q https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -O /usr/local/bin/appimagetool
+          # Official appimagetool, pinned and checksum-verified (fastforge shells out to it).
+          sudo wget -q https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage -O /usr/local/bin/appimagetool
+          echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  /usr/local/bin/appimagetool" | sha256sum -c -
           sudo chmod +x /usr/local/bin/appimagetool
           # fastforge's AppImage maker may call `locate` for include resolution.
-          sudo apt-get install -y --no-install-recommends plocate && sudo updatedb || true
+          sudo apt-get install -y --no-install-recommends plocate zsync && sudo updatedb || true
           dart pub global activate fastforge
           export PATH="$PATH:$HOME/.pub-cache/bin"
           # Builds `flutter build linux --release` + packages an AppImage.
           # Config: app/linux/packaging/appimage/make_config.yaml.
-          fastforge package --platform linux --targets appimage
+          fastforge package --platform linux --targets appimage --build-dart-define TSUMIGE_SELF_UPDATE=true
           # Collect the AppImage into the repo-root dist/ with our release naming.
           mkdir -p "$GITHUB_WORKSPACE/dist"
           built="$(find dist -name '*.AppImage' | head -1)"
-          mv "$built" "$GITHUB_WORKSPACE/dist/Tsumige-${{ github.ref_name }}-x86_64.AppImage"
-          # Drop fastforge's version subdir so the release only attaches our named files.
+          if [ -z "$built" ]; then
+            echo "::error::fastforge produced no AppImage"
+            exit 1
+          fi
+          mv "$built" ./fastforge-input.AppImage
           rm -rf dist
+          # fastforge embeds no update info, so repack with zsync metadata.
+          ./fastforge-input.AppImage --appimage-extract > /dev/null
+          chmod -R a+rX squashfs-root
+          chmod a+rx squashfs-root/AppRun
+          appimagetool -u "gh-releases-zsync|aaronbamblett|tsumige|latest|Tsumige-*-x86_64.AppImage.zsync" \
+            squashfs-root "$GITHUB_WORKSPACE/dist/Tsumige-${{ github.ref_name }}-x86_64.AppImage"
+          mv ./"Tsumige-${{ github.ref_name }}-x86_64.AppImage.zsync" "$GITHUB_WORKSPACE/dist/"
+          rm -rf squashfs-root fastforge-input.AppImage
 
-      - name: Build macOS and Windows
-        if: matrix.target != 'linux'
+      - name: Build macOS
+        if: matrix.target == 'macos'
         working-directory: app
-        run: flutter build ${{ matrix.target }} --release
+        run: flutter build macos --release
+
+      - name: Build Windows
+        if: matrix.target == 'windows'
+        working-directory: app
+        run: flutter build windows --release --dart-define=TSUMIGE_SELF_UPDATE=true
 
       - name: Package macOS
         if: matrix.target == 'macos'
+        shell: bash
         run: |
           mkdir -p dist
           APP=app/build/macos/Build/Products/Release/Tsumige.app
           test -d "$APP"
+          check_archs() {
+            local binary="$1" archs
+            if ! archs=$(lipo -archs "$binary"); then
+              echo "::error::Cannot read architectures of $binary: $archs"
+              exit 1
+            fi
+            case " $archs " in
+              *" x86_64 "*) ;;
+              *) echo "::error::$binary has architectures: $archs (requires x86_64 and arm64)"; exit 1 ;;
+            esac
+            case " $archs " in
+              *" arm64 "*) ;;
+              *) echo "::error::$binary has architectures: $archs (requires x86_64 and arm64)"; exit 1 ;;
+            esac
+          }
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")
+          check_archs "$APP/Contents/MacOS/$executable"
+          while IFS= read -r -d '' binary; do
+            if file -b "$binary" | grep -q 'Mach-O'; then
+              check_archs "$binary"
+            fi
+          done < <(find "$APP/Contents/Frameworks" -type f -print0)
           ditto -c -k --sequesterRsrc --keepParent "$APP" "dist/Tsumige-${{ github.ref_name }}-macos.zip"
 
       - name: Package Windows
@@ -138,11 +179,14 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          # Bundle the MSVC runtime DLLs (msvcp140 / vcruntime140 / *_1) next to
+          # Bundle the MSVC CRT runtime DLLs (msvcp140 / vcruntime140 / *_1) next to
           # the exe, so the app runs on machines WITHOUT the Visual C++
           # Redistributable installed. Without these the window opens but never
           # paints — a blank white screen — on otherwise-fine PCs.
-          $redist = vswhere -latest -find 'VC\Redist\MSVC\*\x64\*\*.dll'
+          $redist = vswhere -latest -find 'VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT\*.dll'
+          if (-not $redist) {
+            throw "MSVC CRT redistributable DLLs not found"
+          }
           Copy-Item $redist app\build\windows\x64\runner\Release\ -Force
           Compress-Archive -Path app\build\windows\x64\runner\Release\* -DestinationPath "dist\Tsumige-${{ github.ref_name }}-windows-x64.zip"
 
@@ -152,12 +196,6 @@ jobs:
         with:
           files: dist/*
           fail_on_unmatched_files: true
-          # Keep the release a DRAFT while every platform attaches. It is
-          # published only by the `publish` job below, once all builds have
-          # succeeded, so users never see a release with missing or partial
-          # artifacts. action-gh-release leaves an existing release's body
-          # untouched when no body is given, so notes set on the draft
-          # beforehand are preserved.
           draft: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -173,9 +211,6 @@ jobs:
 
   publish:
     name: Publish the release
-    # Runs only after EVERY matrix build job succeeds. If any platform fails,
-    # this job is skipped and the release stays a draft for the maintainer to
-    # fix and re-run, so an incomplete release is never made public.
     needs: build
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
@@ -189,17 +224,11 @@ jobs:
           REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          # Guard: refuse to publish a release with empty notes (the draft
-          # should have been created with notes before tagging). Leaving it a
-          # draft is safer than publishing a blank release.
           body=$(gh release view "$TAG" --repo "$REPO" --json body -q .body)
           if [ -z "${body// /}" ]; then
             echo "::error::Release $TAG has an empty body; leaving it as a draft. Add notes, then re-run this job."
             exit 1
           fi
-          # A draft flagged as a pre-release was marked that way deliberately:
-          # publish it, but never as Latest, so updaters that ask for the
-          # latest release keep pointing at the last full one.
           pre=$(gh release view "$TAG" --repo "$REPO" --json isPrerelease -q .isPrerelease)
           echo "prerelease=$pre" >> "$GITHUB_OUTPUT"
           if [ "$pre" = "true" ]; then
@@ -207,8 +236,6 @@ jobs:
           else
             gh release edit "$TAG" --repo "$REPO" --draft=false --latest
           fi
-      # The website bakes release data in at build time; nudge it to rebuild so
-      # tsumige.app shows this release at once. Best-effort: never fail the release.
       - name: Trigger website rebuild
         if: success() && steps.publish.outputs.prerelease != 'true'
         continue-on-error: true

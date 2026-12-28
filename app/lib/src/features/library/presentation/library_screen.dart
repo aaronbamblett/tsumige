@@ -4,22 +4,30 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:window_manager/window_manager.dart';
 
+import '../../../constants/app_distribution.dart';
+import '../../../core/app_update.dart';
 import '../../../core/launch/launch_modes.dart';
 import '../../../core/launch/session_recorder.dart';
 import '../../../core/model.dart' as core;
 import '../../../utils/platform/platform_runtime.dart';
+import '../../../utils/prefs/app_prefs.dart';
 import '../../../utils/startup_time.dart';
 import '../../../utils/toast.dart';
+import '../../settings/presentation/sections/app_update_dialog.dart';
 import '../data/library_repository.dart';
 import '../domain/cover_source.dart';
+import '../domain/installed_state.dart';
 import '../domain/launch_actions.dart';
 import '../domain/selection.dart';
 import 'add_game/add_game_dialog.dart';
@@ -79,6 +87,21 @@ class _PaneSlot extends StatelessWidget {
   }
 }
 
+/// Overridable startup update checker. Runs in release builds only so debug
+/// sessions and widget tests never hit the network unless overridden.
+final launchUpdateCheckerProvider = Provider<Future<AppUpdateInfo?> Function()>(
+  (ref) => kReleaseMode ? ref.read(appUpdateCheckerProvider) : () async => null,
+);
+
+class _FocusInstalledRefreshListener with WindowListener {
+  _FocusInstalledRefreshListener(this.onFocus);
+
+  final VoidCallback onFocus;
+
+  @override
+  void onWindowFocus() => onFocus();
+}
+
 /// The library view: toolbar above a lazy cover grid. After the first frame
 /// with data it prints `startup_ms` and fills in missing thumbnails in the
 /// background, rebuilding tiles only when thumbnails were generated.
@@ -90,6 +113,14 @@ class LibraryScreen extends HookConsumerWidget {
     final libraryAsync = ref.watch(libraryProvider);
     final tiles = ref.watch(visibleTilesProvider);
     final kicked = useState(false);
+    useEffect(() {
+      if (!isDesktopPlatform) return null;
+      final listener = _FocusInstalledRefreshListener(() {
+        unawaited(ref.read(installedStatesProvider.notifier).refresh());
+      });
+      windowManager.addListener(listener);
+      return () => windowManager.removeListener(listener);
+    }, const []);
     useEffect(() {
       if (kicked.value || !libraryAsync.hasValue) return null;
       kicked.value = true;
@@ -105,23 +136,41 @@ class LibraryScreen extends HookConsumerWidget {
           ref.read(dataDirProvider),
           ref.read(sessionStoreProvider),
         );
+        if (!context.mounted) return;
         if (recovered > 0) {
           ref.invalidate(libraryProvider);
-          if (context.mounted) {
-            Toast(context).show(
-              recovered == 1
-                  ? 'Recovered 1 play session'
-                  : 'Recovered $recovered play sessions',
-            );
-          }
+          Toast(context).show(
+            recovered == 1
+                ? 'Recovered 1 play session'
+                : 'Recovered $recovered play sessions',
+          );
         }
         final loaded = ref.read(libraryProvider).value;
         if (loaded == null) return;
         final report = await ref
             .read(libraryRepositoryProvider)
             .ensureThumbnails(loaded.library);
+        if (!context.mounted) return;
         if (report.generated > 0) {
           ref.invalidate(coverExistsProvider);
+        }
+        if (!isFlatpakEnvironment() &&
+            ref.read(checkForUpdatesOnLaunchProvider)) {
+          try {
+            final update = await ref.read(launchUpdateCheckerProvider)();
+            if (!context.mounted || update == null) return;
+            final dismissed = ref.read(dismissedUpdateVersionProvider);
+            if (dismissed == update.version.toString()) return;
+            await showAppUpdateDialog(
+              context: context,
+              update: update,
+              onSkipChanged: (skip) => ref
+                  .read(dismissedUpdateVersionProvider.notifier)
+                  .set(skip ? update.version.toString() : null),
+            );
+          } catch (_) {
+            // Startup update checks fail silently; manual checks report errors.
+          }
         }
       });
       return null;

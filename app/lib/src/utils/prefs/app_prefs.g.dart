@@ -299,56 +299,58 @@ abstract class _$AdultFilter extends $Notifier<keys.AdultFilter> {
   }
 }
 
-/// Tag filter; null means no filter.
+/// Installed filter, stored by enum name (`all`, `installed`, `notInstalled`).
 
-@ProviderFor(TagFilter)
-final tagFilterProvider = TagFilterProvider._();
+@ProviderFor(InstalledFilterPref)
+final installedFilterPrefProvider = InstalledFilterPrefProvider._();
 
-/// Tag filter; null means no filter.
-final class TagFilterProvider extends $NotifierProvider<TagFilter, String?> {
-  /// Tag filter; null means no filter.
-  TagFilterProvider._()
+/// Installed filter, stored by enum name (`all`, `installed`, `notInstalled`).
+final class InstalledFilterPrefProvider
+    extends $NotifierProvider<InstalledFilterPref, keys.InstalledFilter> {
+  /// Installed filter, stored by enum name (`all`, `installed`, `notInstalled`).
+  InstalledFilterPrefProvider._()
     : super(
         from: null,
         argument: null,
         retry: null,
-        name: r'tagFilterProvider',
+        name: r'installedFilterPrefProvider',
         isAutoDispose: true,
         dependencies: null,
         $allTransitiveDependencies: null,
       );
 
   @override
-  String debugGetCreateSourceHash() => _$tagFilterHash();
+  String debugGetCreateSourceHash() => _$installedFilterPrefHash();
 
   @$internal
   @override
-  TagFilter create() => TagFilter();
+  InstalledFilterPref create() => InstalledFilterPref();
 
   /// {@macro riverpod.override_with_value}
-  Override overrideWithValue(String? value) {
+  Override overrideWithValue(keys.InstalledFilter value) {
     return $ProviderOverride(
       origin: this,
-      providerOverride: $SyncValueProvider<String?>(value),
+      providerOverride: $SyncValueProvider<keys.InstalledFilter>(value),
     );
   }
 }
 
-String _$tagFilterHash() => r'75e0390e8154bea090d7b13f7234fc456dbb32bf';
+String _$installedFilterPrefHash() =>
+    r'811bd3f898e13d40e54b92bc4e7357caaf7c2366';
 
-/// Tag filter; null means no filter.
+/// Installed filter, stored by enum name (`all`, `installed`, `notInstalled`).
 
-abstract class _$TagFilter extends $Notifier<String?> {
-  String? build();
+abstract class _$InstalledFilterPref extends $Notifier<keys.InstalledFilter> {
+  keys.InstalledFilter build();
   @$mustCallSuper
   @override
   WhenComplete runBuild() {
-    final ref = this.ref as $Ref<String?, String?>;
+    final ref = this.ref as $Ref<keys.InstalledFilter, keys.InstalledFilter>;
     final element =
         ref.element
             as $ClassProviderElement<
-              AnyNotifier<String?, String?>,
-              String?,
+              AnyNotifier<keys.InstalledFilter, keys.InstalledFilter>,
+              keys.InstalledFilter,
               Object?,
               Object?
             >;
@@ -356,15 +358,259 @@ abstract class _$TagFilter extends $Notifier<String?> {
   }
 }
 
-/// Default Wine/Proton prefix for games. Nothing reads it yet.
+/// Play statuses included in the library filter (any-of). Empty means no
+/// include filter. Keys are `none`, `playing`, `finished`, `stalled`, `dropped`.
+
+@ProviderFor(StatusInclude)
+final statusIncludeProvider = StatusIncludeProvider._();
+
+/// Play statuses included in the library filter (any-of). Empty means no
+/// include filter. Keys are `none`, `playing`, `finished`, `stalled`, `dropped`.
+final class StatusIncludeProvider
+    extends $NotifierProvider<StatusInclude, List<String>> {
+  /// Play statuses included in the library filter (any-of). Empty means no
+  /// include filter. Keys are `none`, `playing`, `finished`, `stalled`, `dropped`.
+  StatusIncludeProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'statusIncludeProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$statusIncludeHash();
+
+  @$internal
+  @override
+  StatusInclude create() => StatusInclude();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(List<String> value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<List<String>>(value),
+    );
+  }
+}
+
+String _$statusIncludeHash() => r'606c813b8f2b2cde8373b88372b685d495c56035';
+
+/// Play statuses included in the library filter (any-of). Empty means no
+/// include filter. Keys are `none`, `playing`, `finished`, `stalled`, `dropped`.
+
+abstract class _$StatusInclude extends $Notifier<List<String>> {
+  List<String> build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<List<String>, List<String>>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<List<String>, List<String>>,
+              List<String>,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}
+
+/// Play statuses excluded from the library filter (exclude wins over include).
+
+@ProviderFor(StatusExclude)
+final statusExcludeProvider = StatusExcludeProvider._();
+
+/// Play statuses excluded from the library filter (exclude wins over include).
+final class StatusExcludeProvider
+    extends $NotifierProvider<StatusExclude, List<String>> {
+  /// Play statuses excluded from the library filter (exclude wins over include).
+  StatusExcludeProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'statusExcludeProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$statusExcludeHash();
+
+  @$internal
+  @override
+  StatusExclude create() => StatusExclude();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(List<String> value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<List<String>>(value),
+    );
+  }
+}
+
+String _$statusExcludeHash() => r'8b920dc7c49ddec3af7c9541bcaa48aeef62bdb7';
+
+/// Play statuses excluded from the library filter (exclude wins over include).
+
+abstract class _$StatusExclude extends $Notifier<List<String>> {
+  List<String> build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<List<String>, List<String>>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<List<String>, List<String>>,
+              List<String>,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}
+
+/// Tags the library is filtered to; a game matches when it carries any of
+/// them. Empty means no include filter.
+
+@ProviderFor(TagInclude)
+final tagIncludeProvider = TagIncludeProvider._();
+
+/// Tags the library is filtered to; a game matches when it carries any of
+/// them. Empty means no include filter.
+final class TagIncludeProvider
+    extends $NotifierProvider<TagInclude, List<String>> {
+  /// Tags the library is filtered to; a game matches when it carries any of
+  /// them. Empty means no include filter.
+  TagIncludeProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'tagIncludeProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$tagIncludeHash();
+
+  @$internal
+  @override
+  TagInclude create() => TagInclude();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(List<String> value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<List<String>>(value),
+    );
+  }
+}
+
+String _$tagIncludeHash() => r'8ffac47819e715b7cfd20ec50f4bcdf5c14e2492';
+
+/// Tags the library is filtered to; a game matches when it carries any of
+/// them. Empty means no include filter.
+
+abstract class _$TagInclude extends $Notifier<List<String>> {
+  List<String> build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<List<String>, List<String>>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<List<String>, List<String>>,
+              List<String>,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}
+
+/// Tags that remove a game from the library even when it matches an include
+/// tag. A tag is never in both lists.
+
+@ProviderFor(TagExclude)
+final tagExcludeProvider = TagExcludeProvider._();
+
+/// Tags that remove a game from the library even when it matches an include
+/// tag. A tag is never in both lists.
+final class TagExcludeProvider
+    extends $NotifierProvider<TagExclude, List<String>> {
+  /// Tags that remove a game from the library even when it matches an include
+  /// tag. A tag is never in both lists.
+  TagExcludeProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'tagExcludeProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$tagExcludeHash();
+
+  @$internal
+  @override
+  TagExclude create() => TagExclude();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(List<String> value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<List<String>>(value),
+    );
+  }
+}
+
+String _$tagExcludeHash() => r'6d71509f23525168b85d88835ef6c1eb075da41b';
+
+/// Tags that remove a game from the library even when it matches an include
+/// tag. A tag is never in both lists.
+
+abstract class _$TagExclude extends $Notifier<List<String>> {
+  List<String> build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<List<String>, List<String>>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<List<String>, List<String>>,
+              List<String>,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}
+
+/// Default Wine/Proton prefix for games.
 
 @ProviderFor(LaunchPrefix)
 final launchPrefixProvider = LaunchPrefixProvider._();
 
-/// Default Wine/Proton prefix for games. Nothing reads it yet.
+/// Default Wine/Proton prefix for games.
 final class LaunchPrefixProvider
     extends $NotifierProvider<LaunchPrefix, String> {
-  /// Default Wine/Proton prefix for games. Nothing reads it yet.
+  /// Default Wine/Proton prefix for games.
   LaunchPrefixProvider._()
     : super(
         from: null,
@@ -394,7 +640,7 @@ final class LaunchPrefixProvider
 
 String _$launchPrefixHash() => r'8a7c03e64dbd282e1108a1c02e83cd58cdb6de30';
 
-/// Default Wine/Proton prefix for games. Nothing reads it yet.
+/// Default Wine/Proton prefix for games.
 
 abstract class _$LaunchPrefix extends $Notifier<String> {
   String build();
@@ -414,15 +660,15 @@ abstract class _$LaunchPrefix extends $Notifier<String> {
   }
 }
 
-/// Default runner override; null means umu's default. Nothing reads it yet.
+/// Default Proton runner override; null means umu's default.
 
 @ProviderFor(LaunchRunner)
 final launchRunnerProvider = LaunchRunnerProvider._();
 
-/// Default runner override; null means umu's default. Nothing reads it yet.
+/// Default Proton runner override; null means umu's default.
 final class LaunchRunnerProvider
     extends $NotifierProvider<LaunchRunner, String?> {
-  /// Default runner override; null means umu's default. Nothing reads it yet.
+  /// Default Proton runner override; null means umu's default.
   LaunchRunnerProvider._()
     : super(
         from: null,
@@ -452,7 +698,7 @@ final class LaunchRunnerProvider
 
 String _$launchRunnerHash() => r'55cec9eef11589afbac25570a8c52ba6e4002c92';
 
-/// Default runner override; null means umu's default. Nothing reads it yet.
+/// Default Proton runner override; null means umu's default.
 
 abstract class _$LaunchRunner extends $Notifier<String?> {
   String? build();
@@ -472,15 +718,15 @@ abstract class _$LaunchRunner extends $Notifier<String?> {
   }
 }
 
-/// Default locale for launched games. Nothing reads it yet.
+/// Default locale for launched games.
 
 @ProviderFor(LaunchLocale)
 final launchLocaleProvider = LaunchLocaleProvider._();
 
-/// Default locale for launched games. Nothing reads it yet.
+/// Default locale for launched games.
 final class LaunchLocaleProvider
     extends $NotifierProvider<LaunchLocale, String> {
-  /// Default locale for launched games. Nothing reads it yet.
+  /// Default locale for launched games.
   LaunchLocaleProvider._()
     : super(
         from: null,
@@ -510,7 +756,7 @@ final class LaunchLocaleProvider
 
 String _$launchLocaleHash() => r'2a5a3e48beb99e36da04a33c1745211cd040b5fa';
 
-/// Default locale for launched games. Nothing reads it yet.
+/// Default locale for launched games.
 
 abstract class _$LaunchLocale extends $Notifier<String> {
   String build();
@@ -530,15 +776,15 @@ abstract class _$LaunchLocale extends $Notifier<String> {
   }
 }
 
-/// Default UMU game id for launched games. Nothing reads it yet.
+/// Default UMU game id for launched games.
 
 @ProviderFor(LaunchUmuGameId)
 final launchUmuGameIdProvider = LaunchUmuGameIdProvider._();
 
-/// Default UMU game id for launched games. Nothing reads it yet.
+/// Default UMU game id for launched games.
 final class LaunchUmuGameIdProvider
     extends $NotifierProvider<LaunchUmuGameId, String> {
-  /// Default UMU game id for launched games. Nothing reads it yet.
+  /// Default UMU game id for launched games.
   LaunchUmuGameIdProvider._()
     : super(
         from: null,
@@ -568,7 +814,7 @@ final class LaunchUmuGameIdProvider
 
 String _$launchUmuGameIdHash() => r'97d5d0fad52354fdbcecc674b3dc0a327adb9234';
 
-/// Default UMU game id for launched games. Nothing reads it yet.
+/// Default UMU game id for launched games.
 
 abstract class _$LaunchUmuGameId extends $Notifier<String> {
   String build();
@@ -768,6 +1014,124 @@ abstract class _$DismissedSuggestionNotice extends $Notifier<Set<String>> {
             as $ClassProviderElement<
               AnyNotifier<Set<String>, Set<String>>,
               Set<String>,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}
+
+/// Whether Tsumige checks GitHub releases for a newer version on launch.
+
+@ProviderFor(CheckForUpdatesOnLaunch)
+final checkForUpdatesOnLaunchProvider = CheckForUpdatesOnLaunchProvider._();
+
+/// Whether Tsumige checks GitHub releases for a newer version on launch.
+final class CheckForUpdatesOnLaunchProvider
+    extends $NotifierProvider<CheckForUpdatesOnLaunch, bool> {
+  /// Whether Tsumige checks GitHub releases for a newer version on launch.
+  CheckForUpdatesOnLaunchProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'checkForUpdatesOnLaunchProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$checkForUpdatesOnLaunchHash();
+
+  @$internal
+  @override
+  CheckForUpdatesOnLaunch create() => CheckForUpdatesOnLaunch();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(bool value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<bool>(value),
+    );
+  }
+}
+
+String _$checkForUpdatesOnLaunchHash() =>
+    r'bad79493191ae743da8050b9a8b2a9cd9c58bd23';
+
+/// Whether Tsumige checks GitHub releases for a newer version on launch.
+
+abstract class _$CheckForUpdatesOnLaunch extends $Notifier<bool> {
+  bool build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<bool, bool>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<bool, bool>,
+              bool,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}
+
+/// Version string the user chose to skip from launch update prompts.
+
+@ProviderFor(DismissedUpdateVersion)
+final dismissedUpdateVersionProvider = DismissedUpdateVersionProvider._();
+
+/// Version string the user chose to skip from launch update prompts.
+final class DismissedUpdateVersionProvider
+    extends $NotifierProvider<DismissedUpdateVersion, String?> {
+  /// Version string the user chose to skip from launch update prompts.
+  DismissedUpdateVersionProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'dismissedUpdateVersionProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$dismissedUpdateVersionHash();
+
+  @$internal
+  @override
+  DismissedUpdateVersion create() => DismissedUpdateVersion();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(String? value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<String?>(value),
+    );
+  }
+}
+
+String _$dismissedUpdateVersionHash() =>
+    r'ab9fa488562aaa26d0e1cf1ed66037d8854d69d2';
+
+/// Version string the user chose to skip from launch update prompts.
+
+abstract class _$DismissedUpdateVersion extends $Notifier<String?> {
+  String? build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<String?, String?>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<String?, String?>,
+              String?,
               Object?,
               Object?
             >;

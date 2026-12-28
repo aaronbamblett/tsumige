@@ -199,7 +199,8 @@ VnSearchResult _parseSearchResult(Map raw) {
   if (image is Map) {
     final url = image['url'];
     if (url is String && url.startsWith('http')) imageUrl = url;
-    if (image['sexual'] is int) imageSexual = image['sexual'] as int;
+    final sexual = image['sexual'];
+    if (sexual is num) imageSexual = sexual.floor();
   }
   final developers = <String>[];
   final developersRaw = raw['developers'];
@@ -258,29 +259,50 @@ VnSearchResult _parseSearchResult(Map raw) {
 typedef SteamApp = ({int appId, String title});
 
 class VndbClient {
+  static const int _maxPages = 50;
+  static const Duration defaultTimeout = Duration(seconds: 30);
+
   final http.Client _client;
+  final bool _ownsClient;
   final String baseUrl;
   final Duration retryDelay;
+  final Duration timeout;
 
-  VndbClient(
-      {http.Client? client,
-      this.baseUrl = vndbApi,
-      this.retryDelay = const Duration(seconds: 5)})
-      : _client = client ?? http.Client();
+  VndbClient({
+    http.Client? client,
+    this.baseUrl = vndbApi,
+    this.retryDelay = const Duration(seconds: 5),
+    this.timeout = defaultTimeout,
+  }) : _client = client ?? http.Client(),
+       _ownsClient = client == null;
 
-  Future<http.Response> _post(String path, Map<String, Object?> body) async {
+  void close() {
+    if (_ownsClient) _client.close();
+  }
+
+  Future<http.Response> _post(
+    String path,
+    Map<String, Object?> body, {
+    bool retryOn429 = true,
+  }) async {
     final uri = Uri.parse('$baseUrl$path');
-    Future<http.Response> send() => _client.post(uri, headers: {
-          'Content-Type': 'application/json',
-          'User-Agent': 'tsumige/$appVersion',
-        }, body: jsonEncode(body));
+    Future<http.Response> send() => _client
+        .post(
+          uri,
+          headers: {
+            'Content-Type': 'application/json',
+            'User-Agent': 'tsumige/$appVersion',
+          },
+          body: jsonEncode(body),
+        )
+        .timeout(timeout);
     http.Response response;
     try {
       response = await send();
     } catch (e) {
       throw VndbException('request failed: $e');
     }
-    if (response.statusCode == 429) {
+    if (retryOn429 && response.statusCode == 429) {
       await Future<void>.delayed(retryDelay);
       try {
         response = await send();
@@ -334,26 +356,11 @@ class VndbClient {
 
   /// VNDB `image.url` for one id, or null when the game has no image.
   Future<String?> fetchCoverUrl(String vndbId) async {
-    final uri = Uri.parse('$baseUrl/vn');
-    final http.Response response;
-    try {
-      response = await _client.post(uri, headers: {
-        'Content-Type': 'application/json',
-        'User-Agent': 'tsumige/$appVersion',
-      }, body: jsonEncode({
-        'filters': ['id', '=', vndbId],
-        'fields': 'id,image.url',
-        'results': 1,
-      }));
-    } catch (e) {
-      throw VndbException('request failed: $e');
-    }
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw VndbException(
-        'HTTP ${response.statusCode}',
-        statusCode: response.statusCode,
-      );
-    }
+    final response = await _post('/vn', {
+      'filters': ['id', '=', vndbId],
+      'fields': 'id,image.url',
+      'results': 1,
+    });
     final Object? decoded;
     try {
       decoded = jsonDecode(response.body);
@@ -400,7 +407,7 @@ class VndbClient {
     final out = <VnData>[];
     for (var i = 0; i < ids.length; i += 100) {
       final chunk = ids.sublist(i, min(i + 100, ids.length));
-      for (var page = 1;; page++) {
+      for (var page = 1; page <= _maxPages; page++) {
         final result = await _postPage('/vn', {
           'filters': _idFilter(chunk),
           'fields': _vnDataFields,
@@ -434,7 +441,7 @@ class VndbClient {
     ];
     final seen = {if (main != null) main.url};
     final releaseImages = <ArtCandidate>[];
-    for (var page = 1;; page++) {
+    for (var page = 1; page <= _maxPages; page++) {
       final result = await _postPage('/release', {
         'filters': ['vn', '=', ['id', '=', vndbId]],
         'fields': _artReleaseFields,
@@ -490,7 +497,9 @@ class VndbClient {
       'results': 1,
     });
     if (vnsPage.results.isEmpty) return null;
-    return _parseSearchResult(vnsPage.results.first);
+    final first = vnsPage.results.first;
+    if (first['id'] is! String) return null;
+    return _parseSearchResult(first);
   }
 
   /// Steam apps linked to [vndbId] through its releases' extlinks, deduplicated
@@ -499,7 +508,7 @@ class VndbClient {
   Future<List<SteamApp>> fetchSteamApps(String vndbId) async {
     final out = <SteamApp>[];
     final seen = <int>{};
-    for (var page = 1;; page++) {
+    for (var page = 1; page <= _maxPages; page++) {
       final result = await _postPage('/release', {
         'filters': [
           'and',
@@ -538,7 +547,7 @@ class VndbClient {
     for (var i = 0; i < ids.length; i += 100) {
       final chunk = ids.sublist(i, min(i + 100, ids.length));
       final chunkSet = chunk.toSet();
-      for (var page = 1;; page++) {
+      for (var page = 1; page <= _maxPages; page++) {
         final result = await _postPage('/release', {
           'filters': [
             'and',

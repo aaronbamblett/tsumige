@@ -7,7 +7,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -97,7 +97,9 @@ class FakeRunner extends GameRunner {
     LaunchDefaults defaults, {
     String? overrideExe,
     String? umuRunPath,
+    bool flatpakSteam = false,
     void Function(LaunchPhase)? onPhase,
+    void Function()? onSessionRecorded,
   }) async {
     calls.add((game: game, overrideExe: overrideExe));
     void emit(LaunchPhase phase) => onPhase?.call(phase);
@@ -151,6 +153,7 @@ Future<Directory> pumpLaunch(
       coverExistsProvider.overrideWithValue((_) => false),
       gameRunnerProvider.overrideWithValue(runner ?? FakeRunner()),
       umuRunPathProvider.overrideWithValue(umu),
+      flatpakSteamDetectorProvider.overrideWithValue((_) async => false),
       exePickerProvider.overrideWithValue(picker ?? noPick),
       if (platform != null) hostPlatformProvider.overrideWithValue(platform),
     ],

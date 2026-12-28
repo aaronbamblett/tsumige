@@ -7,7 +7,8 @@
 import 'dart:io';
 import 'dart:math';
 
-import 'package:flutter/material.dart';
+import 'package:fluentui_system_icons/fluentui_system_icons.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:path/path.dart' as p;
@@ -17,24 +18,22 @@ import '../../../../core/groups.dart';
 import '../../../../core/launch/game_runner.dart';
 import '../../../../core/launch/launch_modes.dart';
 import '../../../../core/model.dart';
-import '../../../../core/trash.dart';
 import '../../../../utils/platform/platform_runtime.dart';
 import '../../../../utils/theme/brand.dart';
 import '../../data/library_repository.dart';
 import '../../domain/cover_source.dart';
 import '../../domain/game_editor.dart';
+import '../../domain/installed_state.dart';
 import '../../domain/launch_actions.dart';
 import '../../domain/running_games.dart';
 import '../../domain/selection.dart';
 import 'art_image.dart';
 import 'art_overlay.dart';
-import 'art_picker_dialog.dart';
 import 'detail_tabs/history_tab.dart';
 import 'detail_tabs/info_tab.dart';
 import 'detail_tabs/launch_tab.dart';
 import 'detail_tabs/related_tab.dart';
-import 'edit_details_dialog.dart';
-import 'group_name_dialog.dart';
+import 'game_menu.dart';
 
 /// Pane hero height; the art covers the full width from the top.
 const double _kHeroHeight = 340;
@@ -153,25 +152,25 @@ class GameDetailPane extends HookConsumerWidget {
                       Tab(
                         height: 60,
                         iconMargin: EdgeInsets.only(bottom: 4),
-                        icon: Icon(Icons.info_outline_rounded, size: 20),
+                        icon: Icon(FluentIcons.info_20_regular, size: 20),
                         text: 'Info',
                       ),
                       Tab(
                         height: 60,
                         iconMargin: EdgeInsets.only(bottom: 4),
-                        icon: Icon(Icons.settings_rounded, size: 20),
+                        icon: Icon(FluentIcons.settings_20_regular, size: 20),
                         text: 'Launch',
                       ),
                       Tab(
                         height: 60,
                         iconMargin: EdgeInsets.only(bottom: 4),
-                        icon: Icon(Icons.history_rounded, size: 20),
+                        icon: Icon(FluentIcons.history_20_regular, size: 20),
                         text: 'History',
                       ),
                       Tab(
                         height: 60,
                         iconMargin: EdgeInsets.only(bottom: 4),
-                        icon: Icon(Icons.link_rounded, size: 20),
+                        icon: Icon(FluentIcons.link_20_regular, size: 20),
                         text: 'Related',
                       ),
                     ],
@@ -213,9 +212,10 @@ class GameDetailPane extends HookConsumerWidget {
     final dir = ref.watch(dataDirProvider);
     final exists = ref.watch(coverExistsProvider);
     final version = ref.watch(artVersionProvider);
-    final physicalWidth = (width * MediaQuery.devicePixelRatioOf(context))
-        .round()
+    final rawPx = (width * MediaQuery.devicePixelRatioOf(context))
+        .ceil()
         .clamp(1, 1 << 16);
+    final physicalWidth = (((rawPx + 63) ~/ 64) * 64).clamp(64, 1 << 16);
     final background = game.background;
     if (background != null && background.isNotEmpty) {
       final file = File(p.join(dir.coversBackground.path, background));
@@ -446,7 +446,7 @@ class _EpisodePicker extends ConsumerWidget {
                 SizedBox(
                   width: 20,
                   child: m.id == game.id
-                      ? const Icon(Icons.check_rounded, size: 18)
+                      ? const Icon(FluentIcons.checkmark_20_regular, size: 18)
                       : null,
                 ),
                 Flexible(child: Text(memberShortName(group, m, byId))),
@@ -474,7 +474,7 @@ class _EpisodePicker extends ConsumerWidget {
           spacing: 6,
           children: [
             const Icon(
-              Icons.collections_bookmark_outlined,
+              FluentIcons.collections_20_regular,
               size: 16,
               color: OnImage.text,
             ),
@@ -491,8 +491,8 @@ class _EpisodePicker extends ConsumerWidget {
               ),
             ),
             const Icon(
-              Icons.arrow_drop_down_rounded,
-              size: 18,
+              FluentIcons.chevron_down_20_regular,
+              size: 16,
               color: OnImage.text,
             ),
           ],
@@ -562,8 +562,8 @@ class _HeroControls extends ConsumerWidget {
         _HeroButton(
           tooltip: game.favourite ? 'Unfavourite' : 'Favourite',
           icon: game.favourite
-              ? Icons.favorite_rounded
-              : Icons.favorite_border_rounded,
+              ? FluentIcons.heart_20_filled
+              : FluentIcons.heart_20_regular,
           onPressed: () => ref
               .read(gameEditorProvider)
               .update(
@@ -572,140 +572,28 @@ class _HeroControls extends ConsumerWidget {
                 context: context,
               ),
         ),
-        PopupMenuButton<String>(
-          tooltip: 'More',
-          padding: EdgeInsets.zero,
-          splashRadius: 19,
-          child: const _HeroButton(icon: Icons.more_vert_rounded),
-          onSelected: (value) async {
-            switch (value) {
-              case 'edit':
-                showEditDetailsDialog(context, game);
-              case 'rename':
-                final renameGroup = group;
-                if (renameGroup != null) {
-                  final name = await showGroupNameDialog(
-                    context: context,
-                    eyebrow: 'Rename',
-                    title: 'Rename group',
-                    initialName: renameGroup.name,
-                    confirmLabel: 'Save',
-                    canConfirm: (text) => text.trim().isNotEmpty,
-                  );
-                  if (name == null ||
-                      name == renameGroup.name ||
-                      !context.mounted) {
-                    return;
-                  }
-                  await ref
-                      .read(gameEditorProvider)
-                      .renameGroup(renameGroup.id, name, context: context);
-                }
-              case 'art':
-                showArtPickerDialog(context, game);
-              case 'vndb':
-                final vndbId = game.vndbId;
-                if (vndbId != null) {
-                  await ref.read(vndbUrlOpenerProvider)(
-                    Uri.parse('https://vndb.org/$vndbId'),
-                  );
-                }
-              case 'adult':
-                ref
-                    .read(gameEditorProvider)
-                    .update(
-                      game.id,
-                      (g) => g.adultOverride = !g.isAdult,
-                      context: context,
-                    );
-              case 'adult-vndb':
-                ref
-                    .read(gameEditorProvider)
-                    .update(
-                      game.id,
-                      (g) => g.adultOverride = null,
-                      context: context,
-                    );
-              case 'delete':
-                _deleteGame(context, ref, game);
-              case 'split':
-                final splitGroup = group;
-                if (splitGroup != null) {
-                  ref
-                      .read(gameEditorProvider)
-                      .splitGroup(splitGroup.id, context: context);
-                }
-            }
-          },
-          itemBuilder: (context) => [
-            const PopupMenuItem(value: 'edit', child: Text('Edit…')),
-            const PopupMenuItem(value: 'art', child: Text('Change art…')),
-            if (game.vndbId != null)
-              const PopupMenuItem(
-                value: 'vndb',
-                child: Text('Open on VNDB'),
-              ),
-            if (group != null)
-              const PopupMenuItem(
-                value: 'rename',
-                child: Text('Rename group…'),
-              ),
-            if (group != null)
-              const PopupMenuItem(
-                value: 'split',
-                child: Text('Ungroup'),
-              ),
-            PopupMenuItem(
-              value: 'adult',
-              child: Text(game.isAdult ? 'Mark as not adult' : 'Mark as adult'),
-            ),
-            if (game.adultOverride != null)
-              const PopupMenuItem(
-                value: 'adult-vndb',
-                child: Text("Use VNDB's adult flag"),
-              ),
-            const PopupMenuItem(
-              value: 'delete',
-              child: Text('Remove from library…'),
-            ),
-          ],
+        MenuAnchor(
+          menuChildren: buildGameMenuItems(
+            context: context,
+            ref: ref,
+            game: game,
+            group: group,
+          ),
+          builder: (context, controller, _) => _HeroButton(
+            tooltip: 'More',
+            icon: FluentIcons.more_vertical_20_regular,
+            onPressed: () =>
+                controller.isOpen ? controller.close() : controller.open(),
+          ),
         ),
         _HeroButton(
           tooltip: 'Close',
-          icon: Icons.close_rounded,
+          icon: FluentIcons.dismiss_20_regular,
           onPressed: () => ref.read(selectedGameIdProvider.notifier).clear(),
         ),
       ],
     );
   }
-}
-
-Future<void> _deleteGame(BuildContext context, WidgetRef ref, Game game) async {
-  final confirmed = await showDialog<bool>(
-    context: context,
-    builder: (dialogContext) => AlertDialog(
-      title: Text('Remove ${game.title}?'),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(dialogContext).pop(false),
-          child: const Text('Cancel'),
-        ),
-        TextButton(
-          style: TextButton.styleFrom(
-            foregroundColor: Theme.of(dialogContext).colorScheme.error,
-          ),
-          onPressed: () => Navigator.of(dialogContext).pop(true),
-          child: const Text('Remove'),
-        ),
-      ],
-    ),
-  );
-  if (confirmed != true || !context.mounted) {
-    return;
-  }
-  await moveToTrash(ref.read(dataDirProvider), game);
-  if (!context.mounted) return;
-  await ref.read(gameEditorProvider).remove(game.id, context: context);
 }
 
 class _Footer extends ConsumerWidget {
@@ -720,7 +608,42 @@ class _Footer extends ConsumerWidget {
     final platform = ref.watch(hostPlatformProvider);
     final LaunchMode mode = effectiveLaunchMode(game, platform);
     final phase = ref.watch(runningGamesProvider)[game.id];
+    final notInstalled = ref.watch(
+      notInstalledGameIdsProvider.select((ids) => ids.contains(game.id)),
+    );
     final launchTip = _launchTooltip(ref, phase, mode);
+    final playButton = Tooltip(
+      message: launchTip ?? '',
+      child: Opacity(
+        opacity: notInstalled ? 0.65 : 1.0,
+        child: BrandButton(
+          height: 52,
+          onPressed: launchTip == null
+              ? () => actions.launch(context, game)
+              : null,
+          icon: switch (phase) {
+            LaunchPhase.starting => SizedBox.square(
+              dimension: 16,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: BrandColors.of(context).onGradient,
+              ),
+            ),
+            LaunchPhase.running => null,
+            // `ended` entries are removed, so this is unreachable.
+            LaunchPhase.ended || null => const Icon(
+              FluentIcons.play_24_filled,
+              size: 20,
+            ),
+          },
+          label: Text(switch (phase) {
+            LaunchPhase.starting => 'Launching…',
+            LaunchPhase.running => 'Running',
+            LaunchPhase.ended || null => 'Play',
+          }),
+        ),
+      ),
+    );
     return Container(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 18),
       decoration: BoxDecoration(
@@ -731,35 +654,23 @@ class _Footer extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 10,
         children: [
-          Tooltip(
-            message: launchTip ?? '',
-            child: BrandButton(
-              height: 52,
-              onPressed: launchTip == null
-                  ? () => actions.launch(context, game)
-                  : null,
-              icon: switch (phase) {
-                LaunchPhase.starting => SizedBox.square(
-                  dimension: 16,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: BrandColors.of(context).onGradient,
+          if (notInstalled)
+            Row(
+              spacing: 12,
+              children: [
+                Expanded(child: playButton),
+                Text(
+                  'Not installed',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                    color: scheme.onSurfaceVariant,
                   ),
                 ),
-                LaunchPhase.running => null,
-                // `ended` entries are removed, so this is unreachable.
-                LaunchPhase.ended || null => const Icon(
-                  Icons.play_arrow_rounded,
-                  size: 22,
-                ),
-              },
-              label: Text(switch (phase) {
-                LaunchPhase.starting => 'Launching…',
-                LaunchPhase.running => 'Running',
-                LaunchPhase.ended || null => 'Play',
-              }),
-            ),
-          ),
+              ],
+            )
+          else
+            playButton,
         ],
       ),
     );

@@ -59,16 +59,26 @@ class IoProcessStarter implements ProcessStarter {
 
   @override
   Future<StartedProcess> start(LaunchCommand command, File log) async {
-    final process = await Process.start(
-      command.executable,
-      command.args,
-      workingDirectory: command.workingDirectory,
-      environment: gameEnvironment(hostEnv, command.env, platform: platform),
-      includeParentEnvironment: false,
-      mode: ProcessStartMode.normal,
-    );
+    // Open the log before spawning so a filesystem error never orphans a child.
     await log.parent.create(recursive: true);
     final sink = log.openWrite(mode: FileMode.append);
+    unawaited(sink.done.catchError((_) {}));
+    final Process process;
+    try {
+      process = await Process.start(
+        command.executable,
+        command.args,
+        workingDirectory: command.workingDirectory,
+        environment: gameEnvironment(hostEnv, command.env, platform: platform),
+        includeParentEnvironment: false,
+        mode: ProcessStartMode.normal,
+      );
+    } catch (_) {
+      try {
+        await sink.close();
+      } catch (_) {}
+      rethrow;
+    }
     final stdoutSub =
         process.stdout.listen(sink.add, onError: (_) {}, cancelOnError: false);
     final stderrSub =
@@ -86,14 +96,16 @@ class IoProcessStarter implements ProcessStarter {
           stdoutSub.asFuture<void>(),
           stderrSub.asFuture<void>(),
         ]).timeout(const Duration(seconds: 5));
-      } on TimeoutException {
+      } catch (_) {
+        // Timeout or stream error — cancel both below before closing sink.
+      } finally {
         try {
           await stdoutSub.cancel();
         } catch (_) {}
         try {
           await stderrSub.cancel();
         } catch (_) {}
-      } catch (_) {}
+      }
       try {
         await sink.flush();
         await sink.close();
@@ -178,7 +190,9 @@ class GameRunner {
     LaunchDefaults defaults, {
     String? overrideExe,
     String? umuRunPath,
+    bool flatpakSteam = false,
     void Function(LaunchPhase phase)? onPhase,
+    void Function()? onSessionRecorded,
   }) async {
     var ended = false;
     void emit(LaunchPhase phase) {
@@ -194,20 +208,24 @@ class GameRunner {
       overrideExe: overrideExe,
       hostEnv: hostEnv,
       umuRunPath: umuRunPath,
+      flatpakSteam: flatpakSteam,
       platform: platform,
     );
     final startedAt = clock();
     final logFile = newLaunchLog(dir, game, startedAt);
     _RunningHeartbeat? heartbeat;
+    var wroteMarker = false;
     try {
       emit(LaunchPhase.starting);
       final process = await starter.start(command, logFile);
-      if (platform.isMacOS &&
-          effectiveLaunchMode(game, platform) == LaunchMode.steam) {
+      final mode = effectiveLaunchMode(game, platform);
+      if (platform.isMacOS && mode == LaunchMode.steam) {
         // macOS can't tell which Steam game is running, so no session is kept.
         final code = await process.exitCode;
         await process.logClosed;
-        await updateLatestLog(dir, logFile);
+        try {
+          await updateLatestLog(dir, logFile);
+        } catch (_) {}
         if (code != 0) throw const LaunchConfigError("Couldn't open Steam.");
         return LaunchResult(
           logFile: logFile,
@@ -219,39 +237,63 @@ class GameRunner {
       // Native, Wine and Proton run the game in the spawned process itself,
       // so it is visible as soon as `Process.start` returns. Steam reports
       // `running` later, when the game process first appears (see below).
-      if (effectiveLaunchMode(game, platform) != LaunchMode.steam) {
+      final isSteam = mode == LaunchMode.steam;
+      if (!isSteam) {
         emit(LaunchPhase.running);
       }
-      final isSteam =
-          effectiveLaunchMode(game, platform) == LaunchMode.steam;
-      await writeRunningMarker(dir, game.id, startedAt, startedAt,
-          seen: !isSteam);
-      heartbeat = _RunningHeartbeat(
-          dir, game.id, startedAt, clock, heartbeatInterval,
-          seen: !isSteam);
-      if (effectiveLaunchMode(game, platform) == LaunchMode.steam) {
-        // Timing `steam -applaunch` itself would be wrong: it exits at once.
-        process.exitCode.then((_) {}, onError: (_) {});
+      // Run-exe-in-prefix launches never record a play session, so they must
+      // not write a recoverable running marker either.
+      if (overrideExe == null) {
+        await writeRunningMarker(dir, game.id, startedAt, startedAt,
+            seen: !isSteam);
+        wroteMarker = true;
+        heartbeat = _RunningHeartbeat(
+            dir, game.id, startedAt, clock, heartbeatInterval,
+            seen: !isSteam);
+      }
+      if (isSteam) {
+        // Track launcher exit non-blocking: `steam -applaunch` normally exits
+        // right away (0), or stays open if it spawned the Steam client itself,
+        // or exits non-zero immediately when Steam fails to start.
+        int? launcherExit;
+        unawaited(process.exitCode.then(
+          (code) => launcherExit = code,
+          onError: (_) {},
+        ));
         Future<void>? seenWrite;
+        // On Windows, `explorer.exe steam://rungameid/...` routinely exits 1
+        // when handing off to the existing Explorer shell, so never treat a
+        // non-zero launcher exit on Windows as a launch failure.
+        bool steamLauncherFailed() =>
+            !platform.isWindows && launcherExit != null && launcherExit != 0;
         final session = await _steamSession(
           game.launch.steamAppId!,
+          launcherFailed: steamLauncherFailed,
           onFirstSeen: (firstSeen) {
             seenWrite = heartbeat?.markSeen(firstSeen);
             emit(LaunchPhase.running);
           },
         );
         await seenWrite;
+        final failedCode =
+            session == null && steamLauncherFailed() ? launcherExit! : 0;
         if (session != null) {
           await recordSession(store, game.id, session.start, session.seconds);
+          onSessionRecorded?.call();
         }
-        await process.logClosed;
-        await updateLatestLog(dir, logFile);
-        await heartbeat.stop();
-        await deleteRunningMarker(dir, game.id);
+        // If `steam -applaunch` started the Steam client itself, `logClosed`
+        // stays open until the user quits Steam; bound the drain so session
+        // teardown and marker cleanup never hang.
+        try {
+          await process.logClosed.timeout(const Duration(seconds: 2));
+        } catch (_) {}
+        try {
+          await updateLatestLog(dir, logFile);
+        } catch (_) {}
         return LaunchResult(
           logFile: logFile,
-          exitCode: 0,
-          quickFailure: false,
+          exitCode: failedCode,
+          quickFailure: failedCode != 0,
           sessionSeconds: session?.seconds,
         );
       }
@@ -267,11 +309,12 @@ class GameRunner {
       if (overrideExe == null && !quickFailure) {
         await recordSession(store, game.id, startedAt, seconds);
         recorded = seconds;
+        onSessionRecorded?.call();
       }
       await process.logClosed;
-      await updateLatestLog(dir, logFile);
-      await heartbeat.stop();
-      await deleteRunningMarker(dir, game.id);
+      try {
+        await updateLatestLog(dir, logFile);
+      } catch (_) {}
       return LaunchResult(
         logFile: logFile,
         exitCode: code,
@@ -281,6 +324,11 @@ class GameRunner {
     } finally {
       emit(LaunchPhase.ended);
       await heartbeat?.stop();
+      if (wroteMarker) {
+        try {
+          await deleteRunningMarker(dir, game.id);
+        } catch (_) {}
+      }
     }
   }
 
@@ -290,6 +338,7 @@ class GameRunner {
   /// show it as running. It never fires when no process appears.
   Future<_SteamSession?> _steamSession(
     int appId, {
+    bool Function()? launcherFailed,
     void Function(DateTime firstSeen)? onFirstSeen,
   }) async {
     DateTime? firstSeen;
@@ -300,6 +349,7 @@ class GameRunner {
         onFirstSeen?.call(firstSeen);
         break;
       }
+      if (launcherFailed?.call() == true) return null;
       if (!clock().isBefore(deadline)) return null;
       await sleep(steamPollInterval);
     }
@@ -314,17 +364,27 @@ class GameRunner {
     }
   }
 
-  /// Windows reads Steam's registry key; Linux looks for a process whose
-  /// environment names the app id.
+  /// Windows reads Steam's per-app registry key; Linux looks for a process
+  /// whose environment names the app id.
   Future<bool> _steamRunning(int appId) async {
     if (platform.isWindows) {
-      final running = await steamRegistry.runningAppId();
-      return running == appId;
+      return steamRegistry.isAppRunning(appId);
     }
     final pids = await processTable.pidsWithEnv('SteamAppId', '$appId');
     return pids.isNotEmpty;
   }
 
+}
+
+final Set<_RunningHeartbeat> _activeHeartbeats = <_RunningHeartbeat>{};
+
+/// Flushes every running game's `last_seen` marker immediately, so a clean
+/// app close while a game is still running doesn't lose up to a minute of
+/// recorded playtime.
+Future<void> flushActiveRunningMarkers() async {
+  await Future.wait([
+    for (final hb in _activeHeartbeats.toList()) hb.flushNow(),
+  ]);
 }
 
 /// Refreshes the running marker's `last_seen` on a real-time [Timer], so a
@@ -336,6 +396,7 @@ class _RunningHeartbeat {
   _RunningHeartbeat(
       this.dir, this.gameId, this.startedAt, this.clock, this.interval,
       {this.seen = true}) {
+    _activeHeartbeats.add(this);
     _timer = Timer.periodic(interval, (_) => unawaited(_tick()));
   }
 
@@ -355,6 +416,8 @@ class _RunningHeartbeat {
     return _write(startedAt, true, clock());
   }
 
+  Future<void> flushNow() => _write(startedAt, seen, clock());
+
   Future<void> _tick() => _write(startedAt, seen, clock());
 
   Future<void> _write(DateTime started, bool wasSeen, DateTime lastSeen) {
@@ -371,6 +434,7 @@ class _RunningHeartbeat {
   }
 
   Future<void> stop() async {
+    _activeHeartbeats.remove(this);
     _timer.cancel();
     while (_inFlight > 0) {
       await Future<void>.delayed(const Duration(milliseconds: 5));

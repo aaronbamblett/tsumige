@@ -17,8 +17,12 @@ part 'add_game.g.dart';
 
 /// HTTP client for VNDB search and cover downloads. Tests override this with
 /// a MockClient so the real VNDB API is never called.
-@riverpod
-http.Client addGameHttpClient(Ref ref) => http.Client();
+@Riverpod(keepAlive: true)
+http.Client addGameHttpClient(Ref ref) {
+  final client = http.Client();
+  ref.onDispose(client.close);
+  return client;
+}
 
 /// VNDB client built on the overridable HTTP client above.
 @riverpod
@@ -82,24 +86,35 @@ Future<({Game game, bool coverFailed})> buildVnGame({
   required VndbClient vndb,
   required http.Client httpClient,
   required DataDir dataDir,
+  bool fetchMetadata = true,
 }) async {
   final game = gameFromVn(result, exe: exe, mode: mode);
+  if (title != result.title) {
+    game.vndbOriginals[vndbTitleKey] = result.title;
+  }
   game.title = title;
   game.description = description;
   game.tags = [...tags];
-  await fillVndbMetadata(game, vndb);
+  if (fetchMetadata) {
+    await fillVndbMetadata(game, vndb);
+  }
   game.launch.steamAppId = steamAppId;
   var coverFailed = false;
   final imageUrl = result.imageUrl;
   if (imageUrl != null && imageUrl.isNotEmpty) {
     try {
-      final response = await httpClient.get(Uri.parse(imageUrl));
+      final response = await httpClient
+          .get(Uri.parse(imageUrl))
+          .timeout(VndbClient.defaultTimeout);
       if (response.statusCode != 200) {
         throw StateError('HTTP ${response.statusCode}');
       }
       final name = await storeOriginal(dataDir, game.id, response.bodyBytes);
+      final report = await generateThumbnails(dataDir, [(game.id, name)]);
+      if (report.failed.isNotEmpty) {
+        throw CoverException.decodeFailed(report.failed.first.$2);
+      }
       game.cover = name;
-      await generateThumbnails(dataDir, [(game.id, name)]);
     } catch (_) {
       coverFailed = true;
     }
@@ -126,21 +141,39 @@ List<VnSearchResult> rankSearchResults(
   return [for (final i in order) results[i]];
 }
 
-/// Fills the VNDB data for a game just picked from search. A failed fetch
-/// leaves the basic fields from the search result in place.
-Future<void> fillVndbMetadata(Game game, VndbClient client,
-    {DateTime? now}) async {
-  final id = game.vndbId;
-  if (id == null) return;
+/// Fills the VNDB data for a batch of games in chunked requests (up to 100 ids
+/// per call) instead of firing per-game requests during batch imports.
+Future<void> fillVndbMetadataBatch(
+  List<Game> games,
+  VndbClient client, {
+  DateTime? now,
+}) async {
+  final ids = {
+    for (final g in games)
+      if (g.vndbId != null && g.vndbId!.isNotEmpty) g.vndbId!,
+  }.toList();
+  if (ids.isEmpty) return;
   final at = (now ?? DateTime.now()).toUtc();
   try {
-    final vns = await client.fetchVnData([id]);
-    final adult = await client.fetchAdultVnIds([id]);
-    for (final vn in vns.where((v) => v.id == id)) {
-      applyVnData(game, vn, adult: adult.contains(id), fetchedAt: at);
+    final vns = await client.fetchVnData(ids);
+    final adult = await client.fetchAdultVnIds(ids);
+    final byId = {for (final vn in vns) vn.id: vn};
+    for (final game in games) {
+      final id = game.vndbId;
+      if (id == null) continue;
+      final vn = byId[id];
+      if (vn != null) {
+        applyVnData(game, vn, adult: adult.contains(id), fetchedAt: at);
+      }
     }
   } catch (_) {}
 }
+
+/// Fills the VNDB data for a game just picked from search. A failed fetch
+/// leaves the basic fields from the search result in place.
+Future<void> fillVndbMetadata(Game game, VndbClient client,
+    {DateTime? now}) =>
+    fillVndbMetadataBatch([game], client, now: now);
 
 List<String> parseTagsField(String raw) {
   final out = <String>[];

@@ -7,7 +7,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:path/path.dart' as p;
 
@@ -392,11 +392,11 @@ class _ImportFolderDialogState extends ConsumerState<ImportFolderDialog> {
     if (!mounted || token != _scanToken) return;
     final known = {
       for (final row in _rows)
-        if (row.folder != null) row.folder!.path,
+        if (row.folder != null) realPath(row.folder!.path),
     };
     final fresh = <_ImportRow>[
       for (final folder in found)
-        if (known.add(folder.path)) _ImportRow.folder(folder),
+        if (known.add(realPath(folder.path))) _ImportRow.folder(folder),
     ];
     setState(() {
       _roots.addAll(roots);
@@ -563,6 +563,18 @@ class _ImportFolderDialogState extends ConsumerState<ImportFolderDialog> {
   }
 
   Future<void> _runPickSearch(String query) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) {
+      _pickToken++;
+      if (mounted) {
+        setState(() {
+          _pickLoading = false;
+          _pickError = null;
+          _pickResults = const [];
+        });
+      }
+      return;
+    }
     final token = ++_pickToken;
     setState(() {
       _pickLoading = true;
@@ -570,7 +582,7 @@ class _ImportFolderDialogState extends ConsumerState<ImportFolderDialog> {
     });
     List<VnSearchResult> results;
     try {
-      results = rankSearchResults(await _vndb.run(query), query);
+      results = rankSearchResults(await _vndb.run(trimmed), trimmed);
     } catch (e) {
       debugPrint('$e');
       if (!mounted || token != _pickToken) return;
@@ -633,6 +645,9 @@ class _ImportFolderDialogState extends ConsumerState<ImportFolderDialog> {
     final httpClient = ref.read(addGameHttpClientProvider);
     final dataDir = ref.read(dataDirProvider);
     final platform = ref.read(hostPlatformProvider);
+    _generation++;
+    _queue?.cancel();
+    _queue = null;
     setState(() {
       _saving = true;
       _done = 0;
@@ -666,6 +681,7 @@ class _ImportFolderDialogState extends ConsumerState<ImportFolderDialog> {
             vndb: vndb,
             httpClient: httpClient,
             dataDir: dataDir,
+            fetchMetadata: false,
           );
           game = result.game;
           if (result.coverFailed) coverFailures++;
@@ -692,6 +708,7 @@ class _ImportFolderDialogState extends ConsumerState<ImportFolderDialog> {
             vndb: vndb,
             httpClient: httpClient,
             dataDir: dataDir,
+            fetchMetadata: false,
           );
           game = result.game;
           if (result.coverFailed) coverFailures++;
@@ -701,9 +718,15 @@ class _ImportFolderDialogState extends ConsumerState<ImportFolderDialog> {
       built.add(game);
       if (mounted) setState(() => _done++);
     }
+    await fillVndbMetadataBatch(built, vndb);
     if (!mounted) return;
-    await ref.read(gameEditorProvider).addAll(built, context: context);
+    final saved =
+        await ref.read(gameEditorProvider).addAll(built, context: context);
     if (!mounted) return;
+    if (!saved) {
+      setState(() => _saving = false);
+      return;
+    }
     final count = _games(built.length);
     Toast(context).show(
       coverFailures == 0

@@ -4,7 +4,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -604,11 +604,15 @@ class _PrefTextFieldState extends ConsumerState<PrefTextField> {
   late final FocusNode _focusNode;
   String _focusValue = '';
   bool _focused = false;
+  bool _cancelled = false;
+  bool _obscured = false;
 
   @override
   void initState() {
     super.initState();
+    _obscured = widget.obscureText;
     _controller = TextEditingController(text: widget.initial);
+    _focusValue = widget.initial;
     _focusNode = FocusNode();
     _focusNode.addListener(_onFocus);
   }
@@ -618,14 +622,22 @@ class _PrefTextFieldState extends ConsumerState<PrefTextField> {
     super.didUpdateWidget(oldWidget);
     if (!_focusNode.hasFocus &&
         oldWidget.initial != widget.initial &&
-        _controller.text == oldWidget.initial) {
+        (_controller.text == oldWidget.initial ||
+            _controller.text.trim() == widget.initial)) {
       _controller.text = widget.initial;
+      _focusValue = widget.initial;
     }
   }
 
   @override
   void dispose() {
     _focusNode.removeListener(_onFocus);
+    if (!_cancelled && _controller.text != _focusValue) {
+      final text = _controller.text;
+      if (!(widget.isPath && text.isNotEmpty && isPortalPath(text))) {
+        widget.onSave(text);
+      }
+    }
     _focusNode.dispose();
     _controller.dispose();
     super.dispose();
@@ -635,6 +647,7 @@ class _PrefTextFieldState extends ConsumerState<PrefTextField> {
     setState(() => _focused = _focusNode.hasFocus);
     if (_focusNode.hasFocus) {
       _focusValue = _controller.text;
+      _cancelled = false;
     } else {
       _submit();
     }
@@ -643,7 +656,6 @@ class _PrefTextFieldState extends ConsumerState<PrefTextField> {
   void _submit() {
     final text = _controller.text;
     if (text == _focusValue) return;
-    _focusValue = text;
     if (widget.isPath && text.isNotEmpty && isPortalPath(text)) {
       if (mounted) {
         Toast(context).show(portalPathMessage);
@@ -652,10 +664,12 @@ class _PrefTextFieldState extends ConsumerState<PrefTextField> {
       }
       return;
     }
+    _focusValue = text;
     widget.onSave(text);
   }
 
   void _cancel() {
+    _cancelled = true;
     _controller.text = _focusValue;
     _focusNode.unfocus();
   }
@@ -665,6 +679,14 @@ class _PrefTextFieldState extends ConsumerState<PrefTextField> {
     final overlay = widget.middleEllipsis && !_focused
         ? _controller.text
         : null;
+    final box = SettingsTextBox(
+      controller: _controller,
+      focusNode: _focusNode,
+      hint: widget.hint,
+      overlay: overlay,
+      obscureText: _obscured,
+      onSubmitted: (_) => _submit(),
+    );
     return Focus(
       onKeyEvent: (node, event) {
         if (event is KeyDownEvent &&
@@ -674,14 +696,24 @@ class _PrefTextFieldState extends ConsumerState<PrefTextField> {
         }
         return KeyEventResult.ignored;
       },
-      child: SettingsTextBox(
-        controller: _controller,
-        focusNode: _focusNode,
-        hint: widget.hint,
-        overlay: overlay,
-        obscureText: widget.obscureText,
-        onSubmitted: (_) => _submit(),
-      ),
+      child: widget.obscureText
+          ? Row(
+              children: [
+                Expanded(child: box),
+                const SizedBox(width: 4),
+                IconButton(
+                  tooltip: _obscured ? 'Show' : 'Hide',
+                  icon: Icon(
+                    _obscured
+                        ? Icons.visibility_outlined
+                        : Icons.visibility_off_outlined,
+                    size: 18,
+                  ),
+                  onPressed: () => setState(() => _obscured = !_obscured),
+                ),
+              ],
+            )
+          : box,
     );
   }
 }

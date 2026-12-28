@@ -9,7 +9,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:http/http.dart' as http;
@@ -70,6 +70,7 @@ class _SgdbConfig {
     this.searchStatus = 200,
     this.hangGrids = false,
     this.hangHeroes = false,
+    this.hangGate,
     this.releaseGate,
     this.searchGate,
     this.vndbExtlinks = const <Map<String, Object?>>[],
@@ -89,6 +90,7 @@ class _SgdbConfig {
   int searchStatus;
   bool hangGrids;
   bool hangHeroes;
+  Completer<void>? hangGate;
   Completer<void>? releaseGate;
   Completer<void>? searchGate;
   List<Map<String, Object?>> vndbExtlinks;
@@ -109,8 +111,8 @@ http.Client _fakeSgdbHttp(_SgdbConfig config, List<String> downloads) {
     if (url.host == 'www.steamgriddb.com') {
       config.sgdbRequests?.add(url);
       if (config.hangGrids && url.path.contains('/grids/')) {
-        await Completer<http.Response>().future;
-        throw StateError('unreachable');
+        await (config.hangGate ?? Completer<void>()).future;
+        return http.Response('{"data":[]}', 200);
       }
       if (url.path.contains('/search/autocomplete/')) {
         if (config.searchGate != null) await config.searchGate!.future;
@@ -130,8 +132,8 @@ http.Client _fakeSgdbHttp(_SgdbConfig config, List<String> downloads) {
       }
       if (url.path.contains('/heroes/')) {
         if (config.hangHeroes) {
-          await Completer<http.Response>().future;
-          throw StateError('unreachable');
+          await (config.hangGate ?? Completer<void>()).future;
+          return http.Response('{"data":[]}', 200);
         }
         final gate = int.tryParse(url.pathSegments.last) != null
             ? config.heroGates[int.parse(url.pathSegments.last)]
@@ -592,11 +594,16 @@ void main() {
   testWidgets('VNDB tiles render while SteamGridDB is still pending', (
     tester,
   ) async {
+    final hangGate = Completer<void>();
+    addTearDown(() {
+      if (!hangGate.isCompleted) hangGate.complete();
+    });
     await _pumpSgdbDialog(
       tester,
       prefsKey: 'fake-test-key',
       config: _SgdbConfig(
         hangGrids: true,
+        hangGate: hangGate,
         vndbExtlinks: [
           {'name': 'steam', 'id': '123'},
         ],
@@ -610,6 +617,8 @@ void main() {
       tester.getSize(find.byType(TsumigeLogoShimmer)),
       const Size(32, 32),
     );
+    hangGate.complete();
+    await tester.pump();
   });
 
   testWidgets('a late first chip response does not clobber the second', (
@@ -910,11 +919,16 @@ void main() {
   testWidgets('VNDB artwork renders while heroes are still pending', (
     tester,
   ) async {
+    final hangGate = Completer<void>();
+    addTearDown(() {
+      if (!hangGate.isCompleted) hangGate.complete();
+    });
     await _pumpSgdbDialog(
       tester,
       prefsKey: 'fake-test-key',
       config: _SgdbConfig(
         hangHeroes: true,
+        hangGate: hangGate,
         vndbExtlinks: [
           {'name': 'steam', 'id': '123'},
         ],
@@ -931,6 +945,8 @@ void main() {
       tester.getSize(find.byType(TsumigeLogoShimmer)),
       const Size(32, 32),
     );
+    hangGate.complete();
+    await tester.pump();
   });
 
   testWidgets('a late first hero response does not clobber the second', (
