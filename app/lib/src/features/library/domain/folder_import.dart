@@ -140,10 +140,15 @@ Future<List<ImportFolder>> scanImportFolder(
   }
   final exeDirs = await _launchableFolders(root, 0, platform);
   final exeDirSet = exeDirs.toSet();
-  final games = <String>{
-    for (final dir in exeDirs)
-      if (!_hasExeDirAbove(dir, exeDirSet, root)) _gameFolder(dir, root),
-  };
+  final seenGames = <String>{};
+  final games = <String>[];
+  for (final dir in exeDirs) {
+    if (_hasExeDirAbove(dir, exeDirSet, root)) continue;
+    final folder = _gameFolder(dir, root);
+    if (seenGames.add(realPath(folder))) {
+      games.add(folder);
+    }
+  }
   final folders = <ImportFolder>[
     for (final game in games) await _importFolder(game, platform),
   ];
@@ -178,15 +183,20 @@ Future<int> countImportGames(
   if (await holds(root)) return 1;
   final exeDirs = <String>{};
   final games = <String>{};
+  final visited = <String>{if (listSubfolders == null) realPath(root)};
   var frontier = [root];
   for (var depth = 0; depth < _maxGameDepth; depth++) {
     final next = <String>[];
     for (final folder in frontier) {
       for (final sub in await subs(folder)) {
+        if (listSubfolders == null && !visited.add(realPath(sub))) continue;
         if (await holds(sub)) {
           exeDirs.add(sub);
           if (!_hasExeDirAbove(sub, exeDirs, root)) {
-            games.add(_gameFolder(sub, root));
+            final gameDir = _gameFolder(sub, root);
+            games.add(
+              listSubfolders == null ? realPath(gameDir) : gameDir,
+            );
             if (games.length >= 2) return 2;
           }
         }
@@ -227,11 +237,13 @@ Future<List<String>> _launchableFolders(
   HostPlatform platform,
 ) async {
   final found = <String>[];
+  final visited = <String>{realPath(dir)};
   var frontier = [dir];
   for (var depth = level; depth < _maxGameDepth; depth++) {
     final next = <String>[];
     for (final folder in frontier) {
       for (final sub in await _subfolders(folder)) {
+        if (!visited.add(realPath(sub))) continue;
         if (await _holdsLaunchable(sub, platform)) found.add(sub);
         next.add(sub);
       }

@@ -6,9 +6,12 @@
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:path/path.dart' as p;
 
+import '../../../constants/app_distribution.dart';
 import '../../../core/host_platform.dart';
 import '../../../core/launch/launch_command.dart';
 import '../../../core/launch/launch_modes.dart';
@@ -21,6 +24,28 @@ enum InstalledState { installed, notInstalled, unknown }
 
 final _windowsDrivePattern = RegExp(r'^[A-Za-z]:[/\\]');
 
+/// Host paths masked or excluded by Flatpak's `--filesystem=host` sandbox.
+const List<String> _flatpakHostMaskedPrefixes = [
+  '/app',
+  '/bin',
+  '/etc',
+  '/lib',
+  '/lib32',
+  '/lib64',
+  '/sbin',
+  '/tmp',
+  '/usr',
+  '/var/run',
+];
+
+bool _isFlatpakMaskedPath(String path) {
+  final normalized = p.posix.normalize(path);
+  for (final prefix in _flatpakHostMaskedPrefixes) {
+    if (normalized == prefix || normalized.startsWith('$prefix/')) return true;
+  }
+  return false;
+}
+
 /// Whether [path] is an absolute path for [platform] (rejecting relative
 /// paths and foreign-OS paths such as `C:\...` on Linux/macOS).
 bool isHostAbsolutePath(String path, HostPlatform platform) {
@@ -31,8 +56,43 @@ bool isHostAbsolutePath(String path, HostPlatform platform) {
   return path.startsWith('/');
 }
 
+/// Checks [path] on the real filesystem, distinguishing a confirmed missing
+/// file (nearest existing ancestor directory is readable) from an unreadable
+/// path or dead mount ([InstalledState.unknown]).
+Future<InstalledState> checkLocalPathInstalled(String path) async {
+  try {
+    final type = await FileSystemEntity.type(path);
+    if (type != FileSystemEntityType.notFound) return InstalledState.installed;
+    // `FileSystemEntity.type` returns `notFound` for permission errors and
+    // broken mounts too; walk up to the nearest existing ancestor and verify
+    // it can be listed before claiming the file is absent.
+    var dir = p.dirname(path);
+    for (var depth = 0; depth < 64; depth++) {
+      final parentType = await FileSystemEntity.type(dir);
+      if (parentType == FileSystemEntityType.directory) {
+        await Directory(dir).list(followLinks: false).take(1).toList();
+        return InstalledState.notInstalled;
+      }
+      if (parentType != FileSystemEntityType.notFound) {
+        return InstalledState.notInstalled;
+      }
+      final next = p.dirname(dir);
+      if (next == dir) return InstalledState.unknown;
+      dir = next;
+    }
+    return InstalledState.unknown;
+  } catch (_) {
+    return InstalledState.unknown;
+  }
+}
+
+Future<SteamLibraryScan> _scanSteamInIsolate(
+  HostPlatform platform,
+  Map<String, String> env,
+) => Isolate.run(() => scanSteamLibraries(platform, env: env));
+
 /// Awaits [future] with a [timeout], cancelling the timer immediately if
-/// [cancelToken] completes early (e.g. on provider disposal).
+/// [cancelSignal] completes early (e.g. on provider disposal).
 Future<T?> _awaitWithCancellableTimeout<T>(
   Future<T> future,
   Duration timeout,
@@ -65,12 +125,14 @@ Future<Map<String, InstalledState>> computeInstalledStates({
   required List<Game> games,
   required HostPlatform platform,
   required Future<SteamLibraryScan> Function() scanSteam,
-  required Future<FileSystemEntityType> Function(String path) checkPathType,
+  Future<FileSystemEntityType> Function(String path)? checkPathType,
+  Future<InstalledState> Function(String path)? checkPathState,
   Map<String, String>? env,
   Duration pathTimeout = const Duration(seconds: 2),
   Future<void>? cancelSignal,
 }) async {
   final effectiveEnv = env ?? Platform.environment;
+  final inFlatpak = platform.inFlatpak || isFlatpakEnvironment(effectiveEnv);
   final result = <String, InstalledState>{};
   SteamLibraryScan? steamScan;
 
@@ -123,16 +185,38 @@ Future<Map<String, InstalledState>> computeInstalledStates({
       result[game.id] = InstalledState.unknown;
       continue;
     }
-    final type = await _awaitWithCancellableTimeout(
-      checkPathType(expanded),
-      pathTimeout,
-      cancelSignal,
-    );
-    result[game.id] = switch (type) {
-      null => InstalledState.unknown,
-      FileSystemEntityType.notFound => InstalledState.notInstalled,
-      _ => InstalledState.installed,
-    };
+    if (inFlatpak && _isFlatpakMaskedPath(expanded)) {
+      result[game.id] = InstalledState.unknown;
+      continue;
+    }
+    if (checkPathState != null) {
+      result[game.id] =
+          await _awaitWithCancellableTimeout(
+            checkPathState(expanded),
+            pathTimeout,
+            cancelSignal,
+          ) ??
+          InstalledState.unknown;
+    } else if (checkPathType != null) {
+      final type = await _awaitWithCancellableTimeout(
+        checkPathType(expanded),
+        pathTimeout,
+        cancelSignal,
+      );
+      result[game.id] = switch (type) {
+        null => InstalledState.unknown,
+        FileSystemEntityType.notFound => InstalledState.notInstalled,
+        _ => InstalledState.installed,
+      };
+    } else {
+      result[game.id] =
+          await _awaitWithCancellableTimeout(
+            checkLocalPathInstalled(expanded),
+            pathTimeout,
+            cancelSignal,
+          ) ??
+          InstalledState.unknown;
+    }
   }
 
   return result;
@@ -150,8 +234,10 @@ final installedStateScannerProvider = Provider<InstalledStateScanner>(
   (ref) => (games, platform, cancelSignal) => computeInstalledStates(
         games: games,
         platform: platform,
-        scanSteam: () => scanSteamLibraries(platform),
-        checkPathType: FileSystemEntity.type,
+        scanSteam: () => _scanSteamInIsolate(
+          platform,
+          Map<String, String>.from(Platform.environment),
+        ),
         cancelSignal: cancelSignal,
       ),
 );
@@ -180,11 +266,12 @@ class InstalledStates extends Notifier<Map<String, InstalledState>> {
       if (!cancel.isCompleted) cancel.complete();
     });
     ref.listen<AsyncValue<LoadedLibrary>>(libraryProvider, (_, next) {
-      if (next.hasValue) {
+      if (next.hasValue && !next.isLoading) {
         unawaited(refresh(force: true));
       }
     });
-    if (ref.read(libraryProvider).hasValue) {
+    final initial = ref.read(libraryProvider);
+    if (initial.hasValue && !initial.isLoading) {
       Future.microtask(() => refresh(force: true));
     }
     return const {};

@@ -4,7 +4,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-List<String> splitArgs(String input) {
+List<String> splitArgs(String input, {bool windows = false}) {
   final result = <String>[];
   final current = StringBuffer();
   var inArg = false;
@@ -53,10 +53,12 @@ List<String> splitArgs(String input) {
       continue;
     }
     if (c == '\\' && i + 1 < input.length) {
-      current.write(input[i + 1]);
-      inArg = true;
-      i += 2;
-      continue;
+      if (!windows || input[i + 1] == '"') {
+        current.write(input[i + 1]);
+        inArg = true;
+        i += 2;
+        continue;
+      }
     }
     if (isSpace(c)) {
       if (inArg) {

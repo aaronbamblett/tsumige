@@ -99,6 +99,7 @@ class FakeRunner extends GameRunner {
     String? umuRunPath,
     bool flatpakSteam = false,
     void Function(LaunchPhase)? onPhase,
+    void Function()? onSessionRecorded,
   }) async {
     calls.add((game: game, overrideExe: overrideExe));
     void emit(LaunchPhase phase) => onPhase?.call(phase);

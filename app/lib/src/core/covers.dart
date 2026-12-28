@@ -118,7 +118,11 @@ void _validateDecodable(Uint8List bytes) {
 }
 
 Future<String> storeOriginal(
-    DataDir dir, String gameId, Uint8List bytes) async {
+  DataDir dir,
+  String gameId,
+  Uint8List bytes, {
+  bool removePrevious = true,
+}) async {
   final ext = _extensionFor(bytes, gameId);
   _validateDecodable(bytes);
   await dir.coversOriginal.create(recursive: true);
@@ -127,10 +131,8 @@ Future<String> storeOriginal(
   final tmp = File(_uniqueTmp(dest.path));
   await tmp.writeAsBytes(bytes, flush: true);
   await tmp.rename(dest.path);
-  for (final other in _originalExtensions) {
-    if (other == ext) continue;
-    final stale = File(p.join(dir.coversOriginal.path, '$gameId.$other'));
-    if (await stale.exists()) await stale.delete();
+  if (removePrevious) {
+    await removeOtherOriginals(dir, gameId, keepName: name);
   }
   for (final width in thumbWidths) {
     final stale = File(thumbPath(dir, gameId, width));
@@ -139,10 +141,27 @@ Future<String> storeOriginal(
   return name;
 }
 
+Future<void> removeOtherOriginals(
+  DataDir dir,
+  String gameId, {
+  required String keepName,
+}) async {
+  for (final other in _originalExtensions) {
+    final name = '$gameId.$other';
+    if (name == keepName) continue;
+    final stale = File(p.join(dir.coversOriginal.path, name));
+    if (await stale.exists()) await stale.delete();
+  }
+}
+
 /// Stores a pane background under `covers/background`. Backgrounds have no
 /// thumbnails: the pane draws the full image at its own width.
 Future<String> storeBackground(
-    DataDir dir, String gameId, Uint8List bytes) async {
+  DataDir dir,
+  String gameId,
+  Uint8List bytes, {
+  bool removePrevious = true,
+}) async {
   final ext = _extensionFor(bytes, gameId);
   _validateDecodable(bytes);
   await dir.coversBackground.create(recursive: true);
@@ -151,12 +170,23 @@ Future<String> storeBackground(
   final tmp = File(_uniqueTmp(dest.path));
   await tmp.writeAsBytes(bytes, flush: true);
   await tmp.rename(dest.path);
-  for (final other in _originalExtensions) {
-    if (other == ext) continue;
-    final stale = File(p.join(dir.coversBackground.path, '$gameId.$other'));
-    if (await stale.exists()) await stale.delete();
+  if (removePrevious) {
+    await removeOtherBackgrounds(dir, gameId, keepName: name);
   }
   return name;
+}
+
+Future<void> removeOtherBackgrounds(
+  DataDir dir,
+  String gameId, {
+  required String keepName,
+}) async {
+  for (final other in _originalExtensions) {
+    final name = '$gameId.$other';
+    if (name == keepName) continue;
+    final stale = File(p.join(dir.coversBackground.path, name));
+    if (await stale.exists()) await stale.delete();
+  }
 }
 
 void _renderThumbnails(String root, String gameId, Uint8List bytes,

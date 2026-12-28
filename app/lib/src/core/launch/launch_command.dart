@@ -228,7 +228,7 @@ LaunchCommand buildLaunchCommand(
     // game's own launch arguments.
     final extraArgs = overrideExe != null
         ? const <String>[]
-        : splitArgs(game.launch.arguments ?? '');
+        : splitArgs(game.launch.arguments ?? '', windows: host.isWindows);
     final workingDirectory = _parentDir(
       exe,
       p.Context(style: host.isWindows ? p.Style.windows : p.Style.posix),

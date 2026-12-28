@@ -96,19 +96,6 @@ String? _readFile(String path) {
   }
 }
 
-List<String> _listDir(String dir) {
-  try {
-    return [
-      for (final entry in Directory(
-        dir,
-      ).listSync(followLinks: false))
-        entry.path,
-    ];
-  } catch (_) {
-    return const [];
-  }
-}
-
 /// The Steam installs on this computer: the roots whose directory exists,
 /// deduplicated by real path (on Linux `~/.steam/steam` is usually a link
 /// to `~/.local/share/Steam`). Uses `$HOME`, never `~`.
@@ -254,6 +241,20 @@ class SteamLibraryScan {
   final List<InstalledSteamGame> games;
 }
 
+List<String> _listDirStrict(String dir) {
+  final d = Directory(dir);
+  if (!d.existsSync()) {
+    throw FileSystemException('Directory does not exist', dir);
+  }
+  return [for (final entry in d.listSync(followLinks: false)) entry.path];
+}
+
+String? _readVdfStrict(String path) {
+  final f = File(path);
+  if (!f.existsSync()) return null;
+  return f.readAsStringSync();
+}
+
 /// Scans every Steam root and its `libraryfolders.vdf` libraries, reporting
 /// installed games, incomplete manifests (e.g. mid-update) and any library
 /// folders that could not be read (e.g. unmounted drives).
@@ -267,7 +268,7 @@ Future<SteamLibraryScan> scanSteamLibraries(
   List<String> Function(String dir)? listDir,
 }) async {
   final read = readFile ?? _readFile;
-  final list = listDir ?? _listDir;
+  final list = listDir ?? _listDirStrict;
   final exists = dirExists ?? (path) => Directory(path).existsSync();
   final context = _contextFor(platform);
   final roots = await steamRoots(
@@ -286,7 +287,12 @@ Future<SteamLibraryScan> scanSteamLibraries(
   for (final root in roots) {
     final libraries = <String>[root];
     final vdfPath = context.join(root, 'steamapps', 'libraryfolders.vdf');
-    final foldersText = read(vdfPath);
+    String? foldersText;
+    try {
+      foldersText = readFile != null ? readFile(vdfPath) : _readVdfStrict(vdfPath);
+    } catch (_) {
+      unreadableLibraries++;
+    }
     if (foldersText != null) {
       libraries.addAll(parseLibraryFoldersVdf(foldersText));
     }

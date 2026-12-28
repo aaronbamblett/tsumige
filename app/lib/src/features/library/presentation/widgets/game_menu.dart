@@ -29,9 +29,9 @@ const String removeGameConfirmationBody =
 /// Not-installed games stay clickable so Steam can reinstall or the normal
 /// launch error explains what is missing.
 bool canLaunchGameNow(WidgetRef ref, Game game) {
-  final phase = ref.read(runningGamesProvider)[game.id];
+  final phase = ref.watch(runningGamesProvider.select((m) => m[game.id]));
   if (phase != null) return false;
-  final platform = ref.read(hostPlatformProvider);
+  final platform = ref.watch(hostPlatformProvider);
   final mode = effectiveLaunchMode(game, platform);
   if (launchModeUnavailableMessage(mode, platform) != null) return false;
   if (mode == LaunchMode.steam) {
@@ -39,7 +39,7 @@ bool canLaunchGameNow(WidgetRef ref, Game game) {
   }
   final exe = game.launch.executable;
   if (exe == null || exe.isEmpty) return false;
-  if (mode == LaunchMode.proton && ref.read(umuRunPathProvider) == null) {
+  if (mode == LaunchMode.proton && ref.watch(umuRunPathProvider) == null) {
     return false;
   }
   return true;

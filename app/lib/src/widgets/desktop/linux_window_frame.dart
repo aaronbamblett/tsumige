@@ -23,12 +23,14 @@ class LinuxWindowFrame extends StatefulWidget {
 
 class _LinuxWindowFrameState extends State<LinuxWindowFrame> {
   static const _channel = MethodChannel('tsumige/linux_window_frame');
+  static _LinuxWindowFrameState? _activeInstance;
   bool _rounded = true;
   bool _outlined = true;
 
   @override
   void initState() {
     super.initState();
+    _activeInstance = this;
     // GDK reports quick-tiling as well as maximised and fullscreen transitions.
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'stateChanged') {
@@ -52,7 +54,10 @@ class _LinuxWindowFrameState extends State<LinuxWindowFrame> {
 
   @override
   void dispose() {
-    _channel.setMethodCallHandler(null);
+    if (identical(_activeInstance, this)) {
+      _activeInstance = null;
+      _channel.setMethodCallHandler(null);
+    }
     super.dispose();
   }
 

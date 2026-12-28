@@ -192,6 +192,7 @@ class GameRunner {
     String? umuRunPath,
     bool flatpakSteam = false,
     void Function(LaunchPhase phase)? onPhase,
+    void Function()? onSessionRecorded,
   }) async {
     var ended = false;
     void emit(LaunchPhase phase) {
@@ -260,9 +261,14 @@ class GameRunner {
           onError: (_) {},
         ));
         Future<void>? seenWrite;
+        // On Windows, `explorer.exe steam://rungameid/...` routinely exits 1
+        // when handing off to the existing Explorer shell, so never treat a
+        // non-zero launcher exit on Windows as a launch failure.
+        bool steamLauncherFailed() =>
+            !platform.isWindows && launcherExit != null && launcherExit != 0;
         final session = await _steamSession(
           game.launch.steamAppId!,
-          launcherFailed: () => launcherExit != null && launcherExit != 0,
+          launcherFailed: steamLauncherFailed,
           onFirstSeen: (firstSeen) {
             seenWrite = heartbeat?.markSeen(firstSeen);
             emit(LaunchPhase.running);
@@ -270,11 +276,10 @@ class GameRunner {
         );
         await seenWrite;
         final failedCode =
-            session == null && launcherExit != null && launcherExit != 0
-                ? launcherExit!
-                : 0;
+            session == null && steamLauncherFailed() ? launcherExit! : 0;
         if (session != null) {
           await recordSession(store, game.id, session.start, session.seconds);
+          onSessionRecorded?.call();
         }
         // If `steam -applaunch` started the Steam client itself, `logClosed`
         // stays open until the user quits Steam; bound the drain so session
@@ -304,6 +309,7 @@ class GameRunner {
       if (overrideExe == null && !quickFailure) {
         await recordSession(store, game.id, startedAt, seconds);
         recorded = seconds;
+        onSessionRecorded?.call();
       }
       await process.logClosed;
       try {

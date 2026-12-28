@@ -149,12 +149,17 @@ class LaunchActions {
     if (!_busyGameIds.add(game.id)) return;
     try {
       final flatpakSteam = await _useFlatpakSteam(game);
+      var refreshed = false;
       final result = await _ref.read(gameRunnerProvider).launch(
             game,
             _defaults(),
             overrideExe: overrideExe,
             umuRunPath: _ref.read(umuRunPathProvider),
             flatpakSteam: flatpakSteam,
+            onSessionRecorded: () {
+              refreshed = true;
+              _ref.invalidate(libraryProvider);
+            },
             onPhase: (phase) {
               // Read the notifier fresh on every callback: it stays the same
               // live instance now that the provider is keep-alive.
@@ -169,7 +174,7 @@ class LaunchActions {
               }
             },
           );
-      if (result.sessionSeconds != null) {
+      if (result.sessionSeconds != null && !refreshed) {
         _ref.invalidate(libraryProvider);
       }
       if (!context.mounted) return;

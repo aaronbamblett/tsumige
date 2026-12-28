@@ -61,13 +61,32 @@ class GameEditor {
 
   Future<LoadedLibrary?> _currentLoaded() async {
     final current = _ref.read(libraryProvider);
-    if (current.hasValue) return current.value;
+    // In Riverpod 3, an invalidated provider keeps its previous value while
+    // `isLoading` is true; wait for the fresh load so edits never save against
+    // a stale stamp or a dirty in-memory object from an earlier failed save.
+    if (current.hasValue && !current.isLoading && !current.hasError) {
+      return current.value;
+    }
     try {
       return await _ref.read(libraryProvider.future);
     } catch (_) {
       return null;
     }
   }
+
+  /// Runs [action] inside the serialized edit queue with the latest loaded
+  /// library, saving and invalidating `libraryProvider` when [action] returns
+  /// true. Used by multi-game batch updates such as VNDB refreshes.
+  Future<void> applyAndSave(
+    bool Function(LoadedLibrary loaded) apply,
+  ) =>
+      _enqueue(() async {
+        final loaded = await _currentLoaded();
+        if (loaded == null) return;
+        if (!apply(loaded)) return;
+        await _ref.read(libraryRepositoryProvider).save(loaded);
+        _ref.invalidate(libraryProvider);
+      });
 
   Future<bool> update(String gameId, void Function(Game) change,
       {BuildContext? context}) =>

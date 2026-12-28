@@ -125,6 +125,15 @@ Future<void> _copyTree(Directory from, Directory to) async {
     final name = p.basename(entry.path);
     final destPath = p.join(to.path, name);
     if (entry is Link) {
+      final existing = await FileSystemEntity.type(
+        destPath,
+        followLinks: false,
+      );
+      if (existing == FileSystemEntityType.link) {
+        await Link(destPath).delete();
+      } else if (existing == FileSystemEntityType.file) {
+        await File(destPath).delete();
+      }
       await Link(destPath).create(await entry.target());
     } else if (entry is Directory) {
       await _copyTree(entry, Directory(destPath));

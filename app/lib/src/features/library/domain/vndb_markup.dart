@@ -100,6 +100,7 @@ class _Parser {
     int pos,
     String? closer, {
     int depth = 0,
+    Set<String> outerClosers = const {},
   }) {
     final nodes = <MarkupNode>[];
     final text = StringBuffer();
@@ -115,6 +116,10 @@ class _Parser {
         flushText();
         return (nodes, pos + closer.length, true);
       }
+      if (outerClosers.any((outer) => s.startsWith(outer, pos))) {
+        flushText();
+        return (nodes, pos, false);
+      }
       if (s[pos] != '[') {
         text.write(s[pos]);
         pos++;
@@ -129,10 +134,12 @@ class _Parser {
         continue;
       }
       final (kind, arg, length) = open;
+      final nextOuter = closer == null ? outerClosers : {...outerClosers, closer};
       final (children, next, closed) = parseNodes(
         pos + length,
         _closeTag(kind),
         depth: depth + 1,
+        outerClosers: nextOuter,
       );
       if (!closed) {
         // Leave only the unclosed opening tag as literal text, keeping any
@@ -147,7 +154,8 @@ class _Parser {
         for (var i = start; i < children.length; i++) {
           nodes.add(children[i]);
         }
-        return (nodes, next, false);
+        pos = next;
+        continue;
       }
       flushText();
       nodes.add(_nodeFor(kind, arg, children));
@@ -286,6 +294,12 @@ class _VndbMarkupTextState extends State<VndbMarkupText> {
           ]);
         case SpoilerNode(:final children):
           final index = spoilerIndex++;
+          if (hiddenSpoiler) {
+            return TextSpan(children: [
+              for (final child in children)
+                spanFor(child, style, recognizer, hiddenSpoiler: true),
+            ]);
+          }
           if (_revealed.contains(index)) {
             return TextSpan(children: [
               for (final child in children)
@@ -293,7 +307,7 @@ class _VndbMarkupTextState extends State<VndbMarkupText> {
                   child,
                   style,
                   recognizer,
-                  hiddenSpoiler: hiddenSpoiler,
+                  hiddenSpoiler: false,
                 ),
             ]);
           }

@@ -202,6 +202,14 @@ Game? selectedGame(Ref ref) {
   final byId = {for (final game in library.games) game.id: game};
   for (final group in library.groups) {
     if (group.id == id) {
+      // Honour an explicit episode pick even if the current filter hides it;
+      // otherwise prefer the first visible member so hidden members don't leak.
+      final explicit = group.lastPickedId;
+      if (explicit != null &&
+          group.memberIds.contains(explicit) &&
+          byId[explicit] != null) {
+        return byId[explicit];
+      }
       final visible = ref.watch(visibleTilesProvider);
       for (final tile in visible) {
         if (tile is GroupTile && tile.group.id == id && tile.visible.isNotEmpty) {
