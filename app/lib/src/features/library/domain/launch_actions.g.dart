@@ -211,6 +211,59 @@ final class ExePickerProvider
 
 String _$exePickerHash() => r'0453e8968351eb34967291a3eb8a9f3059a9fdd0';
 
+@ProviderFor(flatpakSteamDetector)
+final flatpakSteamDetectorProvider = FlatpakSteamDetectorProvider._();
+
+final class FlatpakSteamDetectorProvider
+    extends
+        $FunctionalProvider<
+          Future<bool> Function(HostPlatform platform),
+          Future<bool> Function(HostPlatform platform),
+          Future<bool> Function(HostPlatform platform)
+        >
+    with $Provider<Future<bool> Function(HostPlatform platform)> {
+  FlatpakSteamDetectorProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'flatpakSteamDetectorProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$flatpakSteamDetectorHash();
+
+  @$internal
+  @override
+  $ProviderElement<Future<bool> Function(HostPlatform platform)> $createElement(
+    $ProviderPointer pointer,
+  ) => $ProviderElement(pointer);
+
+  @override
+  Future<bool> Function(HostPlatform platform) create(Ref ref) {
+    return flatpakSteamDetector(ref);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(
+    Future<bool> Function(HostPlatform platform) value,
+  ) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride:
+          $SyncValueProvider<Future<bool> Function(HostPlatform platform)>(
+            value,
+          ),
+    );
+  }
+}
+
+String _$flatpakSteamDetectorHash() =>
+    r'21cce30cceaaf1118563128f25f72a3f152bff86';
+
 /// Keep-alive: a launch runs for the whole play session, and `_run` reports
 /// its end through this ref. An auto-dispose ref could be dead by then.
 

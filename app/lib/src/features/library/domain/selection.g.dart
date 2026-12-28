@@ -256,4 +256,4 @@ final class SelectedGameProvider
   }
 }
 
-String _$selectedGameHash() => r'c514f35f6f649386fb8e09c8bc70e3ddd24fc94d';
+String _$selectedGameHash() => r'55d4546d342196a78ed6c8f239cfde6f694cd967';

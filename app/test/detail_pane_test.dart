@@ -153,12 +153,16 @@ Finder notesField() => find.byKey(const ValueKey('notes-field'));
 /// polling for the file effect before returning for assertions.
 Future<void> runRealFlow(
     WidgetTester tester, Future<void> Function() flow, bool Function() done) async {
-  await tester.runAsync(() async {
-    await flow();
-    for (var i = 0; i < 200 && !done(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 25));
+  await tester.runAsync(flow);
+  for (var i = 0; i < 200; i++) {
+    await tester.pump();
+    if (done() && find.byType(CircularProgressIndicator).evaluate().isEmpty) {
+      break;
     }
-  });
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 25)),
+    );
+  }
   expect(done(), isTrue);
   await tester.pumpAndSettle();
 }

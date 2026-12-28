@@ -153,6 +153,7 @@ Future<Directory> pumpLaunch(
       coverExistsProvider.overrideWithValue((_) => false),
       gameRunnerProvider.overrideWithValue(runner ?? FakeRunner()),
       umuRunPathProvider.overrideWithValue(umu),
+      flatpakSteamDetectorProvider.overrideWithValue((_) async => false),
       exePickerProvider.overrideWithValue(picker ?? noPick),
       if (platform != null) hostPlatformProvider.overrideWithValue(platform),
     ],

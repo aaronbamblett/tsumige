@@ -75,6 +75,10 @@ class _RepositorySessionStore implements SessionStore {
 @riverpod
 Future<String?> Function(core.Game game) exePicker(Ref ref) => pickExe;
 
+@riverpod
+Future<bool> Function(HostPlatform platform) flatpakSteamDetector(Ref ref) =>
+    hasFlatpakSteam;
+
 Future<String?> pickExe(core.Game game) async {
   String? initialDirectory;
   final exe = game.launch.executable;
@@ -141,7 +145,7 @@ class LaunchActions {
         ? await findOnHostPathAsync('steam')
         : findOnPath('steam', Platform.environment, platform: platform);
     if (hostSteam != null) return false;
-    return hasFlatpakSteam(platform);
+    return _ref.read(flatpakSteamDetectorProvider)(platform);
   }
 
   Future<void> _run(BuildContext context, core.Game game,
