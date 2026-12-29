@@ -17,6 +17,7 @@ import 'src/constants/app_theme.dart';
 import 'src/core/http_overrides.dart';
 import 'src/core/legacy_migration.dart';
 import 'src/features/library/data/library_repository.dart';
+import 'src/features/library/domain/launch_actions.dart';
 import 'src/features/settings/presentation/appearance/widgets/app_theme_selector/app_theme_providers.dart';
 import 'src/features/settings/widgets/app_theme_mode_tile/app_theme_mode_tile.dart';
 import 'src/l10n/generated/app_localizations.dart';
@@ -92,7 +93,7 @@ class _DesktopWindowHostState extends State<_DesktopWindowHost> {
 }
 
 Future<int> playRequestedGame(ProviderContainer container, String gameId) =>
-    Future.value(1);
+    container.read(launchActionsProvider).playById(gameId);
 
 /// App entry. Never loads the library: the root widget does that through
 /// [libraryProvider] so startup always lands on a loading, error, or library

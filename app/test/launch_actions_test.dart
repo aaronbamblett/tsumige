@@ -798,4 +798,69 @@ void main() {
     expect(runner.calls, hasLength(1));
     await tester.pump(const Duration(seconds: 6));
   });
+
+  testWidgets('playById while the exe picker is open starts nothing',
+      (tester) async {
+    final runner = FakeRunner();
+    final picked = Completer<String?>();
+    await pumpLaunch(tester, [protonGame('g1', 'Alpha')],
+        umu: '/usr/bin/umu-run',
+        runner: runner,
+        picker: (_) => picked.future);
+    final container =
+        ProviderScope.containerOf(tester.element(find.byType(TsumigeApp)));
+    for (var i = 0;
+        i < 50 && !container.read(startupRecoveryProvider).hasValue;
+        i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    }
+    await openPane(tester, 'Alpha');
+    await openLaunchTab(tester);
+    await tester.ensureVisible(find.text('Run EXE inside prefix…'));
+    await tester.tap(find.text('Run EXE inside prefix…'));
+    await tester.pump();
+    await tester.pump();
+    final code = await tester.runAsync(
+        () => container.read(launchActionsProvider).playById('g1'));
+    expect(code, 1);
+    expect(runner.calls, isEmpty);
+    picked.complete(null);
+    await tester.pump();
+    await tester.pump();
+    expect(runner.calls, isEmpty);
+  });
+
+  testWidgets('playById while a run-exe-in-prefix run is active starts nothing',
+      (tester) async {
+    final runner = FakeRunner()..gate = Completer<void>();
+    await pumpLaunch(tester, [protonGame('g1', 'Alpha')],
+        umu: '/usr/bin/umu-run', runner: runner, picker: pickPatch);
+    final container =
+        ProviderScope.containerOf(tester.element(find.byType(TsumigeApp)));
+    for (var i = 0;
+        i < 50 && !container.read(startupRecoveryProvider).hasValue;
+        i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    }
+    await openPane(tester, 'Alpha');
+    await openLaunchTab(tester);
+    await tester.ensureVisible(find.text('Run EXE inside prefix…'));
+    await tester.tap(find.text('Run EXE inside prefix…'));
+    await tester.pump();
+    await tester.pump();
+    expect(runner.calls, hasLength(1));
+    expect(runner.calls.single.overrideExe, '/games/g/patch.exe');
+    final code = await tester.runAsync(
+        () => container.read(launchActionsProvider).playById('g1'));
+    expect(code, 1);
+    expect(runner.calls, hasLength(1));
+    runner.gate!.complete();
+    await tester.pump();
+    await tester.pump();
+    expect(runner.calls, hasLength(1));
+  });
 }
