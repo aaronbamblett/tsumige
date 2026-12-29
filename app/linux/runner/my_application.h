@@ -18,4 +18,8 @@ G_DECLARE_FINAL_TYPE(MyApplication,
  */
 MyApplication* my_application_new();
 
+gboolean my_application_has_exit_status(MyApplication* application);
+
+int my_application_get_exit_status(MyApplication* application);
+
 #endif  // FLUTTER_MY_APPLICATION_H_

@@ -1,0 +1,171 @@
+// Copyright (c) 2026 Aaron Bamblett
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:tsumige/src/utils/desktop/app_instance.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  const channel = appInstanceChannel;
+  const codec = StandardMethodCodec();
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+  Future<Object?> invokeFromNative(String method, [Object? arguments]) async {
+    final encoded = codec.encodeMethodCall(MethodCall(method, arguments));
+    final completer = Completer<ByteData?>();
+    await messenger.handlePlatformMessage(
+      channel.name,
+      encoded,
+      completer.complete,
+    );
+    final response = await completer.future;
+    if (response == null) return null;
+    return codec.decodeEnvelope(response);
+  }
+
+  tearDown(() {
+    messenger.setMockMethodCallHandler(channel, null);
+  });
+
+  test('ready handshake returns showWindow flag from native', () async {
+    final readyCalls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      readyCalls.add(call.method);
+      return <String, Object?>{'showWindow': false};
+    });
+
+    final instance = AppInstance(
+      onPlay: (_) async => 0,
+      onShowWindow: () async {},
+    );
+    addTearDown(instance.dispose);
+
+    final showWindow = await instance.init();
+
+    expect(readyCalls, ['ready']);
+    expect(showWindow, isFalse);
+  });
+
+  test('ready handshake defaults to showing window when native omits or fails',
+      () async {
+    messenger.setMockMethodCallHandler(channel, (_) async => null);
+    final instance1 = AppInstance(
+      onPlay: (_) async => 0,
+      onShowWindow: () async {},
+    );
+    addTearDown(instance1.dispose);
+    expect(await instance1.init(), isTrue);
+
+    messenger.setMockMethodCallHandler(channel, null);
+    final instance2 = AppInstance(
+      onPlay: (_) async => 0,
+      onShowWindow: () async {},
+    );
+    addTearDown(instance2.dispose);
+    expect(await instance2.init(), isTrue);
+  });
+
+  test('play maps exit codes and tracks concurrent pending plays', () async {
+    messenger.setMockMethodCallHandler(
+      channel,
+      (_) async => <String, Object?>{'showWindow': false},
+    );
+    final completers = <String, Completer<int>>{
+      'game-a': Completer<int>(),
+      'game-b': Completer<int>(),
+    };
+    final instance = AppInstance(
+      onPlay: (gameId) => completers[gameId]!.future,
+      onShowWindow: () async {},
+    );
+    addTearDown(instance.dispose);
+    await instance.init();
+
+    expect(instance.hasPendingPlay, isFalse);
+
+    final futureA = invokeFromNative('play', {'gameId': 'game-a'});
+    final futureB = invokeFromNative('play', {'gameId': 'game-b'});
+    await Future<void>.delayed(Duration.zero);
+
+    expect(instance.hasPendingPlay, isTrue);
+    expect(instance.pendingPlayCount, 2);
+
+    completers['game-a']!.complete(3);
+    expect(await futureA, 3);
+    expect(instance.hasPendingPlay, isTrue);
+    expect(instance.pendingPlayCount, 1);
+
+    completers['game-b']!.complete(0);
+    expect(await futureB, 0);
+    expect(instance.hasPendingPlay, isFalse);
+    expect(instance.pendingPlayCount, 0);
+  });
+
+  test('play error becomes exit code 1 and clears pending state', () async {
+    messenger.setMockMethodCallHandler(
+      channel,
+      (_) async => <String, Object?>{'showWindow': false},
+    );
+    final instance = AppInstance(
+      onPlay: (_) async => throw StateError('boom'),
+      onShowWindow: () async {},
+    );
+    addTearDown(instance.dispose);
+    await instance.init();
+
+    final result = await invokeFromNative('play', {'gameId': 'bad'});
+
+    expect(result, 1);
+    expect(instance.hasPendingPlay, isFalse);
+    expect(instance.pendingPlayCount, 0);
+  });
+
+  test('play with missing or empty gameId returns 1 without calling handler',
+      () async {
+    messenger.setMockMethodCallHandler(
+      channel,
+      (_) async => <String, Object?>{'showWindow': false},
+    );
+    var called = false;
+    final instance = AppInstance(
+      onPlay: (_) async {
+        called = true;
+        return 0;
+      },
+      onShowWindow: () async {},
+    );
+    addTearDown(instance.dispose);
+    await instance.init();
+
+    expect(await invokeFromNative('play', {'gameId': ''}), 1);
+    expect(await invokeFromNative('play', null), 1);
+    expect(called, isFalse);
+  });
+
+  test('showWindow invokes callback', () async {
+    messenger.setMockMethodCallHandler(
+      channel,
+      (_) async => <String, Object?>{'showWindow': false},
+    );
+    var shown = 0;
+    final instance = AppInstance(
+      onPlay: (_) async => 0,
+      onShowWindow: () async {
+        shown++;
+      },
+    );
+    addTearDown(instance.dispose);
+    await instance.init();
+
+    await invokeFromNative('showWindow');
+    expect(shown, 1);
+  });
+}

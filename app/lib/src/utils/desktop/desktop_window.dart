@@ -34,7 +34,11 @@ Future<void> setMinimumWindowSize({MinimumSizeSetter? setter}) =>
 /// Initialise the desktop window: hide the OS title bar, restore the
 /// saved size/maximized state, and show only once Flutter is ready (no white
 /// flash). Position is never saved or restored. No-op on web/mobile.
-Future<void> initDesktopWindow(SharedPreferences prefs) async {
+Future<void> initDesktopWindow(
+  SharedPreferences prefs, {
+  bool showOnStartup = true,
+  bool Function()? shouldHideOnClose,
+}) async {
   if (!isDesktopPlatform) return;
 
   await windowManager.ensureInitialized();
@@ -80,12 +84,27 @@ Future<void> initDesktopWindow(SharedPreferences prefs) async {
     }
     await windowManager.setPreventClose(true);
     await initDesktopFullscreen();
-    attachWindowGeometryListener(prefs);
-    // Show after Flutter's first frame, not here — the rest of startup still
-    // runs before runApp, and showing early flashes a blank window.
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      await windowManager.show();
-      await windowManager.focus();
-    });
+    attachWindowGeometryListener(prefs, shouldHideOnClose: shouldHideOnClose);
+    if (showOnStartup) {
+      // Show after Flutter's first frame, not here — the rest of startup still
+      // runs before runApp, and showing early flashes a blank window.
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        await windowManager.show();
+        await windowManager.focus();
+      });
+    }
   });
+}
+
+Future<void> showDesktopWindow() async {
+  if (!isDesktopPlatform) return;
+  await windowManager.show();
+  await windowManager.focus();
+}
+
+Future<void> ensureDesktopWindowVisible() async {
+  if (!isDesktopPlatform) return;
+  if (!(await windowManager.isVisible())) {
+    await showDesktopWindow();
+  }
 }

@@ -19,12 +19,14 @@ void main() {
   var throwOnIsMaximized = false;
   var minimized = false;
   var fullScreen = false;
+  var visible = true;
 
   setUp(() {
     calls.clear();
     throwOnIsMaximized = false;
     minimized = false;
     fullScreen = false;
+    visible = true;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
           calls.add(call.method);
@@ -33,6 +35,11 @@ void main() {
               return minimized;
             case 'isFullScreen':
               return fullScreen;
+            case 'isVisible':
+              return visible;
+            case 'hide':
+              visible = false;
+              return true;
             case 'isMaximized':
               if (throwOnIsMaximized) {
                 throw PlatformException(code: 'unavailable');
@@ -136,5 +143,50 @@ void main() {
     await listener2.onWindowClose();
     expect(loadWindowGeometry(prefs).size, const Size(1200, 900));
     expect(loadWindowGeometry(prefs).maximized, isTrue);
+  });
+
+  test('close hides instead of destroying when a play is pending', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    var pending = true;
+    final listener = WindowGeometryListener(
+      prefs,
+      shouldHideOnClose: () => pending,
+    );
+
+    await listener.onWindowClose();
+
+    expect(
+      calls,
+      ['isMinimized', 'isFullScreen', 'isMaximized', 'getBounds', 'hide'],
+    );
+    expect(loadWindowGeometry(prefs).size, const Size(800, 600));
+
+    // Once the play ends and the window is reopened, a later close destroys.
+    pending = false;
+    visible = true;
+    calls.clear();
+    await listener.onWindowClose();
+
+    expect(
+      calls,
+      ['isMinimized', 'isFullScreen', 'isMaximized', 'getBounds', 'destroy'],
+    );
+  });
+
+  test('close quits when no play is pending', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final listener = WindowGeometryListener(
+      prefs,
+      shouldHideOnClose: () => false,
+    );
+
+    await listener.onWindowClose();
+
+    expect(
+      calls,
+      ['isMinimized', 'isFullScreen', 'isMaximized', 'getBounds', 'destroy'],
+    );
   });
 }

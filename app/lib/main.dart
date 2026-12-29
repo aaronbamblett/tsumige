@@ -22,6 +22,7 @@ import 'src/features/settings/widgets/app_theme_mode_tile/app_theme_mode_tile.da
 import 'src/l10n/generated/app_localizations.dart';
 import 'src/routes/router.dart';
 import 'src/utils/app_scroll_behavior.dart';
+import 'src/utils/desktop/app_instance.dart';
 import 'src/utils/desktop/desktop_fullscreen.dart';
 import 'src/utils/desktop/desktop_window.dart';
 import 'src/utils/font_licenses.dart';
@@ -90,6 +91,9 @@ class _DesktopWindowHostState extends State<_DesktopWindowHost> {
   }
 }
 
+Future<int> playRequestedGame(ProviderContainer container, String gameId) =>
+    Future.value(1);
+
 /// App entry. Never loads the library: the root widget does that through
 /// [libraryProvider] so startup always lands on a loading, error, or library
 /// screen instead of failing before the first frame.
@@ -118,14 +122,40 @@ Future<void> main() async {
       debugPrint('Legacy prefix migration failed: $e');
     }
   }
-  await initDesktopWindow(prefs);
+  final container = ProviderContainer(
+    overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+  );
+  var showWindowOnStartup = true;
+  final appReadyToShow = Completer<void>();
+  AppInstance? appInstance;
+  if (Platform.isLinux) {
+    appInstance = AppInstance(
+      onPlay: (gameId) => playRequestedGame(container, gameId),
+      onShowWindow: () async {
+        await appReadyToShow.future;
+        await showDesktopWindow();
+      },
+    );
+    showWindowOnStartup = await appInstance.init();
+  }
+  await initDesktopWindow(
+    prefs,
+    showOnStartup: showWindowOnStartup,
+    shouldHideOnClose: appInstance == null
+        ? null
+        : () => appInstance!.hasPendingPlay,
+  );
   registerFontLicenses();
   runApp(
-    ProviderScope(
-      overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+    UncontrolledProviderScope(
+      container: container,
       child: const TsumigeApp(),
     ),
   );
+  appReadyToShow.complete();
+  if (Platform.isLinux && showWindowOnStartup) {
+    await ensureDesktopWindowVisible();
+  }
 }
 
 class TsumigeApp extends ConsumerWidget {

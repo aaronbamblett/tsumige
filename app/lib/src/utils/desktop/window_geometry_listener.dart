@@ -18,8 +18,9 @@ import 'window_geometry_store.dart';
 /// Debounced because `onWindowResize` fires continuously on Linux (there is no
 /// end-of-resize `onWindowResized` there).
 class WindowGeometryListener with WindowListener {
-  WindowGeometryListener(this._prefs);
+  WindowGeometryListener(this._prefs, {this.shouldHideOnClose});
   final SharedPreferences _prefs;
+  final bool Function()? shouldHideOnClose;
   Timer? _debounce;
   bool _persisting = false;
   Future<void>? _inFlight;
@@ -85,9 +86,22 @@ class WindowGeometryListener with WindowListener {
       ]).timeout(const Duration(seconds: 2));
     } catch (_) {
       // Best-effort save; shutdown proceeds regardless.
-    } finally {
-      await windowManager.destroy();
     }
+    if (shouldHideOnClose?.call() ?? false) {
+      var destroyed = false;
+      try {
+        await windowManager.hide();
+        if (!(shouldHideOnClose?.call() ?? false) &&
+            !(await windowManager.isVisible())) {
+          destroyed = true;
+          await windowManager.destroy();
+        }
+      } finally {
+        if (!destroyed) _closing = false;
+      }
+      return;
+    }
+    await windowManager.destroy();
   }
 
   Future<void> _flush() async {
@@ -103,6 +117,11 @@ class WindowGeometryListener with WindowListener {
   }
 }
 
-void attachWindowGeometryListener(SharedPreferences prefs) {
-  windowManager.addListener(WindowGeometryListener(prefs));
+void attachWindowGeometryListener(
+  SharedPreferences prefs, {
+  bool Function()? shouldHideOnClose,
+}) {
+  windowManager.addListener(
+    WindowGeometryListener(prefs, shouldHideOnClose: shouldHideOnClose),
+  );
 }
