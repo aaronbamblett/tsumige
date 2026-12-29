@@ -593,6 +593,114 @@ void main() {
     expect(await latestFile().readAsString(), 'steam says hi\n');
     expect(phases, [LaunchPhase.starting, LaunchPhase.ended]);
   });
+
+  test('IoProcessStarter drains closed pipes right away without 5 s lag',
+      () async {
+    final starter = IoProcessStarter(
+      hostEnv: Platform.environment,
+      platform: const HostPlatform(HostOs.linux),
+    );
+    final log = File(p.join(temp.path, 'logs', 'fast.log'));
+    final started = await starter.start(
+      const LaunchCommand(
+        executable: '/bin/sh',
+        args: ['-c', 'echo fast-out; echo fast-err >&2'],
+        env: {},
+      ),
+      log,
+    );
+    final code = await started.exitCode;
+    final sw = Stopwatch()..start();
+    await started.logClosed;
+    sw.stop();
+
+    expect(code, 0);
+    expect(sw.elapsedMilliseconds, lessThan(1000));
+    final text = await log.readAsString();
+    expect(text, contains('fast-out'));
+    expect(text, contains('fast-err'));
+  }, onPlatform: const {'windows': Skip('POSIX /bin/sh test')});
+
+  test('IoProcessStarter still caps log drain when a child holds pipes open',
+      () async {
+    final starter = IoProcessStarter(
+      hostEnv: Platform.environment,
+      platform: const HostPlatform(HostOs.linux),
+      logDrainTimeout: const Duration(milliseconds: 200),
+    );
+    final log = File(p.join(temp.path, 'logs', 'held.log'));
+    final started = await starter.start(
+      const LaunchCommand(
+        executable: '/bin/sh',
+        args: ['-c', '(sleep 2) & echo parent-out; exit 0'],
+        env: {},
+      ),
+      log,
+    );
+    final code = await started.exitCode;
+    final sw = Stopwatch()..start();
+    await started.logClosed;
+    sw.stop();
+
+    expect(code, 0);
+    expect(sw.elapsedMilliseconds, greaterThanOrEqualTo(150));
+    expect(sw.elapsedMilliseconds, lessThan(1500));
+    expect(await log.readAsString(), contains('parent-out'));
+  }, onPlatform: const {'windows': Skip('POSIX /bin/sh test')});
+
+  test(
+      'marker is deleted as soon as session is saved, before drain, and late '
+      'heartbeats or flushes do not recreate it', () async {
+    final sessionSaved = Completer<void>();
+    final drainGate = Completer<void>();
+    final exit = Completer<int>();
+    final store = FakeStore(
+      LoadedLibrary(library: Library(games: [nativeGame()])),
+      onSave: () {
+        if (!sessionSaved.isCompleted) sessionSaved.complete();
+      },
+    );
+    final gameRunner = GameRunner(
+      dir: dir,
+      store: store,
+      starter: FakeStarter((command, log) async => FakeStartedProcess(
+            pid: 7,
+            exitCode: exit.future,
+            logClosed: drainGate.future,
+          )),
+      processTable: FakeTable(() => false),
+      hostEnv: const {},
+      clock: () => now,
+      heartbeatInterval: const Duration(milliseconds: 15),
+    );
+
+    final launchFuture = gameRunner.launch(nativeGame(), defaults);
+    for (var i = 0; i < 200 && !markerFile().existsSync(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(markerFile().existsSync(), isTrue);
+
+    now = now.add(const Duration(seconds: 45));
+    exit.complete(0);
+    await sessionSaved.future;
+    // Allow clearMarker() right after recordSession() to finish while
+    // logClosed (drainGate) is still blocked.
+    for (var i = 0; i < 100 && markerFile().existsSync(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(drainGate.isCompleted, isFalse);
+    expect(markerFile().existsSync(), isFalse);
+
+    await flushActiveRunningMarkers();
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(markerFile().existsSync(), isFalse);
+
+    drainGate.complete();
+    final result = await launchFuture;
+    expect(result.sessionSeconds, 45);
+    expect(store.current.library.games.single.playSessions, hasLength(1));
+    expect(markerFile().existsSync(), isFalse);
+  });
 }
 
 Future<(DateTime, DateTime)> logStartedAndSeen(File marker) async {

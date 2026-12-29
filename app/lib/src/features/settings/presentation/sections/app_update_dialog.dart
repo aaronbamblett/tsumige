@@ -16,7 +16,19 @@ import 'package:window_manager/window_manager.dart';
 
 import '../../../../constants/app_distribution.dart';
 import '../../../../core/app_update.dart';
+import '../../../../utils/desktop/app_instance.dart';
+import '../../../library/domain/running_games.dart';
 import 'about_section.dart';
+
+/// Looks up a previously downloaded, verified update file. Overridable in tests.
+final pendingAppUpdateFinderProvider = Provider<
+    Future<File?> Function({
+      required String version,
+      required AppUpdateAsset asset,
+    })>(
+  (ref) => ({required version, required asset}) =>
+      verifiedPendingUpdate(version: version, asset: asset),
+);
 
 Future<void> showAppUpdateDialog({
   required BuildContext context,
@@ -80,7 +92,7 @@ class _AppUpdateDialogState extends ConsumerState<_AppUpdateDialog> {
       return;
     }
     if (!gate || !mounted) return;
-    final file = await verifiedPendingUpdate(
+    final file = await ref.read(pendingAppUpdateFinderProvider)(
       version: widget.update.version.toString(),
       asset: asset!,
     );
@@ -135,8 +147,16 @@ class _AppUpdateDialogState extends ConsumerState<_AppUpdateDialog> {
     }
   }
 
+  bool get _hasBlockingActivity =>
+      ref.read(runningGamesProvider).isNotEmpty ||
+      ref.read(pendingPlayCountProvider) > 0;
+
   Future<void> _install() async {
     if (_installing) return;
+    if (_hasBlockingActivity) {
+      if (mounted) setState(() {});
+      return;
+    }
     final file = _file;
     if (file == null) return;
     final isWindows = !kIsWeb && Platform.isWindows;
@@ -195,6 +215,9 @@ class _AppUpdateDialogState extends ConsumerState<_AppUpdateDialog> {
   @override
   Widget build(BuildContext context) {
     final staged = _staged;
+    final blockedByPlay =
+        ref.watch(runningGamesProvider).isNotEmpty ||
+        ref.watch(pendingPlayCountProvider) > 0;
     final busy =
         staged &&
         (_stage == _SelfUpdateStage.downloading ||
@@ -225,6 +248,11 @@ class _AppUpdateDialogState extends ConsumerState<_AppUpdateDialog> {
                 child: Text(
                   'Could not download or install the update. You can retry or download it from GitHub.',
                 ),
+              ),
+            if (staged && _stage == _SelfUpdateStage.install && blockedByPlay)
+              const Padding(
+                padding: EdgeInsets.only(top: 8),
+                child: Text('Close the running game before updating.'),
               ),
             if (widget.onSkipChanged != null)
               CheckboxListTile(

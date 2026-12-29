@@ -168,4 +168,42 @@ void main() {
     await invokeFromNative('showWindow');
     expect(shown, 1);
   });
+
+  test('onPendingChanged reports count transitions and printError forwards log',
+      () async {
+    final printed = <Map<Object?, Object?>>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'ready') {
+        return <String, Object?>{'showWindow': false};
+      }
+      if (call.method == 'printError') {
+        printed.add(Map<Object?, Object?>.from(call.arguments as Map));
+        return null;
+      }
+      return null;
+    });
+
+    final counts = <int>[];
+    final instance = AppInstance(
+      onPlayWithLog: (gameId, log) async {
+        log('tsumige: no game with id $gameId');
+        return 3;
+      },
+      onShowWindow: () async {},
+      onPendingChanged: counts.add,
+    );
+    addTearDown(instance.dispose);
+    await instance.init();
+
+    final rc = await invokeFromNative('play', {
+      'gameId': 'missing-id',
+      'requestId': 42,
+    });
+
+    expect(rc, 3);
+    expect(counts, [1, 0]);
+    expect(printed, [
+      {'requestId': 42, 'message': 'tsumige: no game with id missing-id'},
+    ]);
+  });
 }

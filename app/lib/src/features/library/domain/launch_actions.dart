@@ -165,17 +165,22 @@ class LaunchActions {
   /// Launches without any UI. Returns 0 when the game ran and ended, 1 when
   /// the launch failed or was refused as busy, and 3 when the game or the
   /// library is unavailable. Never throws.
-  Future<int> playById(String gameId) async {
+  Future<int> playById(
+    String gameId, {
+    void Function(String message)? log,
+  }) async {
+    final void Function(String) writeErr =
+        log ?? (message) => stderr.writeln(message);
     try {
       await _ref.read(startupRecoveryProvider.future);
     } catch (e) {
-      stderr.writeln('tsumige: startup recovery failed: $e');
+      writeErr('tsumige: startup recovery failed: $e');
     }
     final core.LoadedLibrary loaded;
     try {
       loaded = await _ref.read(libraryProvider.future);
     } catch (e) {
-      stderr.writeln('tsumige: could not load the library: $e');
+      writeErr('tsumige: could not load the library: $e');
       return 3;
     }
     core.Game? game;
@@ -183,27 +188,27 @@ class LaunchActions {
       if (candidate.id == gameId) game = candidate;
     }
     if (game == null) {
-      stderr.writeln('tsumige: no game with id $gameId');
+      writeErr('tsumige: no game with id $gameId');
       return 3;
     }
     final target = game;
     final existing = _runs[target.id];
     if (_pickerGameIds.contains(target.id) ||
         (existing != null && existing.fromPrefix)) {
-      return _busy(target);
+      return _busy(target, writeErr);
     }
     final run = existing ?? _start(target);
-    if (run == null) return _busy(target);
+    if (run == null) return _busy(target, writeErr);
     final outcome = await run.outcome;
     final result = outcome.result;
     if (result == null) {
       final error = outcome.error;
       final reason = error is LaunchConfigError ? error.message : '$error';
-      stderr.writeln('tsumige: could not launch ${target.title}: $reason');
+      writeErr('tsumige: could not launch ${target.title}: $reason');
       return 1;
     }
     if (result.quickFailure) {
-      stderr.writeln(
+      writeErr(
         'tsumige: ${target.title} exited right away. '
         'Log: ${result.logFile.path}',
       );
@@ -212,8 +217,8 @@ class LaunchActions {
     return 0;
   }
 
-  int _busy(core.Game game) {
-    stderr.writeln('tsumige: ${game.title} is busy');
+  int _busy(core.Game game, void Function(String message) writeErr) {
+    writeErr('tsumige: ${game.title} is busy');
     return 1;
   }
 

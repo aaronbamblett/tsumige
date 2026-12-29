@@ -189,4 +189,61 @@ void main() {
       ['isMinimized', 'isFullScreen', 'isMaximized', 'getBounds', 'destroy'],
     );
   });
+
+  test('new play arriving during isVisible after hide prevents destroy',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    var pending = true;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          calls.add(call.method);
+          switch (call.method) {
+            case 'isMinimized':
+              return false;
+            case 'isFullScreen':
+              return false;
+            case 'isMaximized':
+              return false;
+            case 'getBounds':
+              return <String, double>{
+                'x': 0.0,
+                'y': 0.0,
+                'width': 800.0,
+                'height': 600.0,
+              };
+            case 'hide':
+              // Simulate the first play finishing during hide, then a second
+              // play arriving while isVisible() is awaiting.
+              pending = false;
+              visible = false;
+              return true;
+            case 'isVisible':
+              pending = true;
+              return visible;
+            default:
+              return null;
+          }
+        });
+
+    final listener = WindowGeometryListener(
+      prefs,
+      shouldHideOnClose: () => pending,
+    );
+
+    await listener.onWindowClose();
+
+    expect(
+      calls,
+      [
+        'isMinimized',
+        'isFullScreen',
+        'isMaximized',
+        'getBounds',
+        'hide',
+        'isVisible',
+      ],
+    );
+    expect(calls, isNot(contains('destroy')));
+  });
 }

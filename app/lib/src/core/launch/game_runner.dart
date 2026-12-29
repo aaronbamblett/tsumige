@@ -49,13 +49,17 @@ class _IoStartedProcess implements StartedProcess {
 }
 
 class IoProcessStarter implements ProcessStarter {
-  IoProcessStarter({Map<String, String>? hostEnv, HostPlatform? platform})
-      : hostEnv = hostEnv ?? Platform.environment,
+  IoProcessStarter({
+    Map<String, String>? hostEnv,
+    HostPlatform? platform,
+    this.logDrainTimeout = const Duration(seconds: 5),
+  })  : hostEnv = hostEnv ?? Platform.environment,
         platform = platform ??
             HostPlatform.fromEnvironment(hostEnv ?? Platform.environment);
 
   final Map<String, String> hostEnv;
   final HostPlatform platform;
+  final Duration logDrainTimeout;
 
   @override
   Future<StartedProcess> start(LaunchCommand command, File log) async {
@@ -79,23 +83,36 @@ class IoProcessStarter implements ProcessStarter {
       } catch (_) {}
       rethrow;
     }
-    final stdoutSub =
-        process.stdout.listen(sink.add, onError: (_) {}, cancelOnError: false);
-    final stderrSub =
-        process.stderr.listen(sink.add, onError: (_) {}, cancelOnError: false);
-    // `exitCode` fires at OS exit. Draining starts only after that: Wine
-    // and Proton children can inherit the pipes and hold them open long
-    // after the game quits, so the drain waits at most 5 s past exit, then
-    // cancels the subscriptions and closes the sink.
+    final stdoutDone = Completer<void>();
+    final stderrDone = Completer<void>();
+    final stdoutSub = process.stdout.listen(
+      sink.add,
+      onError: (_) {},
+      onDone: () {
+        if (!stdoutDone.isCompleted) stdoutDone.complete();
+      },
+      cancelOnError: false,
+    );
+    final stderrSub = process.stderr.listen(
+      sink.add,
+      onError: (_) {},
+      onDone: () {
+        if (!stderrDone.isCompleted) stderrDone.complete();
+      },
+      cancelOnError: false,
+    );
+    // Track pipe close from the start so a fast close before `exitCode` isn't
+    // missed; still cap the post-exit drain for Wine/Proton children that hold
+    // inherited pipes open.
     final logClosed = () async {
       try {
         await process.exitCode;
       } catch (_) {}
       try {
         await Future.wait<void>([
-          stdoutSub.asFuture<void>(),
-          stderrSub.asFuture<void>(),
-        ]).timeout(const Duration(seconds: 5));
+          stdoutDone.future,
+          stderrDone.future,
+        ]).timeout(logDrainTimeout);
       } catch (_) {
         // Timeout or stream error — cancel both below before closing sink.
       } finally {
@@ -215,6 +232,17 @@ class GameRunner {
     final logFile = newLaunchLog(dir, game, startedAt);
     _RunningHeartbeat? heartbeat;
     var wroteMarker = false;
+    var markerCleared = false;
+    Future<void> clearMarker() async {
+      if (markerCleared) return;
+      markerCleared = true;
+      await heartbeat?.stop();
+      if (wroteMarker) {
+        try {
+          await deleteRunningMarker(dir, game.id);
+        } catch (_) {}
+      }
+    }
     try {
       emit(LaunchPhase.starting);
       final process = await starter.start(command, logFile);
@@ -281,9 +309,10 @@ class GameRunner {
           await recordSession(store, game.id, session.start, session.seconds);
           onSessionRecorded?.call();
         }
+        await clearMarker();
         // If `steam -applaunch` started the Steam client itself, `logClosed`
         // stays open until the user quits Steam; bound the drain so session
-        // teardown and marker cleanup never hang.
+        // teardown never hangs.
         try {
           await process.logClosed.timeout(const Duration(seconds: 2));
         } catch (_) {}
@@ -311,6 +340,7 @@ class GameRunner {
         recorded = seconds;
         onSessionRecorded?.call();
       }
+      await clearMarker();
       await process.logClosed;
       try {
         await updateLatestLog(dir, logFile);
@@ -323,12 +353,7 @@ class GameRunner {
       );
     } finally {
       emit(LaunchPhase.ended);
-      await heartbeat?.stop();
-      if (wroteMarker) {
-        try {
-          await deleteRunningMarker(dir, game.id);
-        } catch (_) {}
-      }
+      await clearMarker();
     }
   }
 
@@ -407,7 +432,7 @@ class _RunningHeartbeat {
   final DateTime Function() clock;
   final Duration interval;
   late final Timer _timer;
-  var _inFlight = 0;
+  var _stopped = false;
   var _chain = Future<void>.value();
 
   Future<void> markSeen(DateTime at) {
@@ -421,23 +446,21 @@ class _RunningHeartbeat {
   Future<void> _tick() => _write(startedAt, seen, clock());
 
   Future<void> _write(DateTime started, bool wasSeen, DateTime lastSeen) {
-    _inFlight++;
+    if (_stopped) return Future<void>.value();
     _chain = _chain.then((_) async {
+      if (_stopped) return;
       try {
         await writeRunningMarker(dir, gameId, started, lastSeen,
             seen: wasSeen);
       } catch (_) {}
-    }).whenComplete(() {
-      _inFlight--;
     });
     return _chain;
   }
 
   Future<void> stop() async {
+    _stopped = true;
     _activeHeartbeats.remove(this);
     _timer.cancel();
-    while (_inFlight > 0) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await _chain;
   }
 }

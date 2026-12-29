@@ -73,6 +73,10 @@ class WindowGeometryListener with WindowListener {
   void onWindowMaximize() => _scheduleSave();
   @override
   void onWindowUnmaximize() => _scheduleSave();
+  @override
+  void onWindowEvent(String eventName) {
+    if (eventName == 'show') _closing = false;
+  }
 
   @override
   Future<void> onWindowClose() async {
@@ -91,10 +95,12 @@ class WindowGeometryListener with WindowListener {
       var destroyed = false;
       try {
         await windowManager.hide();
-        if (!(shouldHideOnClose?.call() ?? false) &&
-            !(await windowManager.isVisible())) {
-          destroyed = true;
-          await windowManager.destroy();
+        if (!(shouldHideOnClose?.call() ?? false)) {
+          final visible = await windowManager.isVisible();
+          if (!visible && !(shouldHideOnClose?.call() ?? false)) {
+            destroyed = true;
+            await windowManager.destroy();
+          }
         }
       } finally {
         if (!destroyed) _closing = false;

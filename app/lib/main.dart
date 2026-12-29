@@ -92,8 +92,12 @@ class _DesktopWindowHostState extends State<_DesktopWindowHost> {
   }
 }
 
-Future<int> playRequestedGame(ProviderContainer container, String gameId) =>
-    container.read(launchActionsProvider).playById(gameId);
+Future<int> playRequestedGame(
+  ProviderContainer container,
+  String gameId, {
+  void Function(String message)? log,
+}) =>
+    container.read(launchActionsProvider).playById(gameId, log: log);
 
 /// App entry. Never loads the library: the root widget does that through
 /// [libraryProvider] so startup always lands on a loading, error, or library
@@ -131,11 +135,14 @@ Future<void> main() async {
   AppInstance? appInstance;
   if (Platform.isLinux) {
     appInstance = AppInstance(
-      onPlay: (gameId) => playRequestedGame(container, gameId),
+      onPlayWithLog: (gameId, log) =>
+          playRequestedGame(container, gameId, log: log),
       onShowWindow: () async {
         await appReadyToShow.future;
         await showDesktopWindow();
       },
+      onPendingChanged: (count) =>
+          container.read(pendingPlayCountProvider.notifier).setCount(count),
     );
     showWindowOnStartup = await appInstance.init();
   }

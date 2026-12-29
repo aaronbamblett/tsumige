@@ -98,6 +98,7 @@ Future<void> initDesktopWindow(
 
 Future<void> showDesktopWindow() async {
   if (!isDesktopPlatform) return;
+  await windowManager.setPreventClose(true);
   await windowManager.show();
   await windowManager.focus();
 }

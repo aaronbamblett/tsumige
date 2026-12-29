@@ -5,24 +5,50 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 typedef PlayGameHandler = Future<int> Function(String gameId);
+typedef PlayGameWithLogHandler = Future<int> Function(
+  String gameId,
+  void Function(String message) log,
+);
 typedef ShowWindowHandler = Future<void> Function();
 
 const MethodChannel appInstanceChannel = MethodChannel('tsumige/app_instance');
 
+class PendingPlayCountNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void setCount(int count) {
+    state = count < 0 ? 0 : count;
+  }
+}
+
+final pendingPlayCountProvider =
+    NotifierProvider<PendingPlayCountNotifier, int>(
+  PendingPlayCountNotifier.new,
+);
+
 class AppInstance {
   AppInstance({
-    required this._onPlay,
+    PlayGameHandler? onPlay,
+    PlayGameWithLogHandler? onPlayWithLog,
     required this._onShowWindow,
     this._channel = appInstanceChannel,
-  });
+    this.onPendingChanged,
+  })  : assert(onPlay != null || onPlayWithLog != null),
+        _onPlay = onPlay,
+        _onPlayWithLog = onPlayWithLog;
 
-  final PlayGameHandler _onPlay;
+  final PlayGameHandler? _onPlay;
+  final PlayGameWithLogHandler? _onPlayWithLog;
   final ShowWindowHandler _onShowWindow;
   final MethodChannel _channel;
+  final void Function(int count)? onPendingChanged;
 
   int _pendingPlayCount = 0;
 
@@ -63,13 +89,35 @@ class AppInstance {
     final gameId = rawId is String ? rawId : '';
     if (gameId.isEmpty) return 1;
 
+    final rawRequestId = map?['requestId'];
+    final requestId = rawRequestId is int ? rawRequestId : null;
+    void log(String message) {
+      if (requestId == null) {
+        stderr.writeln(message);
+        return;
+      }
+      unawaited(
+        _channel
+            .invokeMethod<void>('printError', {
+              'requestId': requestId,
+              'message': message,
+            })
+            .catchError((_) {}),
+      );
+    }
+
     _pendingPlayCount++;
+    onPendingChanged?.call(_pendingPlayCount);
     try {
-      return await _onPlay(gameId);
+      if (_onPlayWithLog != null) {
+        return await _onPlayWithLog(gameId, log);
+      }
+      return await _onPlay!(gameId);
     } catch (_) {
       return 1;
     } finally {
       _pendingPlayCount--;
+      onPendingChanged?.call(_pendingPlayCount);
     }
   }
 }

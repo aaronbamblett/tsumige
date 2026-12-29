@@ -1,13 +1,29 @@
 #include "my_application.h"
 
+#include <fcntl.h>
 #include <flutter_linux/flutter_linux.h>
+#include <unistd.h>
 
 #include "flutter/generated_plugin_registrant.h"
 
+namespace {
+constexpr const gchar* kPlayOwnerArg = "--play-owner";
+constexpr guint kOwnerWaitTimeoutSeconds = 20;
+constexpr guint kOwnerIdleTimeoutSeconds = 30;
+constexpr guint kDartReadyTimeoutSeconds = 30;
+}  // namespace
+
 struct PendingPlay {
-  MyApplication* app;
+  gint ref_count;
+  gint64 request_id;
   GApplicationCommandLine* cmdline;
   gchar* game_id;
+  gboolean answered;
+};
+
+struct PlayCallData {
+  MyApplication* app;
+  PendingPlay* play;
 };
 
 struct _MyApplication {
@@ -16,21 +32,49 @@ struct _MyApplication {
   GtkWindow* window;
   FlView* view;
   FlMethodChannel* app_instance_channel;
+  GCancellable* channel_cancellable;
   gboolean window_requested;
   gboolean dart_ready;
-  gboolean has_primary_exit_status;
-  int primary_exit_status;
+  gboolean dart_ready_timed_out;
+  gboolean owner_hold_active;
+  guint owner_idle_timeout_id;
+  guint dart_ready_timeout_id;
   guint pending_play_count;
+  gint64 next_play_request_id;
   GQueue* queued_plays;
+  GHashTable* active_plays;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
+
+static PendingPlay* pending_play_ref(PendingPlay* play) {
+  g_atomic_int_inc(&play->ref_count);
+  return play;
+}
+
+static void pending_play_unref(PendingPlay* play) {
+  if (g_atomic_int_dec_and_test(&play->ref_count)) {
+    g_clear_object(&play->cmdline);
+    g_free(play->game_id);
+    g_free(play);
+  }
+}
 
 enum class PlayArgResult {
   kNone,
   kPlay,
   kInvalid,
 };
+
+static gboolean has_play_owner_arg(gchar* const* arguments) {
+  if (arguments == nullptr) return FALSE;
+  for (int i = 1; arguments[i] != nullptr; ++i) {
+    if (g_strcmp0(arguments[i], kPlayOwnerArg) == 0) {
+      return TRUE;
+    }
+  }
+  return FALSE;
+}
 
 static PlayArgResult parse_play_arg(gchar* const* arguments,
                                     gchar** out_game_id) {
@@ -55,6 +99,137 @@ static PlayArgResult parse_play_arg(gchar* const* arguments,
     }
   }
   return PlayArgResult::kNone;
+}
+
+static gboolean bus_name_has_owner(GDBusConnection* bus, const gchar* name) {
+  g_autoptr(GError) error = nullptr;
+  g_autoptr(GVariant) reply = g_dbus_connection_call_sync(
+      bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+      "org.freedesktop.DBus", "NameHasOwner", g_variant_new("(s)", name),
+      G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NONE, 5000, nullptr, &error);
+  if (reply == nullptr) return FALSE;
+  gboolean has_owner = FALSE;
+  g_variant_get(reply, "(b)", &has_owner);
+  return has_owner;
+}
+
+struct NameWaitState {
+  GMainLoop* loop;
+  gboolean appeared;
+};
+
+static void on_owner_name_appeared(GDBusConnection*,
+                                   const gchar*,
+                                   const gchar*,
+                                   gpointer user_data) {
+  auto* state = static_cast<NameWaitState*>(user_data);
+  state->appeared = TRUE;
+  g_main_loop_quit(state->loop);
+}
+
+static gboolean on_owner_wait_timeout(gpointer user_data) {
+  auto* state = static_cast<NameWaitState*>(user_data);
+  g_main_loop_quit(state->loop);
+  return G_SOURCE_REMOVE;
+}
+
+static gboolean wait_for_bus_name(GDBusConnection* bus,
+                                  const gchar* name,
+                                  guint timeout_seconds) {
+  GMainContext* ctx = g_main_context_new();
+  g_main_context_push_thread_default(ctx);
+  GMainLoop* loop = g_main_loop_new(ctx, FALSE);
+  NameWaitState state = {loop, FALSE};
+
+  const guint watch_id = g_bus_watch_name_on_connection(
+      bus, name, G_BUS_NAME_WATCHER_FLAGS_NONE, on_owner_name_appeared, nullptr,
+      &state, nullptr);
+  GSource* timeout = g_timeout_source_new_seconds(timeout_seconds);
+  g_source_set_callback(timeout, on_owner_wait_timeout, &state, nullptr);
+  g_source_attach(timeout, ctx);
+
+  g_main_loop_run(loop);
+
+  g_source_destroy(timeout);
+  g_source_unref(timeout);
+  g_bus_unwatch_name(watch_id);
+  g_main_loop_unref(loop);
+  g_main_context_pop_thread_default(ctx);
+  g_main_context_unref(ctx);
+  return state.appeared;
+}
+
+// Async-signal-safe: runs in the forked grandchild before exec.
+static void detach_owner_child_setup(gpointer) {
+  setsid();
+  const int devnull = open("/dev/null", O_RDONLY);
+  if (devnull >= 0) {
+    if (devnull != STDIN_FILENO) {
+      dup2(devnull, STDIN_FILENO);
+      close(devnull);
+    }
+  }
+}
+
+static gboolean spawn_background_owner(const gchar* argv0, GError** error) {
+  g_autoptr(GPtrArray) argv = g_ptr_array_new_with_free_func(g_free);
+  GSpawnFlags flags = static_cast<GSpawnFlags>(
+      G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL);
+
+  if (g_file_test("/.flatpak-info", G_FILE_TEST_EXISTS)) {
+    // A child inside the caller's sandbox dies with it; start a separate
+    // Flatpak instance on the host and forward display variables it needs.
+    flags = static_cast<GSpawnFlags>(flags | G_SPAWN_SEARCH_PATH);
+    g_ptr_array_add(argv, g_strdup("flatpak-spawn"));
+    g_ptr_array_add(argv, g_strdup("--host"));
+    static constexpr const gchar* kDisplayVars[] = {
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "GDK_BACKEND",
+        "XDG_SESSION_TYPE",
+        "XDG_CURRENT_DESKTOP",
+    };
+    for (const gchar* var : kDisplayVars) {
+      const gchar* val = g_getenv(var);
+      if (val != nullptr && val[0] != '\0') {
+        g_ptr_array_add(argv, g_strdup_printf("--env=%s=%s", var, val));
+      }
+    }
+    g_ptr_array_add(argv, g_strdup("flatpak"));
+    g_ptr_array_add(argv, g_strdup("run"));
+    const gchar* gdk_backend = g_getenv("GDK_BACKEND");
+    if (gdk_backend != nullptr && gdk_backend[0] != '\0') {
+      g_ptr_array_add(argv, g_strdup_printf("--env=GDK_BACKEND=%s",
+                                            gdk_backend));
+    }
+    g_ptr_array_add(argv, g_strdup(APPLICATION_ID));
+    g_ptr_array_add(argv, g_strdup(kPlayOwnerArg));
+    g_ptr_array_add(argv, nullptr);
+  } else {
+    g_autofree gchar* exe_path = nullptr;
+    const gchar* appimage = g_getenv("APPIMAGE");
+    if (appimage != nullptr && g_path_is_absolute(appimage) &&
+        g_file_test(appimage, G_FILE_TEST_IS_EXECUTABLE)) {
+      exe_path = g_strdup(appimage);
+    } else {
+      exe_path = g_file_read_link("/proc/self/exe", nullptr);
+      if (exe_path == nullptr && argv0 != nullptr && argv0[0] != '\0') {
+        exe_path = g_strdup(argv0);
+      }
+    }
+    if (exe_path == nullptr) {
+      g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+                          "could not determine tsumige executable path");
+      return FALSE;
+    }
+    g_ptr_array_add(argv, g_steal_pointer(&exe_path));
+    g_ptr_array_add(argv, g_strdup(kPlayOwnerArg));
+    g_ptr_array_add(argv, nullptr);
+  }
+
+  return g_spawn_async(nullptr, reinterpret_cast<gchar**>(argv->pdata), nullptr,
+                       flags, detach_owner_child_setup, nullptr, nullptr,
+                       error);
 }
 
 static FlValue* window_frame_state(GtkWidget* window) {
@@ -165,68 +340,171 @@ static void configure_composited_window(GtkWindow* window, GdkScreen* screen) {
       screen, GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 }
 
-static void on_play_response(GObject* object,
-                             GAsyncResult* result,
-                             gpointer user_data) {
-  PendingPlay* play = static_cast<PendingPlay*>(user_data);
-  MyApplication* self = play->app;
+static void release_owner_hold(MyApplication* self) {
+  g_clear_handle_id(&self->owner_idle_timeout_id, g_source_remove);
+  if (self->owner_hold_active) {
+    self->owner_hold_active = FALSE;
+    g_application_release(G_APPLICATION(self));
+  }
+}
 
-  int exit_code = 1;
-  g_autoptr(GError) error = nullptr;
-  g_autoptr(FlMethodResponse) response =
-      fl_method_channel_invoke_method_finish(FL_METHOD_CHANNEL(object), result,
-                                             &error);
-  if (response != nullptr) {
-    FlValue* value = fl_method_response_get_result(response, &error);
-    if (value != nullptr && fl_value_get_type(value) == FL_VALUE_TYPE_INT) {
-      exit_code = static_cast<int>(fl_value_get_int(value));
-    } else if (error != nullptr) {
-      g_warning("play('%s') returned error: %s", play->game_id, error->message);
-    }
-  } else if (error != nullptr) {
-    g_warning("play('%s') channel error: %s", play->game_id, error->message);
+static gboolean on_owner_idle_timeout(gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  self->owner_idle_timeout_id = 0;
+  if (self->pending_play_count == 0 && !self->window_requested &&
+      self->window == nullptr) {
+    release_owner_hold(self);
+  }
+  return G_SOURCE_REMOVE;
+}
+
+static void complete_pending_play(MyApplication* self,
+                                  PendingPlay* play,
+                                  int exit_code,
+                                  gboolean allow_quit) {
+  if (play->answered) return;
+  play->answered = TRUE;
+
+  pending_play_ref(play);
+  if (self->queued_plays != nullptr) {
+    g_queue_remove(self->queued_plays, play);
+  }
+  if (self->active_plays != nullptr) {
+    g_hash_table_remove(self->active_plays, play);
   }
 
-  g_application_command_line_set_exit_status(play->cmdline, exit_code);
-  if (!g_application_command_line_get_is_remote(play->cmdline)) {
-    self->primary_exit_status = exit_code;
-    self->has_primary_exit_status = TRUE;
+  if (play->cmdline != nullptr) {
+    g_application_command_line_set_exit_status(play->cmdline, exit_code);
+    g_clear_object(&play->cmdline);
   }
-
-  g_object_unref(play->cmdline);
-  g_free(play->game_id);
-  g_free(play);
 
   if (self->pending_play_count > 0) {
     self->pending_play_count--;
   }
   g_application_release(G_APPLICATION(self));
 
-  const gboolean visible =
-      self->window != nullptr &&
-      gtk_widget_get_visible(GTK_WIDGET(self->window));
-  if (self->pending_play_count == 0 && !self->window_requested && !visible) {
-    g_application_quit(G_APPLICATION(self));
+  if (allow_quit) {
+    const gboolean visible =
+        self->window != nullptr &&
+        gtk_widget_get_visible(GTK_WIDGET(self->window));
+    if (self->pending_play_count == 0 && !self->window_requested && !visible) {
+      g_application_quit(G_APPLICATION(self));
+    }
   }
 
+  pending_play_unref(play);
+}
+
+static void fail_all_pending_plays(MyApplication* self,
+                                   int exit_code,
+                                   gboolean allow_quit) {
+  if (self->active_plays == nullptr ||
+      g_hash_table_size(self->active_plays) == 0) {
+    return;
+  }
+  g_autoptr(GPtrArray) snapshot = g_ptr_array_new_with_free_func(
+      reinterpret_cast<GDestroyNotify>(pending_play_unref));
+  GHashTableIter iter;
+  gpointer key = nullptr;
+  g_hash_table_iter_init(&iter, self->active_plays);
+  while (g_hash_table_iter_next(&iter, &key, nullptr)) {
+    g_ptr_array_add(snapshot,
+                    pending_play_ref(static_cast<PendingPlay*>(key)));
+  }
+  for (guint i = 0; i < snapshot->len; ++i) {
+    complete_pending_play(
+        self, static_cast<PendingPlay*>(g_ptr_array_index(snapshot, i)),
+        exit_code, allow_quit);
+  }
+}
+
+static gboolean on_dart_ready_timeout(gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  self->dart_ready_timeout_id = 0;
+  if (self->dart_ready) return G_SOURCE_REMOVE;
+  self->dart_ready_timed_out = TRUE;
+  g_warning("Timed out waiting for Dart ready handshake");
+  fail_all_pending_plays(self, 1, FALSE);
+  if (!self->window_requested) {
+    g_application_quit(G_APPLICATION(self));
+  }
+  return G_SOURCE_REMOVE;
+}
+
+static PendingPlay* find_active_play_by_id(MyApplication* self,
+                                           gint64 request_id) {
+  if (self->active_plays == nullptr) return nullptr;
+  GHashTableIter iter;
+  gpointer key = nullptr;
+  g_hash_table_iter_init(&iter, self->active_plays);
+  while (g_hash_table_iter_next(&iter, &key, nullptr)) {
+    auto* play = static_cast<PendingPlay*>(key);
+    if (play->request_id == request_id) return play;
+  }
+  return nullptr;
+}
+
+static void on_play_response(GObject* object,
+                             GAsyncResult* result,
+                             gpointer user_data) {
+  PlayCallData* data = static_cast<PlayCallData*>(user_data);
+  MyApplication* self = data->app;
+  PendingPlay* play = data->play;
+  g_free(data);
+
+  g_autoptr(GError) error = nullptr;
+  g_autoptr(FlMethodResponse) response =
+      fl_method_channel_invoke_method_finish(FL_METHOD_CHANNEL(object), result,
+                                             &error);
+  if (!play->answered) {
+    int exit_code = 1;
+    if (response != nullptr) {
+      FlValue* value = fl_method_response_get_result(response, &error);
+      if (value != nullptr && fl_value_get_type(value) == FL_VALUE_TYPE_INT) {
+        exit_code = static_cast<int>(fl_value_get_int(value));
+      } else if (error != nullptr) {
+        g_warning("play('%s') returned error: %s", play->game_id,
+                  error->message);
+      }
+    } else if (error != nullptr &&
+               !g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
+      g_warning("play('%s') channel error: %s", play->game_id, error->message);
+    }
+    complete_pending_play(self, play, exit_code, TRUE);
+  }
+
+  pending_play_unref(play);
   g_object_unref(self);
 }
 
 static void dispatch_play(MyApplication* self, PendingPlay* play) {
-  play->app = MY_APPLICATION(g_object_ref(self));
+  if (play->answered) return;
+  if (self->app_instance_channel == nullptr) {
+    complete_pending_play(self, play, 1, TRUE);
+    return;
+  }
+  PlayCallData* data = g_new0(PlayCallData, 1);
+  data->app = MY_APPLICATION(g_object_ref(self));
+  data->play = pending_play_ref(play);
   g_autoptr(FlValue) args = fl_value_new_map();
   fl_value_set_string_take(args, "gameId", fl_value_new_string(play->game_id));
+  fl_value_set_string_take(args, "requestId",
+                           fl_value_new_int(play->request_id));
   fl_method_channel_invoke_method(self->app_instance_channel, "play", args,
-                                  nullptr, on_play_response, play);
+                                  self->channel_cancellable, on_play_response,
+                                  data);
 }
 
 static void enqueue_or_dispatch_play(MyApplication* self,
                                      GApplicationCommandLine* cmdline,
                                      const gchar* game_id) {
   PendingPlay* play = g_new0(PendingPlay, 1);
+  play->ref_count = 1;
+  play->request_id = ++self->next_play_request_id;
   play->cmdline = G_APPLICATION_COMMAND_LINE(g_object_ref(cmdline));
   play->game_id = g_strdup(game_id);
 
+  g_hash_table_add(self->active_plays, play);
   g_application_hold(G_APPLICATION(self));
   self->pending_play_count++;
 
@@ -241,8 +519,11 @@ static void app_instance_method_call(FlMethodChannel*,
                                      FlMethodCall* method_call,
                                      gpointer user_data) {
   MyApplication* self = MY_APPLICATION(user_data);
-  if (g_strcmp0(fl_method_call_get_name(method_call), "ready") == 0) {
+  const gchar* method = fl_method_call_get_name(method_call);
+  if (g_strcmp0(method, "ready") == 0) {
+    g_clear_handle_id(&self->dart_ready_timeout_id, g_source_remove);
     self->dart_ready = TRUE;
+    self->dart_ready_timed_out = FALSE;
     g_autoptr(FlValue) result = fl_value_new_map();
     fl_value_set_string_take(result, "showWindow",
                              fl_value_new_bool(self->window_requested));
@@ -255,7 +536,38 @@ static void app_instance_method_call(FlMethodChannel*,
     }
     return;
   }
+  if (g_strcmp0(method, "printError") == 0) {
+    FlValue* args = fl_method_call_get_args(method_call);
+    if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
+      FlValue* id_val = fl_value_lookup_string(args, "requestId");
+      FlValue* msg_val = fl_value_lookup_string(args, "message");
+      if (id_val != nullptr &&
+          fl_value_get_type(id_val) == FL_VALUE_TYPE_INT &&
+          msg_val != nullptr &&
+          fl_value_get_type(msg_val) == FL_VALUE_TYPE_STRING) {
+        PendingPlay* play =
+            find_active_play_by_id(self, fl_value_get_int(id_val));
+        if (play != nullptr && !play->answered && play->cmdline != nullptr) {
+          g_application_command_line_printerr(
+              play->cmdline, "%s\n", fl_value_get_string(msg_val));
+        }
+      }
+    }
+    fl_method_call_respond_success(method_call, nullptr, nullptr);
+    return;
+  }
   fl_method_call_respond_not_implemented(method_call, nullptr);
+}
+
+static gboolean on_window_delete_event(GtkWidget* widget,
+                                       GdkEvent*,
+                                       gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  if (self->pending_play_count > 0) {
+    gtk_widget_hide(widget);
+    return TRUE;
+  }
+  return FALSE;
 }
 
 static void on_window_show(GtkWidget*, gpointer user_data) {
@@ -272,8 +584,20 @@ static void on_window_hide(GtkWidget*, gpointer user_data) {
 
 static void on_window_destroy(GtkWidget*, gpointer user_data) {
   MyApplication* self = MY_APPLICATION(user_data);
+  g_clear_handle_id(&self->dart_ready_timeout_id, g_source_remove);
   self->window = nullptr;
   self->view = nullptr;
+  self->dart_ready = FALSE;
+  if (self->channel_cancellable != nullptr) {
+    g_cancellable_cancel(self->channel_cancellable);
+    g_clear_object(&self->channel_cancellable);
+  }
+  if (self->app_instance_channel != nullptr) {
+    fl_method_channel_set_method_call_handler(self->app_instance_channel,
+                                              nullptr, nullptr, nullptr);
+    g_clear_object(&self->app_instance_channel);
+  }
+  fail_all_pending_plays(self, 1, TRUE);
 }
 
 static void ensure_window_and_engine(MyApplication* self,
@@ -347,17 +671,31 @@ static void ensure_window_and_engine(MyApplication* self,
                           G_CALLBACK(decoration_layout_changed), window,
                           (GConnectFlags)0);
 
+  self->dart_ready = FALSE;
+  self->dart_ready_timed_out = FALSE;
+  g_clear_object(&self->channel_cancellable);
+  self->channel_cancellable = g_cancellable_new();
+
   self->app_instance_channel = fl_method_channel_new(
       messenger, "tsumige/app_instance", FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(
       self->app_instance_channel, app_instance_method_call, self, nullptr);
 
+  // Connected after fl_register_plugins so window_manager handles prevent-close
+  // first; if it allows close through, we still refuse to destroy with plays pending.
+  g_signal_connect_object(window, "delete-event",
+                          G_CALLBACK(on_window_delete_event), self,
+                          (GConnectFlags)0);
   g_signal_connect_object(window, "show", G_CALLBACK(on_window_show), self,
                           (GConnectFlags)0);
   g_signal_connect_object(window, "hide", G_CALLBACK(on_window_hide), self,
                           (GConnectFlags)0);
   g_signal_connect_object(window, "destroy", G_CALLBACK(on_window_destroy),
                           self, (GConnectFlags)0);
+
+  g_clear_handle_id(&self->dart_ready_timeout_id, g_source_remove);
+  self->dart_ready_timeout_id = g_timeout_add_seconds(
+      kDartReadyTimeoutSeconds, on_dart_ready_timeout, self);
 
   if (show_window) {
     gtk_widget_show(GTK_WIDGET(window));
@@ -390,6 +728,7 @@ static void my_application_activate(GApplication* application) {
   } else {
     present_or_show_window(self);
   }
+  release_owner_hold(self);
 }
 
 // Implements GApplication::command_line.
@@ -398,6 +737,7 @@ static gint my_application_command_line(GApplication* application,
   MyApplication* self = MY_APPLICATION(application);
   gint argc = 0;
   gchar** argv = g_application_command_line_get_arguments(cmdline, &argc);
+  const gboolean is_owner = has_play_owner_arg(argv);
   g_autofree gchar* game_id = nullptr;
   const PlayArgResult parsed = parse_play_arg(argv, &game_id);
   g_strfreev(argv);
@@ -409,11 +749,29 @@ static gint my_application_command_line(GApplication* application,
     return 2;
   }
 
+  if (is_owner) {
+    if (!g_application_command_line_get_is_remote(cmdline) &&
+        !self->owner_hold_active && self->pending_play_count == 0 &&
+        !self->window_requested && self->window == nullptr) {
+      self->owner_hold_active = TRUE;
+      g_application_hold(application);
+      self->owner_idle_timeout_id = g_timeout_add_seconds(
+          kOwnerIdleTimeoutSeconds, on_owner_idle_timeout, self);
+    }
+    g_application_command_line_set_exit_status(cmdline, 0);
+    return 0;
+  }
+
   if (parsed == PlayArgResult::kPlay) {
+    if (self->dart_ready_timed_out && !self->dart_ready) {
+      g_application_command_line_set_exit_status(cmdline, 1);
+      return 1;
+    }
     if (self->window == nullptr) {
       ensure_window_and_engine(self, FALSE);
     }
     enqueue_or_dispatch_play(self, cmdline, game_id);
+    release_owner_hold(self);
     return 0;
   }
 
@@ -423,6 +781,7 @@ static gint my_application_command_line(GApplication* application,
   } else {
     present_or_show_window(self);
   }
+  release_owner_hold(self);
   g_application_command_line_set_exit_status(cmdline, 0);
   return 0;
 }
@@ -432,13 +791,65 @@ static gboolean my_application_local_command_line(GApplication* application,
                                                   gchar*** arguments,
                                                   int* exit_status) {
   MyApplication* self = MY_APPLICATION(application);
-  if (parse_play_arg(*arguments, nullptr) == PlayArgResult::kInvalid) {
+  const PlayArgResult parsed = parse_play_arg(*arguments, nullptr);
+  if (parsed == PlayArgResult::kInvalid) {
     g_printerr("Usage: tsumige [--play <game-id>]\n");
     *exit_status = 2;
     return TRUE;
   }
 
-  // Fall back to non-unique if no session bus is available.
+  if (has_play_owner_arg(*arguments)) {
+    g_autoptr(GError) error = nullptr;
+    if (!g_application_register(application, nullptr, &error)) {
+      g_printerr("tsumige: could not register background instance: %s\n",
+                 error != nullptr ? error->message : "unknown error");
+      *exit_status = 1;
+      return TRUE;
+    }
+    if (g_application_get_is_remote(application)) {
+      *exit_status = 0;
+      return TRUE;
+    }
+    g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
+    return G_APPLICATION_CLASS(my_application_parent_class)
+        ->local_command_line(application, arguments, exit_status);
+  }
+
+  if (parsed == PlayArgResult::kPlay) {
+    g_application_set_flags(
+        application,
+        static_cast<GApplicationFlags>(g_application_get_flags(application) |
+                                       G_APPLICATION_IS_LAUNCHER));
+    g_autoptr(GError) bus_error = nullptr;
+    g_autoptr(GDBusConnection) bus =
+        g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &bus_error);
+    if (bus == nullptr) {
+      g_printerr("tsumige: could not connect to the session bus: %s\n",
+                 bus_error != nullptr ? bus_error->message : "unknown error");
+      *exit_status = 1;
+      return TRUE;
+    }
+    if (!bus_name_has_owner(bus, APPLICATION_ID)) {
+      g_autoptr(GError) spawn_error = nullptr;
+      const gchar* argv0 = (*arguments != nullptr) ? (*arguments)[0] : nullptr;
+      if (!spawn_background_owner(argv0, &spawn_error)) {
+        g_printerr("tsumige: could not start background instance: %s\n",
+                   spawn_error != nullptr ? spawn_error->message
+                                          : "unknown error");
+        *exit_status = 1;
+        return TRUE;
+      }
+      if (!wait_for_bus_name(bus, APPLICATION_ID, kOwnerWaitTimeoutSeconds)) {
+        g_printerr("tsumige: timed out waiting for background instance\n");
+        *exit_status = 1;
+        return TRUE;
+      }
+    }
+    return G_APPLICATION_CLASS(my_application_parent_class)
+        ->local_command_line(application, arguments, exit_status);
+  }
+
+  // Normal start: fall back to non-unique if no session bus is available.
   g_autoptr(GError) error = nullptr;
   if (!g_application_register(application, nullptr, &error)) {
     g_warning("Session bus unavailable, starting standalone: %s",
@@ -470,32 +881,28 @@ static void my_application_startup(GApplication* application) {
 // Implements GApplication::shutdown.
 static void my_application_shutdown(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
-  if (self->queued_plays != nullptr) {
-    while (!g_queue_is_empty(self->queued_plays)) {
-      PendingPlay* play =
-          static_cast<PendingPlay*>(g_queue_pop_head(self->queued_plays));
-      g_application_command_line_set_exit_status(play->cmdline, 1);
-      g_object_unref(play->cmdline);
-      g_free(play->game_id);
-      g_free(play);
-      if (self->pending_play_count > 0) {
-        self->pending_play_count--;
-      }
-      g_application_release(application);
-    }
-  }
+  g_clear_handle_id(&self->dart_ready_timeout_id, g_source_remove);
+  release_owner_hold(self);
+  fail_all_pending_plays(self, 1, FALSE);
   G_APPLICATION_CLASS(my_application_parent_class)->shutdown(application);
 }
 
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
+  g_clear_handle_id(&self->dart_ready_timeout_id, g_source_remove);
+  g_clear_handle_id(&self->owner_idle_timeout_id, g_source_remove);
+  if (self->channel_cancellable != nullptr) {
+    g_cancellable_cancel(self->channel_cancellable);
+    g_clear_object(&self->channel_cancellable);
+  }
   if (self->app_instance_channel != nullptr) {
     fl_method_channel_set_method_call_handler(self->app_instance_channel,
                                               nullptr, nullptr, nullptr);
     g_clear_object(&self->app_instance_channel);
   }
   g_clear_pointer(&self->queued_plays, g_queue_free);
+  g_clear_pointer(&self->active_plays, g_hash_table_unref);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
@@ -512,14 +919,9 @@ static void my_application_class_init(MyApplicationClass* klass) {
 
 static void my_application_init(MyApplication* self) {
   self->queued_plays = g_queue_new();
-}
-
-gboolean my_application_has_exit_status(MyApplication* application) {
-  return application->has_primary_exit_status;
-}
-
-int my_application_get_exit_status(MyApplication* application) {
-  return application->primary_exit_status;
+  self->active_plays = g_hash_table_new_full(
+      g_direct_hash, g_direct_equal,
+      reinterpret_cast<GDestroyNotify>(pending_play_unref), nullptr);
 }
 
 MyApplication* my_application_new() {
