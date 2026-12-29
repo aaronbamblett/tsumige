@@ -14,8 +14,8 @@
 #   2. git tag v1.0.0 <sha> && git push origin v1.0.0   # triggers this build
 # The draft (with its notes) is filled in by the builds, then auto-published.
 #
-# The macOS app is built UNSIGNED (no Apple Developer account in CI). Gatekeeper
-# blocks its first launch; the release notes tell users to right-click > Open.
+# The macOS app is Developer ID signed and notarised when the signing secrets are
+# set, which tagged releases require. Other runs ship it ad-hoc signed.
 name: Release
 
 on:
@@ -146,6 +146,12 @@ jobs:
       - name: Package macOS
         if: matrix.target == 'macos'
         shell: bash
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
         run: |
           mkdir -p dist
           APP=app/build/macos/Build/Products/Release/Tsumige.app
@@ -172,6 +178,120 @@ jobs:
               check_archs "$binary"
             fi
           done < <(find "$APP/Contents/Frameworks" -type f -print0)
+          if [ -z "$MACOS_CERTIFICATE_P12_BASE64" ]; then
+            case "$GITHUB_REF" in
+              refs/tags/*)
+                echo "::error::MACOS_CERTIFICATE_P12_BASE64 is not set; Developer ID signing is required for tagged releases"
+                exit 1
+                ;;
+            esac
+            echo "::warning::MACOS_CERTIFICATE_P12_BASE64 is not set; shipping an ad-hoc signed macOS build"
+          else
+            umask 077
+            missing=""
+            [ -n "$MACOS_CERTIFICATE_PASSWORD" ] || missing="$missing MACOS_CERTIFICATE_PASSWORD"
+            [ -n "$APPLE_API_KEY_P8_BASE64" ] || missing="$missing APPLE_API_KEY_P8_BASE64"
+            [ -n "$APPLE_API_KEY_ID" ] || missing="$missing APPLE_API_KEY_ID"
+            [ -n "$APPLE_API_ISSUER_ID" ] || missing="$missing APPLE_API_ISSUER_ID"
+            if [ -n "$missing" ]; then
+              echo "::error::Missing required signing secrets:$missing"
+              exit 1
+            fi
+            WORK="$RUNNER_TEMP/tsumige-signing"
+            mkdir -p "$WORK"
+            cleanup_signing() {
+              if [ -n "${KC:-}" ]; then
+                security delete-keychain "$KC" >/dev/null 2>&1 || true
+              fi
+              (cd "$WORK" && rm -f tsumige-devid.p12 tsumige-notary-key.p8) || true
+            }
+            trap cleanup_signing EXIT
+            KC="$WORK/tsumige-signing.keychain-db"
+            KCPW="$(uuidgen)"
+            P12="$WORK/tsumige-devid.p12"
+            CER="$WORK/DeveloperIDG2CA.cer"
+            P8="$WORK/tsumige-notary-key.p8"
+            NOTARY_ZIP="$WORK/tsumige-macos-notary.zip"
+            SUBMIT_JSON="$WORK/notary-submit.json"
+            SIGN_ID="Developer ID Application: Aaron Bamblett (4752R726J6)"
+            security create-keychain -p "$KCPW" "$KC"
+            security unlock-keychain -p "$KCPW" "$KC"
+            security set-keychain-settings "$KC"
+            printf '%s' "$MACOS_CERTIFICATE_P12_BASE64" | base64 -D > "$P12"
+            security import "$P12" -k "$KC" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+            (cd "$WORK" && rm -f tsumige-devid.p12)
+            curl -fsSL --retry 3 --retry-all-errors --connect-timeout 15 --max-time 60 -o "$CER" https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
+            echo "f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd144715f350643d2df3a  $CER" | shasum -a 256 -c || {
+              echo "::error::DeveloperIDG2CA.cer SHA-256 mismatch; refusing to import"
+              exit 1
+            }
+            security add-certificates -k "$KC" "$CER"
+            security set-key-partition-list -S apple-tool:,apple: -s -k "$KCPW" "$KC"
+            security list-keychains -d user -s "$KC" "$HOME/Library/Keychains/login.keychain-db"
+            while IFS= read -r -d '' item; do
+              [ -L "$item" ] && continue
+              case "$item" in
+                *.xpc|*.app)
+                  codesign --force --timestamp --options runtime --preserve-metadata=entitlements --keychain "$KC" --sign "$SIGN_ID" "$item"
+                  continue
+                  ;;
+                *.framework|*.dylib) ;;
+                *)
+                  [[ "$(file -b "$item")" == *Mach-O* ]] || continue
+                  ;;
+              esac
+              codesign --force --timestamp --options runtime --keychain "$KC" --sign "$SIGN_ID" "$item"
+            done < <(find "$APP/Contents/Frameworks" -depth -print0)
+            # Notarization rejects the get-task-allow entitlement Xcode adds.
+            ENTITLEMENTS="$WORK/tsumige-entitlements.plist"
+            codesign -d --entitlements - --xml "$APP" > "$ENTITLEMENTS"
+            /usr/libexec/PlistBuddy -c 'Delete :com.apple.security.get-task-allow' "$ENTITLEMENTS" || true
+            codesign --force --timestamp --options runtime --entitlements "$ENTITLEMENTS" --keychain "$KC" --sign "$SIGN_ID" "$APP"
+            codesign --verify --deep --strict --verbose=2 "$APP"
+            ditto -c -k --keepParent "$APP" "$NOTARY_ZIP"
+            printf '%s' "$APPLE_API_KEY_P8_BASE64" | base64 -D > "$P8"
+            chmod 600 "$P8"
+            submit_rc=0
+            if ! xcrun notarytool submit "$NOTARY_ZIP" --key "$P8" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER_ID" --wait --timeout 30m --output-format json > "$SUBMIT_JSON"; then submit_rc=1; fi
+            notarize_status="$(plutil -extract status raw -o - "$SUBMIT_JSON" 2>/dev/null || true)"
+            submission_id="$(plutil -extract id raw -o - "$SUBMIT_JSON" 2>/dev/null || true)"
+            if [ "$submit_rc" -ne 0 ] || [ "$notarize_status" != "Accepted" ]; then
+              cat "$SUBMIT_JSON" || true
+              if [ -n "$submission_id" ]; then
+                xcrun notarytool log "$submission_id" --key "$P8" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER_ID" || true
+              fi
+              echo "::error::Notarization failed with status $notarize_status (submission $submission_id)"
+              exit 1
+            fi
+            xcrun stapler staple "$APP"
+            xcrun stapler validate "$APP"
+            spctl_rc=0; assessment="$(spctl --assess --type execute -vv "$APP" 2>&1)" || spctl_rc=$?
+            echo "$assessment"
+            if [ "$spctl_rc" -ne 0 ]; then
+              echo "::error::Gatekeeper assessment failed with exit code $spctl_rc"
+              exit 1
+            fi
+            case "$assessment" in
+              *"source=Notarized Developer ID"*) ;;
+              *)
+                echo "::error::Gatekeeper assessment did not report source=Notarized Developer ID"
+                exit 1
+                ;;
+            esac
+            LAUNCH_LOG="$WORK/tsumige-launch.log"
+            "$APP/Contents/MacOS/$executable" > "$LAUNCH_LOG" 2>&1 &
+            launch_pid=$!
+            sleep 15
+            if ! kill -0 "$launch_pid" 2>/dev/null; then
+              launch_rc=0
+              wait "$launch_pid" || launch_rc=$?
+              echo "::error::Signed app exited within 15 seconds (exit code $launch_rc)"
+              cat "$LAUNCH_LOG" || true
+              exit 1
+            fi
+            kill "$launch_pid"
+            wait "$launch_pid" 2>/dev/null || true
+          fi
           ditto -c -k --sequesterRsrc --keepParent "$APP" "dist/Tsumige-${{ github.ref_name }}-macos.zip"
 
       - name: Package Windows

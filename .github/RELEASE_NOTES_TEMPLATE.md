@@ -28,7 +28,7 @@ flatpak install tsumige app.tsumige.Tsumige
 
 ### macOS
 
-Download `Tsumige-…-macos.zip` and unzip it. The app is not signed, so the first launch is blocked: right-click it, choose **Open**, then confirm.
+Download `Tsumige-…-macos.zip`, unzip it and open the app.
 
 ### Windows
 
