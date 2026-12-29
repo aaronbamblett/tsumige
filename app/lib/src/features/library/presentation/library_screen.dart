@@ -18,7 +18,6 @@ import 'package:window_manager/window_manager.dart';
 import '../../../constants/app_distribution.dart';
 import '../../../core/app_update.dart';
 import '../../../core/launch/launch_modes.dart';
-import '../../../core/launch/session_recorder.dart';
 import '../../../core/model.dart' as core;
 import '../../../utils/platform/platform_runtime.dart';
 import '../../../utils/prefs/app_prefs.dart';
@@ -132,13 +131,9 @@ class LibraryScreen extends HookConsumerWidget {
             'startup_ms=${DateTime.now().difference(entry).inMilliseconds}',
           );
         }
-        final recovered = await recoverSessions(
-          ref.read(dataDirProvider),
-          ref.read(sessionStoreProvider),
-        );
+        final recovered = await ref.read(startupRecoveryProvider.future);
         if (!context.mounted) return;
         if (recovered > 0) {
-          ref.invalidate(libraryProvider);
           Toast(context).show(
             recovered == 1
                 ? 'Recovered 1 play session'
