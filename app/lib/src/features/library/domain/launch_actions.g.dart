@@ -155,6 +155,50 @@ final class SessionStoreProvider
 
 String _$sessionStoreHash() => r'cf11a73a6e8bdb26abefb50822e3e75285813c1a';
 
+/// Turns leftover running markers into sessions once per process. A play
+/// session that is still running has a marker, so this must not run again
+/// mid-game. Invalidates the library when it recorded anything.
+
+@ProviderFor(startupRecovery)
+final startupRecoveryProvider = StartupRecoveryProvider._();
+
+/// Turns leftover running markers into sessions once per process. A play
+/// session that is still running has a marker, so this must not run again
+/// mid-game. Invalidates the library when it recorded anything.
+
+final class StartupRecoveryProvider
+    extends $FunctionalProvider<AsyncValue<int>, int, FutureOr<int>>
+    with $FutureModifier<int>, $FutureProvider<int> {
+  /// Turns leftover running markers into sessions once per process. A play
+  /// session that is still running has a marker, so this must not run again
+  /// mid-game. Invalidates the library when it recorded anything.
+  StartupRecoveryProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: _noStartupRetry,
+        name: r'startupRecoveryProvider',
+        isAutoDispose: false,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$startupRecoveryHash();
+
+  @$internal
+  @override
+  $FutureProviderElement<int> $createElement($ProviderPointer pointer) =>
+      $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<int> create(Ref ref) {
+    return startupRecovery(ref);
+  }
+}
+
+String _$startupRecoveryHash() => r'add27a828834fa918a0c9f4e83fd68a2cb96b71f';
+
 /// Picks an exe to run inside the game's prefix, starting in the game exe's
 /// folder when one exists. Null means the dialog was cancelled.
 

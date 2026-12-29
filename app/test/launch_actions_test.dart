@@ -34,6 +34,7 @@ class FakeRepository implements LibraryRepository {
 
   final List<core.Game> games;
   var loads = 0;
+  var saves = 0;
 
   @override
   Future<core.LoadedLibrary> load() async {
@@ -42,7 +43,9 @@ class FakeRepository implements LibraryRepository {
   }
 
   @override
-  Future<void> save(core.LoadedLibrary loaded) async {}
+  Future<void> save(core.LoadedLibrary loaded) async {
+    saves++;
+  }
 
   @override
   Future<core.VndbRefreshReport> refreshVndbData(core.LoadedLibrary loaded) async =>
@@ -113,6 +116,36 @@ class FakeRunner extends GameRunner {
     }
     return nextResult;
   }
+}
+
+class _FailingRepository extends FakeRepository {
+  _FailingRepository() : super(const []);
+
+  @override
+  Future<core.LoadedLibrary> load() async =>
+      throw StateError('library is corrupt');
+}
+
+Future<ProviderContainer> launchContainer(
+  FakeRunner runner, {
+  LibraryRepository? repo,
+  List<core.Game> games = const [],
+}) async {
+  SharedPreferences.setMockInitialValues({});
+  final temp = Directory.systemTemp.createTempSync('tsumige_launch_test_');
+  addTearDown(() => temp.deleteSync(recursive: true));
+  final container = ProviderContainer(overrides: [
+    sharedPreferencesProvider
+        .overrideWithValue(await SharedPreferences.getInstance()),
+    dataDirProvider.overrideWithValue(core.DataDir(temp.path)),
+    libraryRepositoryProvider
+        .overrideWithValue(repo ?? FakeRepository(games)),
+    gameRunnerProvider.overrideWithValue(runner),
+    umuRunPathProvider.overrideWithValue('/usr/bin/umu-run'),
+    flatpakSteamDetectorProvider.overrideWithValue((_) async => false),
+  ]);
+  addTearDown(container.dispose);
+  return container;
 }
 
 Future<String?> noPick(core.Game _) async => null;
@@ -589,6 +622,180 @@ void main() {
     }
     expect(find.text('Recovered 1 play session'), findsOneWidget);
     expect(File('${running.path}/g1.json').existsSync(), isFalse);
+    await tester.pump(const Duration(seconds: 6));
+  });
+
+  test('playById returns 0 when the game runs and ends', () async {
+    final runner = FakeRunner();
+    final container =
+        await launchContainer(runner, games: [protonGame('g1', 'Alpha')]);
+    expect(await container.read(launchActionsProvider).playById('g1'), 0);
+    expect(runner.calls.single.game.id, 'g1');
+  });
+
+  test('playById returns 0 for a non-zero exit that is not a quick failure',
+      () async {
+    final runner = FakeRunner()
+      ..nextResult = LaunchResult(
+        logFile: File('fake.log'),
+        exitCode: 1,
+        quickFailure: false,
+      );
+    final container =
+        await launchContainer(runner, games: [protonGame('g1', 'Alpha')]);
+    expect(await container.read(launchActionsProvider).playById('g1'), 0);
+  });
+
+  test('playById returns 1 for a quick failure', () async {
+    final runner = FakeRunner()
+      ..nextResult = LaunchResult(
+        logFile: File('fake.log'),
+        exitCode: 1,
+        quickFailure: true,
+      );
+    final container =
+        await launchContainer(runner, games: [protonGame('g1', 'Alpha')]);
+    expect(await container.read(launchActionsProvider).playById('g1'), 1);
+  });
+
+  test('playById returns 1 when the launch config is rejected', () async {
+    final runner = FakeRunner()
+      ..script = (_) async => throw const LaunchConfigError('umu-run missing');
+    final container =
+        await launchContainer(runner, games: [protonGame('g1', 'Alpha')]);
+    expect(await container.read(launchActionsProvider).playById('g1'), 1);
+  });
+
+  test('playById returns 3 for an unknown game id', () async {
+    final runner = FakeRunner();
+    final container =
+        await launchContainer(runner, games: [protonGame('g1', 'Alpha')]);
+    expect(await container.read(launchActionsProvider).playById('nope'), 3);
+    expect(runner.calls, isEmpty);
+  });
+
+  test('playById returns 3 when the library cannot load', () async {
+    final runner = FakeRunner();
+    final container =
+        await launchContainer(runner, repo: _FailingRepository());
+    expect(await container.read(launchActionsProvider).playById('g1'), 3);
+    expect(runner.calls, isEmpty);
+  });
+
+  test('two simultaneous playById calls start the game once', () async {
+    final runner = FakeRunner()..gate = Completer<void>();
+    final container =
+        await launchContainer(runner, games: [protonGame('g1', 'Alpha')]);
+    final actions = container.read(launchActionsProvider);
+    final first = actions.playById('g1');
+    final second = actions.playById('g1');
+    while (runner.calls.isEmpty) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    runner.gate!.complete();
+    expect(await Future.wait([first, second]), [0, 0]);
+    expect(runner.calls, hasLength(1));
+  });
+
+  testWidgets('playById while a UI launch runs waits for it and starts nothing',
+      (tester) async {
+    final runner = FakeRunner()..gate = Completer<void>();
+    await pumpLaunch(tester, [protonGame('g1', 'Alpha')],
+        umu: '/usr/bin/umu-run', runner: runner);
+    final container =
+        ProviderScope.containerOf(tester.element(find.byType(TsumigeApp)));
+    for (var i = 0;
+        i < 50 && !container.read(startupRecoveryProvider).hasValue;
+        i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    }
+    await openPane(tester, 'Alpha');
+    await tester.tap(launchButton());
+    await tester.pump();
+    await tester.pump();
+    expect(runner.calls, hasLength(1));
+    var code = -1;
+    unawaited(container
+        .read(launchActionsProvider)
+        .playById('g1')
+        .then((value) => code = value));
+    await tester.pump();
+    await tester.pump();
+    expect(runner.calls, hasLength(1));
+    expect(code, -1);
+    runner.gate!.complete();
+    await tester.pump();
+    await tester.pump();
+    expect(code, 0);
+    expect(runner.calls, hasLength(1));
+  });
+
+  testWidgets('playById recovers before launching and only once with the screen',
+      (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      const MethodChannel('window_manager'),
+      (call) async {
+        if (call.method == 'isMaximized') return false;
+        return null;
+      },
+    );
+    final temp = Directory.systemTemp.createTempSync('tsumige_launch_test_');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final running =
+        Directory('${temp.path}/running')..createSync(recursive: true);
+    final started = DateTime.utc(2026, 10, 17, 12).toIso8601String();
+    final seen = DateTime.utc(2026, 10, 17, 12, 5).toIso8601String();
+    final marker = File('${running.path}/g1.json')
+      ..writeAsStringSync('{"started_at":"$started","last_seen":"$seen"}');
+    var markerAtLaunch = true;
+    final runner = FakeRunner()
+      ..script = (_) async {
+        markerAtLaunch = marker.existsSync();
+      };
+    final repo = FakeRepository([protonGame('g1', 'Alpha')]);
+    SharedPreferences.setMockInitialValues({});
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        sharedPreferencesProvider
+            .overrideWithValue(await SharedPreferences.getInstance()),
+        dataDirProvider.overrideWithValue(core.DataDir(temp.path)),
+        libraryRepositoryProvider.overrideWithValue(repo),
+        coverExistsProvider.overrideWithValue((_) => false),
+        gameRunnerProvider.overrideWithValue(runner),
+        umuRunPathProvider.overrideWithValue('/usr/bin/umu-run'),
+        exePickerProvider.overrideWithValue(noPick),
+      ],
+      child: const TsumigeApp(),
+    ));
+    await tester.pump();
+    await tester.pump();
+    for (var i = 0;
+        i < 50 &&
+            find.text('Recovered 1 play session').evaluate().isEmpty;
+        i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    }
+    expect(find.text('Recovered 1 play session'), findsOneWidget);
+    final container =
+        ProviderScope.containerOf(tester.element(find.byType(TsumigeApp)));
+    final code = await tester.runAsync(
+        () => container.read(launchActionsProvider).playById('g1'));
+    expect(code, 0);
+    expect(markerAtLaunch, isFalse);
+    expect(repo.saves, 1);
+    expect(runner.calls, hasLength(1));
     await tester.pump(const Duration(seconds: 6));
   });
 }

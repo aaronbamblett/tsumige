@@ -70,6 +70,20 @@ class _RepositorySessionStore implements SessionStore {
   Future<void> save(core.LoadedLibrary loaded) => repository.save(loaded);
 }
 
+Duration? _noStartupRetry(int _, Object _) => null;
+
+/// Turns leftover running markers into sessions once per process. A play
+/// session that is still running has a marker, so this must not run again
+/// mid-game. Invalidates the library when it recorded anything.
+@Riverpod(keepAlive: true, retry: _noStartupRetry)
+Future<int> startupRecovery(Ref ref) async {
+  final dir = ref.watch(dataDirProvider);
+  final store = ref.watch(sessionStoreProvider);
+  final recovered = await recoverSessions(dir, store);
+  if (recovered > 0) ref.invalidate(libraryProvider);
+  return recovered;
+}
+
 /// Picks an exe to run inside the game's prefix, starting in the game exe's
 /// folder when one exists. Null means the dialog was cancelled.
 @riverpod
@@ -99,11 +113,21 @@ Future<String?> pickExe(core.Game game) async {
   return files.first.path;
 }
 
+class _LaunchOutcome {
+  const _LaunchOutcome({this.result, this.error});
+
+  final LaunchResult? result;
+  final Object? error;
+}
+
+typedef _ActiveRun = ({Future<_LaunchOutcome> outcome, bool fromPrefix});
+
 class LaunchActions {
   LaunchActions(this._ref);
 
   final Ref _ref;
-  final Set<String> _busyGameIds = <String>{};
+  final Map<String, _ActiveRun> _runs = <String, _ActiveRun>{};
+  final Set<String> _pickerGameIds = <String>{};
 
   LaunchDefaults _defaults() => LaunchDefaults(
         prefix: _ref.read(launchPrefixProvider),
@@ -113,11 +137,11 @@ class LaunchActions {
       );
 
   Future<void> launch(BuildContext context, core.Game game) =>
-      _run(context, game);
+      _runUi(context, game);
 
   Future<void> runExeInPrefix(BuildContext context, core.Game game) async {
-    if (_busyGameIds.contains(game.id)) return;
-    _busyGameIds.add(game.id);
+    if (_isBusy(game.id)) return;
+    _pickerGameIds.add(game.id);
     String? picked;
     try {
       picked = await runPicker(
@@ -125,32 +149,113 @@ class LaunchActions {
         () => _ref.read(exePickerProvider)(game),
       );
     } finally {
-      _busyGameIds.remove(game.id);
+      _pickerGameIds.remove(game.id);
     }
     if (picked == null || !context.mounted) return;
     if (isPortalPath(picked)) {
       Toast(context).show(portalPathMessage);
       return;
     }
-    await _run(context, game, overrideExe: picked);
+    await _runUi(context, game, overrideExe: picked);
   }
 
-  Future<bool> _useFlatpakSteam(core.Game game) async {
-    final platform = _ref.read(hostPlatformProvider);
-    if (!platform.isLinux ||
-        effectiveLaunchMode(game, platform) != core.LaunchMode.steam) {
-      return false;
+  bool _isBusy(String gameId) =>
+      _pickerGameIds.contains(gameId) || _runs.containsKey(gameId);
+
+  /// Launches without any UI. Returns 0 when the game ran and ended, 1 when
+  /// the launch failed or was refused as busy, and 3 when the game or the
+  /// library is unavailable. Never throws.
+  Future<int> playById(String gameId) async {
+    try {
+      await _ref.read(startupRecoveryProvider.future);
+    } catch (e) {
+      stderr.writeln('tsumige: startup recovery failed: $e');
     }
-    final hostSteam = platform.inFlatpak
-        ? await findOnHostPathAsync('steam')
-        : findOnPath('steam', Platform.environment, platform: platform);
-    if (hostSteam != null) return false;
-    return _ref.read(flatpakSteamDetectorProvider)(platform);
+    final core.LoadedLibrary loaded;
+    try {
+      loaded = await _ref.read(libraryProvider.future);
+    } catch (e) {
+      stderr.writeln('tsumige: could not load the library: $e');
+      return 3;
+    }
+    core.Game? game;
+    for (final candidate in loaded.library.games) {
+      if (candidate.id == gameId) game = candidate;
+    }
+    if (game == null) {
+      stderr.writeln('tsumige: no game with id $gameId');
+      return 3;
+    }
+    final target = game;
+    final existing = _runs[target.id];
+    if (_pickerGameIds.contains(target.id) ||
+        (existing != null && existing.fromPrefix)) {
+      return _busy(target);
+    }
+    final run = existing ?? _start(target);
+    if (run == null) return _busy(target);
+    final outcome = await run.outcome;
+    final result = outcome.result;
+    if (result == null) {
+      final error = outcome.error;
+      final reason = error is LaunchConfigError ? error.message : '$error';
+      stderr.writeln('tsumige: could not launch ${target.title}: $reason');
+      return 1;
+    }
+    if (result.quickFailure) {
+      stderr.writeln(
+        'tsumige: ${target.title} exited right away. '
+        'Log: ${result.logFile.path}',
+      );
+      return 1;
+    }
+    return 0;
   }
 
-  Future<void> _run(BuildContext context, core.Game game,
-      {String? overrideExe}) async {
-    if (!_busyGameIds.add(game.id)) return;
+  int _busy(core.Game game) {
+    stderr.writeln('tsumige: ${game.title} is busy');
+    return 1;
+  }
+
+  Future<void> _runUi(
+    BuildContext context,
+    core.Game game, {
+    String? overrideExe,
+  }) async {
+    final run = _start(game, overrideExe: overrideExe);
+    if (run == null) return;
+    final outcome = await run.outcome;
+    if (!context.mounted) return;
+    final result = outcome.result;
+    if (result != null) {
+      if (result.startedInSteam) {
+        Toast(context).show(steamUntrackedOnMacOSMessage);
+      }
+      if (result.quickFailure) {
+        Toast(context).showError(
+          '${game.title} exited right away. Log: ${result.logFile.path}',
+        );
+      }
+    } else if (outcome.error is LaunchConfigError) {
+      Toast(context).showError((outcome.error as LaunchConfigError).message);
+    } else {
+      Toast(context).showError('Failed to launch ${game.title}');
+    }
+  }
+
+  /// Registers and starts a run without an await in between, so two callers
+  /// cannot both start the game. Null when the game is already busy.
+  _ActiveRun? _start(core.Game game, {String? overrideExe}) {
+    if (_isBusy(game.id)) return null;
+    final run = (
+      outcome: _execute(game, overrideExe: overrideExe),
+      fromPrefix: overrideExe != null,
+    );
+    _runs[game.id] = run;
+    return run;
+  }
+
+  Future<_LaunchOutcome> _execute(core.Game game, {String? overrideExe}) async {
     try {
       final flatpakSteam = await _useFlatpakSteam(game);
       var refreshed = false;
@@ -181,31 +286,32 @@ class LaunchActions {
       if (result.sessionSeconds != null && !refreshed) {
         _ref.invalidate(libraryProvider);
       }
-      if (!context.mounted) return;
-      if (result.startedInSteam) {
-        Toast(context).show(steamUntrackedOnMacOSMessage);
-      }
-      if (result.quickFailure) {
-        Toast(context).showError(
-          '${game.title} exited right away. Log: ${result.logFile.path}',
-        );
-      }
-    } on LaunchConfigError catch (e) {
-      if (context.mounted) Toast(context).showError(e.message);
+      return _LaunchOutcome(result: result);
     } catch (e) {
-      debugPrint('$e');
-      if (context.mounted) {
-        Toast(context).showError('Failed to launch ${game.title}');
-      }
+      if (e is! LaunchConfigError) debugPrint('$e');
+      return _LaunchOutcome(error: e);
     } finally {
-      _busyGameIds.remove(game.id);
+      _runs.remove(game.id);
       _ref.read(runningGamesProvider.notifier).remove(game.id);
     }
   }
+
+  Future<bool> _useFlatpakSteam(core.Game game) async {
+    final platform = _ref.read(hostPlatformProvider);
+    if (!platform.isLinux ||
+        effectiveLaunchMode(game, platform) != core.LaunchMode.steam) {
+      return false;
+    }
+    final hostSteam = platform.inFlatpak
+        ? await findOnHostPathAsync('steam')
+        : findOnPath('steam', Platform.environment, platform: platform);
+    if (hostSteam != null) return false;
+    return _ref.read(flatpakSteamDetectorProvider)(platform);
+  }
 }
 
-/// Keep-alive: a launch runs for the whole play session, and `_run` reports
-/// its end through this ref. An auto-dispose ref could be dead by then.
+/// Keep-alive: a launch runs for the whole play session, and `_execute`
+/// reports its end through this ref. An auto-dispose ref could be dead by then.
 @Riverpod(keepAlive: true)
 LaunchActions launchActions(Ref ref) => LaunchActions(ref);
 
