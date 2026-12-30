@@ -15,6 +15,11 @@ typedef PlayGameWithLogHandler = Future<int> Function(
   String gameId,
   void Function(String message) log,
 );
+typedef PhonePlayHandler = Future<int> Function(
+  int width,
+  int height,
+  void Function(String message) log,
+);
 typedef ShowWindowHandler = Future<void> Function();
 
 const MethodChannel appInstanceChannel = MethodChannel('tsumige/app_instance');
@@ -37,6 +42,7 @@ class AppInstance {
   AppInstance({
     PlayGameHandler? onPlay,
     PlayGameWithLogHandler? onPlayWithLog,
+    this._onPhonePlay,
     required this._onShowWindow,
     this._channel = appInstanceChannel,
     this.onPendingChanged,
@@ -46,6 +52,7 @@ class AppInstance {
 
   final PlayGameHandler? _onPlay;
   final PlayGameWithLogHandler? _onPlayWithLog;
+  final PhonePlayHandler? _onPhonePlay;
   final ShowWindowHandler _onShowWindow;
   final MethodChannel _channel;
   final void Function(int count)? onPendingChanged;
@@ -75,6 +82,8 @@ class AppInstance {
     switch (call.method) {
       case 'play':
         return _handlePlay(call.arguments);
+      case 'phonePlay':
+        return _handlePhonePlay(call.arguments);
       case 'showWindow':
         await _onShowWindow();
         return true;
@@ -89,6 +98,28 @@ class AppInstance {
     final gameId = rawId is String ? rawId : '';
     if (gameId.isEmpty) return 1;
 
+    return _runPending(map, (log) {
+      if (_onPlayWithLog != null) {
+        return _onPlayWithLog(gameId, log);
+      }
+      return _onPlay!(gameId);
+    });
+  }
+
+  Future<int> _handlePhonePlay(Object? arguments) async {
+    final handler = _onPhonePlay;
+    final map = arguments is Map ? arguments : null;
+    final width = map?['width'];
+    final height = map?['height'];
+    if (handler == null || width is! int || height is! int) return 1;
+
+    return _runPending(map, (log) => handler(width, height, log));
+  }
+
+  Future<int> _runPending(
+    Map<Object?, Object?>? map,
+    Future<int> Function(void Function(String message) log) run,
+  ) async {
     final rawRequestId = map?['requestId'];
     final requestId = rawRequestId is int ? rawRequestId : null;
     void log(String message) {
@@ -109,10 +140,7 @@ class AppInstance {
     _pendingPlayCount++;
     onPendingChanged?.call(_pendingPlayCount);
     try {
-      if (_onPlayWithLog != null) {
-        return await _onPlayWithLog(gameId, log);
-      }
-      return await _onPlay!(gameId);
+      return await run(log);
     } catch (_) {
       return 1;
     } finally {

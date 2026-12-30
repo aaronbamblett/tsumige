@@ -206,4 +206,122 @@ void main() {
       {'requestId': 42, 'message': 'tsumige: no game with id missing-id'},
     ]);
   });
+
+  test('phonePlay passes size, routes log and tracks pending state', () async {
+    final printed = <Map<Object?, Object?>>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'ready') {
+        return <String, Object?>{'showWindow': false};
+      }
+      if (call.method == 'printError') {
+        printed.add(Map<Object?, Object?>.from(call.arguments as Map));
+      }
+      return null;
+    });
+
+    final completer = Completer<int>();
+    final sizes = <(int, int)>[];
+    final counts = <int>[];
+    final instance = AppInstance(
+      onPlay: (_) async => 0,
+      onPhonePlay: (width, height, log) {
+        sizes.add((width, height));
+        log('tsumige: launching at ${width}x$height');
+        return completer.future;
+      },
+      onShowWindow: () async {},
+      onPendingChanged: counts.add,
+    );
+    addTearDown(instance.dispose);
+    await instance.init();
+
+    final future = invokeFromNative('phonePlay', {
+      'width': 2856,
+      'height': 1280,
+      'requestId': 7,
+    });
+    await Future<void>.delayed(Duration.zero);
+
+    expect(instance.hasPendingPlay, isTrue);
+    expect(instance.pendingPlayCount, 1);
+    expect(sizes, [(2856, 1280)]);
+
+    completer.complete(4);
+    expect(await future, 4);
+    expect(counts, [1, 0]);
+    expect(instance.hasPendingPlay, isFalse);
+    expect(printed, [
+      {'requestId': 7, 'message': 'tsumige: launching at 2856x1280'},
+    ]);
+  });
+
+  test(
+    'phonePlay with bad arguments or no handler returns 1 without pending',
+    () async {
+      messenger.setMockMethodCallHandler(
+        channel,
+        (_) async => <String, Object?>{'showWindow': false},
+      );
+      var called = false;
+      final counts = <int>[];
+      final withHandler = AppInstance(
+        onPlay: (_) async => 0,
+        onPhonePlay: (_, _, _) async {
+          called = true;
+          return 0;
+        },
+        onShowWindow: () async {},
+        onPendingChanged: counts.add,
+      );
+      addTearDown(withHandler.dispose);
+      await withHandler.init();
+
+      expect(await invokeFromNative('phonePlay', {'width': 2856}), 1);
+      expect(
+        await invokeFromNative('phonePlay', {'width': '2856', 'height': 1280}),
+        1,
+      );
+      expect(await invokeFromNative('phonePlay', null), 1);
+      expect(called, isFalse);
+      expect(counts, isEmpty);
+
+      final withoutHandler = AppInstance(
+        onPlay: (_) async => 0,
+        onShowWindow: () async {},
+      );
+      addTearDown(withoutHandler.dispose);
+      await withoutHandler.init();
+
+      expect(
+        await invokeFromNative('phonePlay', {'width': 2856, 'height': 1280}),
+        1,
+      );
+      expect(withoutHandler.hasPendingPlay, isFalse);
+    },
+  );
+
+  test(
+    'phonePlay handler error becomes exit code 1 and clears pending state',
+    () async {
+      messenger.setMockMethodCallHandler(
+        channel,
+        (_) async => <String, Object?>{'showWindow': false},
+      );
+      final instance = AppInstance(
+        onPlay: (_) async => 0,
+        onPhonePlay: (_, _, _) async => throw StateError('boom'),
+        onShowWindow: () async {},
+      );
+      addTearDown(instance.dispose);
+      await instance.init();
+
+      final result = await invokeFromNative('phonePlay', {
+        'width': 1920,
+        'height': 1080,
+      });
+
+      expect(result, 1);
+      expect(instance.hasPendingPlay, isFalse);
+    },
+  );
 }

@@ -11,6 +11,10 @@ constexpr const gchar* kPlayOwnerArg = "--play-owner";
 constexpr guint kOwnerWaitTimeoutSeconds = 20;
 constexpr guint kOwnerIdleTimeoutSeconds = 30;
 constexpr guint kDartReadyTimeoutSeconds = 30;
+constexpr const gchar* kPlayUsage =
+    "Usage: tsumige [--play <game-id> | --phone-play <width>x<height>]\n";
+constexpr gint kMinPhoneDimension = 320;
+constexpr gint kMaxPhoneDimension = 7680;
 }  // namespace
 
 struct PendingPlay {
@@ -18,6 +22,9 @@ struct PendingPlay {
   gint64 request_id;
   GApplicationCommandLine* cmdline;
   gchar* game_id;
+  gboolean is_phone;
+  gint width;
+  gint height;
   gboolean answered;
 };
 
@@ -60,9 +67,17 @@ static void pending_play_unref(PendingPlay* play) {
   }
 }
 
+struct PlayArgs {
+  gboolean is_phone;
+  gchar* game_id;
+  gint width;
+  gint height;
+};
+
 enum class PlayArgResult {
   kNone,
   kPlay,
+  kPhonePlay,
   kInvalid,
 };
 
@@ -76,29 +91,75 @@ static gboolean has_play_owner_arg(gchar* const* arguments) {
   return FALSE;
 }
 
-static PlayArgResult parse_play_arg(gchar* const* arguments,
-                                    gchar** out_game_id) {
-  if (out_game_id != nullptr) *out_game_id = nullptr;
+static gboolean parse_phone_dimension(const gchar** cursor, gint* out) {
+  const gchar* p = *cursor;
+  if (!g_ascii_isdigit(*p)) return FALSE;
+  gint value = 0;
+  while (g_ascii_isdigit(*p)) {
+    value = value * 10 + (*p - '0');
+    if (value > kMaxPhoneDimension) return FALSE;
+    ++p;
+  }
+  *cursor = p;
+  *out = value;
+  return value >= kMinPhoneDimension;
+}
+
+static gboolean parse_phone_size(const gchar* text, gint* width, gint* height) {
+  const gchar* p = text;
+  if (!parse_phone_dimension(&p, width) || *p != 'x') return FALSE;
+  ++p;
+  return parse_phone_dimension(&p, height) && *p == '\0';
+}
+
+static PlayArgResult parse_play_arg(gchar* const* arguments, PlayArgs* out) {
+  if (out != nullptr) {
+    out->is_phone = FALSE;
+    out->game_id = nullptr;
+    out->width = 0;
+    out->height = 0;
+  }
   if (arguments == nullptr) return PlayArgResult::kNone;
+  PlayArgResult result = PlayArgResult::kNone;
+  const gchar* value = nullptr;
+  gint width = 0;
+  gint height = 0;
   for (int i = 1; arguments[i] != nullptr; ++i) {
-    if (g_strcmp0(arguments[i], "--play") == 0) {
-      const gchar* id = arguments[i + 1];
-      if (id == nullptr || id[0] == '\0') {
-        return PlayArgResult::kInvalid;
-      }
-      if (out_game_id != nullptr) *out_game_id = g_strdup(id);
-      return PlayArgResult::kPlay;
+    const gchar* arg = arguments[i];
+    const gboolean is_phone = g_strcmp0(arg, "--phone-play") == 0 ||
+                              g_str_has_prefix(arg, "--phone-play=");
+    const gboolean is_play =
+        g_strcmp0(arg, "--play") == 0 || g_str_has_prefix(arg, "--play=");
+    if (!is_phone && !is_play) continue;
+    if (result != PlayArgResult::kNone) return PlayArgResult::kInvalid;
+
+    const gchar* eq = g_strstr_len(arg, -1, "=");
+    if (eq != nullptr) {
+      value = eq + 1;
+    } else if (arguments[i + 1] != nullptr) {
+      value = arguments[++i];
+    } else {
+      return PlayArgResult::kInvalid;
     }
-    if (g_str_has_prefix(arguments[i], "--play=")) {
-      const gchar* id = arguments[i] + 7;
-      if (id[0] == '\0') {
+    if (is_phone) {
+      if (!parse_phone_size(value, &width, &height)) {
         return PlayArgResult::kInvalid;
       }
-      if (out_game_id != nullptr) *out_game_id = g_strdup(id);
-      return PlayArgResult::kPlay;
+      result = PlayArgResult::kPhonePlay;
+    } else {
+      if (value[0] == '\0') return PlayArgResult::kInvalid;
+      result = PlayArgResult::kPlay;
     }
   }
-  return PlayArgResult::kNone;
+  if (result == PlayArgResult::kNone || out == nullptr) return result;
+  out->is_phone = result == PlayArgResult::kPhonePlay;
+  if (out->is_phone) {
+    out->width = width;
+    out->height = height;
+  } else {
+    out->game_id = g_strdup(value);
+  }
+  return result;
 }
 
 static gboolean bus_name_has_owner(GDBusConnection* bus, const gchar* name) {
@@ -444,6 +505,10 @@ static PendingPlay* find_active_play_by_id(MyApplication* self,
   return nullptr;
 }
 
+static const gchar* play_method(const PendingPlay* play) {
+  return play->is_phone ? "phonePlay" : "play";
+}
+
 static void on_play_response(GObject* object,
                              GAsyncResult* result,
                              gpointer user_data) {
@@ -463,12 +528,11 @@ static void on_play_response(GObject* object,
       if (value != nullptr && fl_value_get_type(value) == FL_VALUE_TYPE_INT) {
         exit_code = static_cast<int>(fl_value_get_int(value));
       } else if (error != nullptr) {
-        g_warning("play('%s') returned error: %s", play->game_id,
-                  error->message);
+        g_warning("%s returned error: %s", play_method(play), error->message);
       }
     } else if (error != nullptr &&
                !g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
-      g_warning("play('%s') channel error: %s", play->game_id, error->message);
+      g_warning("%s channel error: %s", play_method(play), error->message);
     }
     complete_pending_play(self, play, exit_code, TRUE);
   }
@@ -487,22 +551,31 @@ static void dispatch_play(MyApplication* self, PendingPlay* play) {
   data->app = MY_APPLICATION(g_object_ref(self));
   data->play = pending_play_ref(play);
   g_autoptr(FlValue) args = fl_value_new_map();
-  fl_value_set_string_take(args, "gameId", fl_value_new_string(play->game_id));
+  if (play->is_phone) {
+    fl_value_set_string_take(args, "width", fl_value_new_int(play->width));
+    fl_value_set_string_take(args, "height", fl_value_new_int(play->height));
+  } else {
+    fl_value_set_string_take(args, "gameId",
+                             fl_value_new_string(play->game_id));
+  }
   fl_value_set_string_take(args, "requestId",
                            fl_value_new_int(play->request_id));
-  fl_method_channel_invoke_method(self->app_instance_channel, "play", args,
-                                  self->channel_cancellable, on_play_response,
-                                  data);
+  fl_method_channel_invoke_method(self->app_instance_channel, play_method(play),
+                                  args, self->channel_cancellable,
+                                  on_play_response, data);
 }
 
 static void enqueue_or_dispatch_play(MyApplication* self,
                                      GApplicationCommandLine* cmdline,
-                                     const gchar* game_id) {
+                                     const PlayArgs* args) {
   PendingPlay* play = g_new0(PendingPlay, 1);
   play->ref_count = 1;
   play->request_id = ++self->next_play_request_id;
   play->cmdline = G_APPLICATION_COMMAND_LINE(g_object_ref(cmdline));
-  play->game_id = g_strdup(game_id);
+  play->game_id = g_strdup(args->game_id);
+  play->is_phone = args->is_phone;
+  play->width = args->width;
+  play->height = args->height;
 
   g_hash_table_add(self->active_plays, play);
   g_application_hold(G_APPLICATION(self));
@@ -738,13 +811,13 @@ static gint my_application_command_line(GApplication* application,
   gint argc = 0;
   gchar** argv = g_application_command_line_get_arguments(cmdline, &argc);
   const gboolean is_owner = has_play_owner_arg(argv);
-  g_autofree gchar* game_id = nullptr;
-  const PlayArgResult parsed = parse_play_arg(argv, &game_id);
+  PlayArgs play = {};
+  const PlayArgResult parsed = parse_play_arg(argv, &play);
+  g_autofree gchar* game_id = play.game_id;
   g_strfreev(argv);
 
   if (parsed == PlayArgResult::kInvalid) {
-    g_application_command_line_printerr(
-        cmdline, "Usage: tsumige [--play <game-id>]\n");
+    g_application_command_line_printerr(cmdline, "%s", kPlayUsage);
     g_application_command_line_set_exit_status(cmdline, 2);
     return 2;
   }
@@ -762,7 +835,7 @@ static gint my_application_command_line(GApplication* application,
     return 0;
   }
 
-  if (parsed == PlayArgResult::kPlay) {
+  if (parsed == PlayArgResult::kPlay || parsed == PlayArgResult::kPhonePlay) {
     if (self->dart_ready_timed_out && !self->dart_ready) {
       g_application_command_line_set_exit_status(cmdline, 1);
       return 1;
@@ -770,7 +843,7 @@ static gint my_application_command_line(GApplication* application,
     if (self->window == nullptr) {
       ensure_window_and_engine(self, FALSE);
     }
-    enqueue_or_dispatch_play(self, cmdline, game_id);
+    enqueue_or_dispatch_play(self, cmdline, &play);
     release_owner_hold(self);
     return 0;
   }
@@ -793,7 +866,7 @@ static gboolean my_application_local_command_line(GApplication* application,
   MyApplication* self = MY_APPLICATION(application);
   const PlayArgResult parsed = parse_play_arg(*arguments, nullptr);
   if (parsed == PlayArgResult::kInvalid) {
-    g_printerr("Usage: tsumige [--play <game-id>]\n");
+    g_printerr("%s", kPlayUsage);
     *exit_status = 2;
     return TRUE;
   }
@@ -815,7 +888,7 @@ static gboolean my_application_local_command_line(GApplication* application,
         ->local_command_line(application, arguments, exit_status);
   }
 
-  if (parsed == PlayArgResult::kPlay) {
+  if (parsed == PlayArgResult::kPlay || parsed == PlayArgResult::kPhonePlay) {
     g_application_set_flags(
         application,
         static_cast<GApplicationFlags>(g_application_get_flags(application) |
