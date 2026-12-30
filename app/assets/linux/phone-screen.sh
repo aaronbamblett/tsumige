@@ -168,20 +168,26 @@ cmd_check() {
 
 cmd_up() {
   [ $# -eq 2 ] || usage
-  local W=$1 H=$2 WL pw saved
+  local W=$1 H=$2 WL pw saved SELF
   { valid_dim "$W" && valid_dim "$H"; } || die "Width and height must be whole numbers from 320 to 7680." 2
   state_dir
   WL=${WAYLAND_DISPLAY:-$(systemctl --user show-environment 2>/dev/null | sed -n 's/^WAYLAND_DISPLAY=//p')}
   [ -n "$WL" ] || die "WAYLAND_DISPLAY is unknown, so the virtual screen cannot start."
-  local -a extra=()
+  case $0 in
+    /*) SELF=$0 ;;
+    *) SELF=$PWD/$0 ;;
+  esac
+  case $SELF in
+    *[!A-Za-z0-9/._-]*) die "The script path $SELF contains characters this script does not allow." ;;
+  esac
+  local unit_arg="''"
+  local -a extra=(-p TimeoutStopSec=30)
   if [ -n "${TSUMIGE_SUNSHINE_UNIT:-}" ]; then
     [[ $TSUMIGE_SUNSHINE_UNIT =~ ^[A-Za-z0-9@._:-]+$ ]] || die "TSUMIGE_SUNSHINE_UNIT is not a valid unit name." 2
-    extra=(
-      -p "BindsTo=$TSUMIGE_SUNSHINE_UNIT"
-      -p "After=$TSUMIGE_SUNSHINE_UNIT"
-      -p "ExecStopPost=/bin/sh -c 'grep -qx yes $STATE/stopping || systemctl --user stop --no-block $TSUMIGE_SUNSHINE_UNIT'"
-    )
+    unit_arg=$TSUMIGE_SUNSHINE_UNIT
+    extra+=(-p "BindsTo=$TSUMIGE_SUNSHINE_UNIT" -p "After=$TSUMIGE_SUNSHINE_UNIT")
   fi
+  extra+=(-p "ExecStopPost=/bin/sh -c 'grep -qx yes \"\$0/stopping\" || { [ -z \"\$1\" ] || systemctl --user stop --no-block \"\$1\"; /bin/bash \"\$2\" close phone; }' $STATE $unit_arg $SELF")
 
   set_stopping yes
   systemctl --user stop "$STOP_TIMER" >/dev/null 2>&1

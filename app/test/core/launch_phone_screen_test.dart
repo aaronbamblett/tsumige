@@ -205,6 +205,50 @@ String kscreenRestored({String primary = 'DP-1'}) => kscreen([
   ('Virtual-tsumige', 2, '5120,0', '1920x1080'),
 ]);
 
+String hookOf(List<String> args) =>
+    args.firstWhere((a) => a.startsWith('ExecStopPost=')).substring('ExecStopPost='.length);
+
+Future<Phone> _upWithSunshine() async {
+  final f = Phone();
+  f.put('kscreen.txt', kscreenBefore());
+  f.put('kscreen-after.txt', kscreenAfter('1920x1080'));
+  f.put('kscreen-restored.txt', kscreenRestored());
+  final r = await f.script(['up', '1920', '1080'], extraEnv: {'TSUMIGE_SUNSHINE_UNIT': 'sunshine.service'});
+  expect(r.exitCode, 0, reason: '${r.stderr}');
+  return f;
+}
+
+Future<Process> _phoneGame(Phone f) async {
+  final dir = Directory(p.join(f.root.path, 'gs-hook'))..createSync();
+  Link(p.join(dir.path, 'gamescope')).createSync(_findReal('sleep')!);
+  final game = await Process.start(p.join(dir.path, 'gamescope'), ['300']);
+  addTearDown(() => game.kill(ProcessSignal.sigkill));
+  f.addProcess('4001', environ: ['TSUMIGE_RUN=phone'], comm: 'gamescopereaper', ppid: game.pid);
+  return game;
+}
+
+void _stubSystemctlReportingGame(Phone f) {
+  File(p.join(f.bin.path, 'systemctl')).writeAsStringSync(r'''#!/bin/bash
+{ printf 'CALL %s\n' "${0##*/}"; for a in "$@"; do printf 'ARG %s\n' "$a"; done; } >> "$TSUMIGE_TEST_LOG"
+case " $* " in
+  *" --no-block "*) kill -0 "$GAME_PID" 2>/dev/null && printf 'GAME_ALIVE\n' >> "$TSUMIGE_TEST_LOG" ;;
+esac
+exit 0
+''');
+  Process.runSync('chmod', ['755', p.join(f.bin.path, 'systemctl')]);
+}
+
+Future<ProcessResult> _runHook(Phone f, Process game) async {
+  final command = hookOf(f.callsTo('systemd-run').single);
+  f.log.writeAsStringSync('');
+  return Process.run(
+    '/bin/sh',
+    ['-c', command],
+    environment: {...f.env, 'GAME_PID': '${game.pid}'},
+    includeParentEnvironment: false,
+  );
+}
+
 void main() {
   final linux = Platform.isLinux;
 
@@ -269,7 +313,8 @@ void main() {
       expect(run, contains('WAYLAND_DISPLAY=wayland-1'));
       expect(run, contains('QT_QPA_PLATFORM=wayland'));
       expect(run.contains('BindsTo=sunshine.service'), isFalse);
-      expect(run.any((a) => a.startsWith('ExecStopPost=')), isFalse);
+      expect(run, contains('TimeoutStopSec=30'));
+      expect(hookOf(run), contains('close phone'));
 
       final password = run[run.indexOf('--password') + 1];
       expect(password.length, greaterThanOrEqualTo(20));
@@ -340,39 +385,84 @@ void main() {
       expect(cancel, lessThan(start));
     });
 
-    test('BindsTo and ExecStopPost are only added with TSUMIGE_SUNSHINE_UNIT', () async {
+    test('BindsTo is only added with TSUMIGE_SUNSHINE_UNIT and the hook is always present', () async {
+      final f = await _upWithSunshine();
+      final withSunshine = f.callsTo('systemd-run').single;
+      expect(withSunshine, contains('BindsTo=sunshine.service'));
+      expect(withSunshine, contains('After=sunshine.service'));
+      expect(hookOf(withSunshine), contains('sunshine.service'));
+
+      final without = Phone();
+      without.put('kscreen.txt', kscreenBefore());
+      without.put('kscreen-after.txt', kscreenAfter('1920x1080'));
+      without.put('kscreen-restored.txt', kscreenRestored());
+      await without.script(['up', '1920', '1080']);
+      final run = without.callsTo('systemd-run').single;
+      expect(run.any((a) => a.startsWith('BindsTo=')), isFalse);
+      expect(run.any((a) => a.startsWith('After=')), isFalse);
+      expect(hookOf(run), contains('close phone'));
+    });
+
+    test('the recorded hook stops Sunshine first and then closes the phone game', () async {
+      final f = await _upWithSunshine();
+      final game = await _phoneGame(f);
+      File(p.join(f.stateDir, 'stopping')).writeAsStringSync('no\n');
+      _stubSystemctlReportingGame(f);
+
+      final r = await _runHook(f, game);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(f.callsTo('systemctl').single, containsAllInOrder(['--user', 'stop', '--no-block', 'sunshine.service']));
+      expect(f.log.readAsStringSync(), contains('GAME_ALIVE\n'));
+      await game.exitCode.timeout(const Duration(seconds: 5));
+    });
+
+    test('the recorded hook without a Sunshine unit only closes the phone game', () async {
       final f = Phone();
       f.put('kscreen.txt', kscreenBefore());
       f.put('kscreen-after.txt', kscreenAfter('1920x1080'));
       f.put('kscreen-restored.txt', kscreenRestored());
-      await f.script(['up', '1920', '1080'], extraEnv: {'TSUMIGE_SUNSHINE_UNIT': 'sunshine.service'});
-      final run = f.callsTo('systemd-run').single;
-      expect(run, contains('BindsTo=sunshine.service'));
-      expect(run, contains('After=sunshine.service'));
-      final post = run.firstWhere((a) => a.startsWith('ExecStopPost='));
-      final command = post.substring('ExecStopPost='.length);
-      expect(command, contains('stop --no-block sunshine.service'));
+      await f.script(['up', '1920', '1080']);
+      final game = await _phoneGame(f);
+      File(p.join(f.stateDir, 'stopping')).writeAsStringSync('no\n');
+      _stubSystemctlReportingGame(f);
 
-      final cases = <String, String>{
-        'yes': command,
-        'no': command,
-        'missing': command.replaceAll(f.stateDir, p.join(f.root.path, 'absent')),
-      };
-      for (final entry in cases.entries) {
-        if (entry.key != 'missing') {
-          File(p.join(f.stateDir, 'stopping')).writeAsStringSync('${entry.key}\n');
-        }
-        f.log.writeAsStringSync('');
-        final stop = await Process.run(
-          '/bin/sh',
-          ['-c', entry.value],
-          environment: {'PATH': f.bin.path, 'XDG_RUNTIME_DIR': f.xdg.path, 'TSUMIGE_TEST_LOG': f.log.path, 'TSUMIGE_STUB_DIR': f.stub.path},
-          includeParentEnvironment: false,
-        );
-        expect(stop.exitCode, 0, reason: '${entry.key} ${stop.stderr}');
-        final stopped = f.callsTo('systemctl').any((a) => a.contains('--no-block'));
-        expect(stopped, entry.key != 'yes', reason: entry.key);
-      }
+      final r = await _runHook(f, game);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(f.callsTo('systemctl'), isEmpty);
+      await game.exitCode.timeout(const Duration(seconds: 5));
+    });
+
+    test('the recorded hook does nothing on a deliberate stop', () async {
+      final f = await _upWithSunshine();
+      final game = await _phoneGame(f);
+      File(p.join(f.stateDir, 'stopping')).writeAsStringSync('yes\n');
+      _stubSystemctlReportingGame(f);
+
+      final r = await _runHook(f, game);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(f.callsTo('systemctl'), isEmpty);
+      var gone = false;
+      game.exitCode.then((_) => gone = true);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(gone, isFalse);
+    });
+
+    test('up refuses a script path with a space before stopping anything', () async {
+      final f = Phone();
+      f.put('kscreen.txt', kscreenBefore());
+      final dir = Directory(p.join(f.root.path, 'my dir'))..createSync();
+      final copy = File(p.join(dir.path, 'phone-screen.sh'))
+        ..writeAsStringSync(File(scriptPath).readAsStringSync());
+      final r = await Process.run(
+        '/bin/bash',
+        [copy.path, 'up', '1920', '1080'],
+        environment: f.env,
+        includeParentEnvironment: false,
+      );
+      expect(r.exitCode, isNot(0));
+      expect(r.stderr, contains('script path'));
+      expect(f.callsTo('systemd-run'), isEmpty);
+      expect(f.callsTo('systemctl').any((a) => a.contains('stop')), isFalse);
     });
 
     test('down writes yes and schedules the removal 3 seconds later', () async {
