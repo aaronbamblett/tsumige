@@ -742,6 +742,74 @@ void main() {
     expect(markerFile().existsSync(), isFalse);
   });
 
+  test('a phone launch that exits 0 within the window is a quick failure',
+      () async {
+    const phone =
+        PhoneScreen(width: 2856, height: 1280, runTag: 'phone-1');
+    final store = storeWith(nativeGame());
+    final starter = FakeStarter((command, log) async {
+      Future<int> exit() async {
+        now = now.add(const Duration(seconds: 1));
+        return 0;
+      }
+
+      return FakeStartedProcess(pid: 7, exitCode: exit());
+    });
+    final result = await runner(store: store, starter: starter).launch(
+      nativeGame(),
+      defaults,
+      phoneScreen: phone,
+    );
+    expect(result.exitCode, 0);
+    expect(result.quickFailure, isTrue);
+    expect(result.sessionSeconds, isNull);
+    expect(store.current.library.games.single.playSessions, isEmpty);
+    expect(markerFile().existsSync(), isFalse);
+  });
+
+  test('a phone launch that exits 0 after the window records a session',
+      () async {
+    const phone =
+        PhoneScreen(width: 2856, height: 1280, runTag: 'phone-1');
+    final store = storeWith(nativeGame());
+    final starter = FakeStarter((command, log) async {
+      Future<int> exit() async {
+        now = now.add(const Duration(seconds: 90));
+        return 0;
+      }
+
+      return FakeStartedProcess(pid: 7, exitCode: exit());
+    });
+    final result = await runner(store: store, starter: starter).launch(
+      nativeGame(),
+      defaults,
+      phoneScreen: phone,
+    );
+    expect(result.exitCode, 0);
+    expect(result.quickFailure, isFalse);
+    expect(result.sessionSeconds, 90);
+    expect(store.current.library.games.single.playSessions, hasLength(1));
+  });
+
+  test('a desktop launch that exits 0 within the window still records',
+      () async {
+    final store = storeWith(nativeGame());
+    final starter = FakeStarter((command, log) async {
+      Future<int> exit() async {
+        now = now.add(const Duration(seconds: 1));
+        return 0;
+      }
+
+      return FakeStartedProcess(pid: 7, exitCode: exit());
+    });
+    final result = await runner(store: store, starter: starter)
+        .launch(nativeGame(), defaults);
+    expect(result.exitCode, 0);
+    expect(result.quickFailure, isFalse);
+    expect(result.sessionSeconds, 1);
+    expect(store.current.library.games.single.playSessions, hasLength(1));
+  });
+
   test('a refused phone launch starts no process and writes no marker',
       () async {
     const phone =

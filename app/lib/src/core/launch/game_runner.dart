@@ -335,7 +335,8 @@ class GameRunner {
       final elapsed = clock().difference(startedAt);
       var seconds = elapsed.inSeconds;
       if (seconds < 0) seconds = 0;
-      final quickFailure = code != 0 && elapsed < quickFailWindow;
+      final quickFailure = (code != 0 || phoneScreen != null) &&
+          elapsed < quickFailWindow;
       int? recorded;
       if (overrideExe == null && !quickFailure) {
         await recordSession(store, game.id, startedAt, seconds);
