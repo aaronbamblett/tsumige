@@ -96,8 +96,15 @@ Future<int> playRequestedGame(
   ProviderContainer container,
   String gameId, {
   void Function(String message)? log,
+}) => container.read(launchActionsProvider).playById(gameId, log: log);
+
+Future<int> playRequestedOnPhone(
+  ProviderContainer container,
+  int width,
+  int height, {
+  void Function(String message)? log,
 }) =>
-    container.read(launchActionsProvider).playById(gameId, log: log);
+    container.read(launchActionsProvider).playOnPhone(width, height, log: log);
 
 /// App entry. Never loads the library: the root widget does that through
 /// [libraryProvider] so startup always lands on a loading, error, or library
@@ -137,6 +144,8 @@ Future<void> main() async {
     appInstance = AppInstance(
       onPlayWithLog: (gameId, log) =>
           playRequestedGame(container, gameId, log: log),
+      onPhonePlay: (width, height, log) =>
+          playRequestedOnPhone(container, width, height, log: log),
       onShowWindow: () async {
         await appReadyToShow.future;
         await showDesktopWindow();
@@ -155,10 +164,7 @@ Future<void> main() async {
   );
   registerFontLicenses();
   runApp(
-    UncontrolledProviderScope(
-      container: container,
-      child: const TsumigeApp(),
-    ),
+    UncontrolledProviderScope(container: container, child: const TsumigeApp()),
   );
   appReadyToShow.complete();
   if (Platform.isLinux && showWindowOnStartup) {

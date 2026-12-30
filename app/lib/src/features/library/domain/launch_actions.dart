@@ -7,7 +7,9 @@
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
@@ -18,6 +20,7 @@ import '../../../core/launch/launch_modes.dart';
 import '../../../core/launch/process_table.dart';
 import '../../../core/launch/session_recorder.dart';
 import '../../../core/model.dart' as core;
+import '../../../core/phone_play.dart';
 import '../../../utils/platform/platform_runtime.dart';
 import '../../../utils/prefs/app_prefs.dart';
 import '../../../utils/toast.dart';
@@ -51,6 +54,22 @@ GameRunner gameRunner(Ref ref) {
     platform: platform,
   );
 }
+
+final phoneSelectionProvider = Provider<PhoneSelection>(
+  (ref) => PhoneSelection(dir: ref.watch(dataDirProvider)),
+);
+
+final phoneScreenHostProvider = Provider<PhoneScreenHost>(
+  (ref) => PhoneScreenHost(
+    dir: ref.watch(dataDirProvider),
+    platform: ref.watch(hostPlatformProvider),
+  ),
+);
+
+final phoneScriptLoaderProvider = Provider<Future<String> Function()>(
+  (ref) =>
+      () => rootBundle.loadString('assets/linux/phone-screen.sh'),
+);
 
 /// The session store behind [gameRunnerProvider], shared with startup
 /// recovery so both write through the repository.
@@ -128,6 +147,7 @@ class LaunchActions {
   final Ref _ref;
   final Map<String, _ActiveRun> _runs = <String, _ActiveRun>{};
   final Set<String> _pickerGameIds = <String>{};
+  bool _phoneActive = false;
 
   LaunchDefaults _defaults() => LaunchDefaults(
         prefix: _ref.read(launchPrefixProvider),
@@ -171,45 +191,154 @@ class LaunchActions {
   }) async {
     final void Function(String) writeErr =
         log ?? (message) => stderr.writeln(message);
+    final loaded = await _loadLibrary(writeErr);
+    if (loaded == null) return 3;
+    final game = _findGame(loaded, gameId);
+    if (game == null) {
+      writeErr('tsumige: no game with id $gameId');
+      return 3;
+    }
+    final existing = _runs[game.id];
+    if (_pickerGameIds.contains(game.id) ||
+        (existing != null && existing.fromPrefix)) {
+      return _busy(game, writeErr);
+    }
+    final run = existing ?? _start(game);
+    if (run == null) return _busy(game, writeErr);
+    return _reportOutcome(game, await run.outcome, writeErr);
+  }
+
+  /// Runs the game the phone chose at [width]x[height] and moves it onto the
+  /// hidden phone screen. Same contract as [playById]. Never throws.
+  Future<int> playOnPhone(
+    int width,
+    int height, {
+    void Function(String message)? log,
+  }) async {
+    final void Function(String) writeErr =
+        log ?? (message) => stderr.writeln(message);
+    if (_phoneActive) {
+      writeErr('tsumige: a game is already being played on the phone');
+      return 1;
+    }
+    _phoneActive = true;
+    try {
+      return await _playOnPhone(width, height, writeErr);
+    } finally {
+      _phoneActive = false;
+    }
+  }
+
+  Future<int> _playOnPhone(
+    int width,
+    int height,
+    void Function(String) writeErr,
+  ) async {
+    final gameId = await _ref.read(phoneSelectionProvider).take();
+    if (gameId == null) {
+      writeErr('tsumige: no game was chosen on the phone');
+      return 3;
+    }
+    final loaded = await _loadLibrary(writeErr);
+    if (loaded == null) return 3;
+    final game = _findGame(loaded, gameId);
+    if (game == null) {
+      writeErr('tsumige: no game with id $gameId');
+      return 3;
+    }
+    if (_isBusy(game.id)) {
+      writeErr('tsumige: ${game.title} is already running on this PC');
+      return 1;
+    }
+    final host = _ref.read(phoneScreenHostProvider);
+    try {
+      await host.install(await _ref.read(phoneScriptLoaderProvider)());
+    } catch (e) {
+      writeErr('tsumige: could not install the phone screen script: $e');
+      return 1;
+    }
+    var ended = false;
+    var placeFailed = false;
+    Future<void>? placing;
+    Future<void>? closing;
+    Future<void> place() async {
+      final placed = await host.place();
+      if (ended || placed.success) return;
+      placeFailed = true;
+      writeErr(
+        'tsumige: could not move ${game.title} to the phone screen: '
+        '${placed.stderr}',
+      );
+      closing = host.close().then((closed) {
+        if (!closed.success) {
+          writeErr('tsumige: could not close ${game.title}: ${closed.stderr}');
+        }
+      });
+    }
+
+    final run = _start(
+      game,
+      phoneScreen: PhoneScreen(
+        width: width,
+        height: height,
+        runTag: phoneRunTag,
+      ),
+      onPhase: (phase) {
+        if (phase == LaunchPhase.running) placing ??= place();
+        if (phase == LaunchPhase.ended) ended = true;
+      },
+    );
+    if (run == null) {
+      writeErr('tsumige: ${game.title} is already running on this PC');
+      return 1;
+    }
+    final outcome = await run.outcome;
+    if (placeFailed) {
+      await closing;
+      return 1;
+    }
+    return _reportOutcome(game, outcome, writeErr);
+  }
+
+  Future<core.LoadedLibrary?> _loadLibrary(
+    void Function(String message) writeErr,
+  ) async {
     try {
       await _ref.read(startupRecoveryProvider.future);
     } catch (e) {
       writeErr('tsumige: startup recovery failed: $e');
     }
-    final core.LoadedLibrary loaded;
     try {
-      loaded = await _ref.read(libraryProvider.future);
+      return await _ref.read(libraryProvider.future);
     } catch (e) {
       writeErr('tsumige: could not load the library: $e');
-      return 3;
+      return null;
     }
-    core.Game? game;
+  }
+
+  core.Game? _findGame(core.LoadedLibrary loaded, String gameId) {
+    core.Game? found;
     for (final candidate in loaded.library.games) {
-      if (candidate.id == gameId) game = candidate;
+      if (candidate.id == gameId) found = candidate;
     }
-    if (game == null) {
-      writeErr('tsumige: no game with id $gameId');
-      return 3;
-    }
-    final target = game;
-    final existing = _runs[target.id];
-    if (_pickerGameIds.contains(target.id) ||
-        (existing != null && existing.fromPrefix)) {
-      return _busy(target, writeErr);
-    }
-    final run = existing ?? _start(target);
-    if (run == null) return _busy(target, writeErr);
-    final outcome = await run.outcome;
+    return found;
+  }
+
+  int _reportOutcome(
+    core.Game game,
+    _LaunchOutcome outcome,
+    void Function(String message) writeErr,
+  ) {
     final result = outcome.result;
     if (result == null) {
       final error = outcome.error;
       final reason = error is LaunchConfigError ? error.message : '$error';
-      writeErr('tsumige: could not launch ${target.title}: $reason');
+      writeErr('tsumige: could not launch ${game.title}: $reason');
       return 1;
     }
     if (result.quickFailure) {
       writeErr(
-        'tsumige: ${target.title} exited right away. '
+        'tsumige: ${game.title} exited right away. '
         'Log: ${result.logFile.path}',
       );
       return 1;
@@ -250,17 +379,32 @@ class LaunchActions {
 
   /// Registers and starts a run without an await in between, so two callers
   /// cannot both start the game. Null when the game is already busy.
-  _ActiveRun? _start(core.Game game, {String? overrideExe}) {
+  _ActiveRun? _start(
+    core.Game game, {
+    String? overrideExe,
+    PhoneScreen? phoneScreen,
+    void Function(LaunchPhase phase)? onPhase,
+  }) {
     if (_isBusy(game.id)) return null;
     final run = (
-      outcome: _execute(game, overrideExe: overrideExe),
+      outcome: _execute(
+        game,
+        overrideExe: overrideExe,
+        phoneScreen: phoneScreen,
+        onPhase: onPhase,
+      ),
       fromPrefix: overrideExe != null,
     );
     _runs[game.id] = run;
     return run;
   }
 
-  Future<_LaunchOutcome> _execute(core.Game game, {String? overrideExe}) async {
+  Future<_LaunchOutcome> _execute(
+    core.Game game, {
+    String? overrideExe,
+    PhoneScreen? phoneScreen,
+    void Function(LaunchPhase phase)? onPhase,
+  }) async {
     try {
       final flatpakSteam = await _useFlatpakSteam(game);
       var refreshed = false;
@@ -270,6 +414,7 @@ class LaunchActions {
             overrideExe: overrideExe,
             umuRunPath: _ref.read(umuRunPathProvider),
             flatpakSteam: flatpakSteam,
+            phoneScreen: phoneScreen,
             onSessionRecorded: () {
               refreshed = true;
               _ref.invalidate(libraryProvider);
@@ -286,6 +431,7 @@ class LaunchActions {
                 case LaunchPhase.ended:
                   running.remove(game.id);
               }
+              onPhase?.call(phase);
             },
           );
       if (result.sessionSeconds != null && !refreshed) {

@@ -20,6 +20,7 @@ import 'package:tsumige/src/core/launch/process_table.dart';
 import 'package:tsumige/src/core/covers.dart' as core;
 import 'package:tsumige/src/core/launch/session_recorder.dart';
 import 'package:tsumige/src/core/model.dart' as core;
+import 'package:tsumige/src/core/phone_play.dart';
 import 'package:tsumige/src/core/paths.dart' as core;
 import 'package:tsumige/src/core/vndb.dart' as core;
 import 'package:tsumige/src/features/library/data/library_repository.dart';
@@ -85,7 +86,8 @@ class FakeRunner extends GameRunner {
           processTable: _EmptyTable(),
         );
 
-  final calls = <({core.Game game, String? overrideExe})>[];
+  final calls =
+      <({core.Game game, String? overrideExe, PhoneScreen? phoneScreen})>[];
   Completer<void>? gate;
   Future<void> Function(void Function(LaunchPhase) emit)? script;
   LaunchResult nextResult = LaunchResult(
@@ -105,17 +107,84 @@ class FakeRunner extends GameRunner {
     void Function(LaunchPhase)? onPhase,
     void Function()? onSessionRecorded,
   }) async {
-    calls.add((game: game, overrideExe: overrideExe));
+    calls.add((
+      game: game,
+      overrideExe: overrideExe,
+      phoneScreen: phoneScreen,
+    ));
     void emit(LaunchPhase phase) => onPhase?.call(phase);
-    if (script != null) {
-      await script!(emit);
-    } else {
-      emit(LaunchPhase.starting);
-      emit(LaunchPhase.running);
-      final pending = gate;
-      if (pending != null) await pending.future;
+    try {
+      if (script != null) {
+        await script!(emit);
+      } else {
+        emit(LaunchPhase.starting);
+        emit(LaunchPhase.running);
+        final pending = gate;
+        if (pending != null) await pending.future;
+      }
+    } finally {
+      emit(LaunchPhase.ended);
     }
     return nextResult;
+  }
+}
+
+class FakePhoneSelection extends PhoneSelection {
+  FakePhoneSelection() : super(dir: core.DataDir('fake'));
+
+  String? next;
+  var takes = 0;
+
+  @override
+  Future<String?> take() async {
+    takes++;
+    final gameId = next;
+    next = null;
+    return gameId;
+  }
+}
+
+class FakePhoneHost extends PhoneScreenHost {
+  FakePhoneHost()
+    : super(
+        dir: core.DataDir('fake'),
+        platform: HostPlatform.fromEnvironment(const {}),
+      );
+
+  Object? installError;
+  PhoneScreenResult placeResult = const PhoneScreenResult(
+    success: true,
+    stderr: '',
+  );
+  Completer<PhoneScreenResult>? placeGate;
+  PhoneScreenResult closeResult = const PhoneScreenResult(
+    success: true,
+    stderr: '',
+  );
+  var installs = 0;
+  var places = 0;
+  var closes = 0;
+
+  @override
+  Future<String> install(String scriptText) async {
+    installs++;
+    final error = installError;
+    if (error != null) throw error;
+    return '/fake/phone-screen.sh';
+  }
+
+  @override
+  Future<PhoneScreenResult> place() async {
+    places++;
+    final gate = placeGate;
+    if (gate != null) return gate.future;
+    return placeResult;
+  }
+
+  @override
+  Future<PhoneScreenResult> close() async {
+    closes++;
+    return closeResult;
   }
 }
 
@@ -131,6 +200,8 @@ Future<ProviderContainer> launchContainer(
   FakeRunner runner, {
   LibraryRepository? repo,
   List<core.Game> games = const [],
+  FakePhoneSelection? selection,
+  FakePhoneHost? phoneHost,
 }) async {
   SharedPreferences.setMockInitialValues({});
   final temp = Directory.systemTemp.createTempSync('tsumige_launch_test_');
@@ -144,6 +215,11 @@ Future<ProviderContainer> launchContainer(
     gameRunnerProvider.overrideWithValue(runner),
     umuRunPathProvider.overrideWithValue('/usr/bin/umu-run'),
     flatpakSteamDetectorProvider.overrideWithValue((_) async => false),
+    phoneSelectionProvider
+        .overrideWithValue(selection ?? FakePhoneSelection()),
+    phoneScreenHostProvider.overrideWithValue(phoneHost ?? FakePhoneHost()),
+    phoneScriptLoaderProvider
+        .overrideWithValue(() async => '#!/bin/bash\n'),
   ]);
   addTearDown(container.dispose);
   return container;
@@ -863,5 +939,324 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(runner.calls, hasLength(1));
+  });
+
+  test(
+    'playOnPhone runs the chosen game at the phone size and places it once',
+    () async {
+      final runner = FakeRunner();
+      final selection = FakePhoneSelection()..next = 'g1';
+      final host = FakePhoneHost();
+      final logs = <String>[];
+      final container = await launchContainer(
+        runner,
+        games: [protonGame('g1', 'Alpha')],
+        selection: selection,
+        phoneHost: host,
+      );
+      final code = await container
+          .read(launchActionsProvider)
+          .playOnPhone(1280, 800, log: logs.add);
+      expect(code, 0);
+      expect(runner.calls.single.game.id, 'g1');
+      expect(
+        runner.calls.single.phoneScreen,
+        const PhoneScreen(width: 1280, height: 800, runTag: phoneRunTag),
+      );
+      expect(host.installs, 1);
+      expect(host.places, 1);
+      expect(host.closes, 0);
+      expect(logs, isEmpty);
+    },
+  );
+
+  test(
+    'playOnPhone closes the game when placing fails while it runs',
+    () async {
+      final runner = FakeRunner()..gate = Completer<void>();
+      final selection = FakePhoneSelection()..next = 'g1';
+      final host = FakePhoneHost()
+        ..placeResult = const PhoneScreenResult(
+          success: false,
+          stderr: 'no screen',
+        );
+      final logs = <String>[];
+      final container = await launchContainer(
+        runner,
+        games: [protonGame('g1', 'Alpha')],
+        selection: selection,
+        phoneHost: host,
+      );
+      final future = container
+          .read(launchActionsProvider)
+          .playOnPhone(1280, 800, log: logs.add);
+      while (host.closes == 0) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      runner.gate!.complete();
+      expect(await future, 1);
+      expect(host.places, 1);
+      expect(host.closes, 1);
+      expect(logs, [
+        'tsumige: could not move Alpha to the phone screen: no screen',
+      ]);
+    },
+  );
+
+  test(
+    'playOnPhone logs a failed close after a failed place and returns 1',
+    () async {
+      final runner = FakeRunner()..gate = Completer<void>();
+      final selection = FakePhoneSelection()..next = 'g1';
+      final host = FakePhoneHost()
+        ..placeResult = const PhoneScreenResult(
+          success: false,
+          stderr: 'no screen',
+        )
+        ..closeResult = const PhoneScreenResult(
+          success: false,
+          stderr: 'stuck',
+        );
+      final logs = <String>[];
+      final container = await launchContainer(
+        runner,
+        games: [protonGame('g1', 'Alpha')],
+        selection: selection,
+        phoneHost: host,
+      );
+      final future = container
+          .read(launchActionsProvider)
+          .playOnPhone(1280, 800, log: logs.add);
+      while (host.closes == 0) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      runner.gate!.complete();
+      expect(await future, 1);
+      expect(logs, [
+        'tsumige: could not move Alpha to the phone screen: no screen',
+        'tsumige: could not close Alpha: stuck',
+      ]);
+    },
+  );
+
+  test('a game that ends before placing finishes keeps its result and is never closed', () async {
+    final runner = FakeRunner();
+    final selection = FakePhoneSelection()..next = 'g1';
+    final host = FakePhoneHost()..placeGate = Completer<PhoneScreenResult>();
+    final logs = <String>[];
+    final container = await launchContainer(
+      runner,
+      games: [protonGame('g1', 'Alpha')],
+      selection: selection,
+      phoneHost: host,
+    );
+    final code = await container
+        .read(launchActionsProvider)
+        .playOnPhone(1280, 800, log: logs.add);
+    expect(code, 0);
+    host.placeGate!.complete(
+      const PhoneScreenResult(success: false, stderr: 'late failure'),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(host.places, 1);
+    expect(host.closes, 0);
+    expect(logs, isEmpty);
+  });
+
+  test(
+    'a second phone play is refused while one runs and the first is unaffected',
+    () async {
+      final runner = FakeRunner()..gate = Completer<void>();
+      final selection = FakePhoneSelection()..next = 'g1';
+      final host = FakePhoneHost();
+      final logs = <String>[];
+      final container = await launchContainer(
+        runner,
+        games: [protonGame('g1', 'Alpha')],
+        selection: selection,
+        phoneHost: host,
+      );
+      final actions = container.read(launchActionsProvider);
+      final first = actions.playOnPhone(1280, 800, log: logs.add);
+      while (runner.calls.isEmpty) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      selection.next = 'g1';
+      expect(await actions.playOnPhone(1280, 800, log: logs.add), 1);
+      expect(logs, ['tsumige: a game is already being played on the phone']);
+      expect(selection.takes, 1);
+      expect(selection.next, 'g1');
+      runner.gate!.complete();
+      expect(await first, 0);
+      expect(runner.calls, hasLength(1));
+      expect(host.places, 1);
+    },
+  );
+
+  test(
+    'the phone guard is released after success and after failures',
+    () async {
+      final runner = FakeRunner();
+      final selection = FakePhoneSelection();
+      final host = FakePhoneHost();
+      final container = await launchContainer(
+        runner,
+        games: [protonGame('g1', 'Alpha')],
+        selection: selection,
+        phoneHost: host,
+      );
+      final actions = container.read(launchActionsProvider);
+      selection.next = 'g1';
+      expect(await actions.playOnPhone(1280, 800), 0);
+      selection.next = 'g1';
+      host.installError = StateError('disk full');
+      expect(await actions.playOnPhone(1280, 800), 1);
+      host.installError = null;
+      selection.next = 'g1';
+      expect(await actions.playOnPhone(1280, 800), 0);
+      expect(runner.calls, hasLength(2));
+    },
+  );
+
+  test('a game already running on this PC is refused for the phone', () async {
+    final runner = FakeRunner()..gate = Completer<void>();
+    final selection = FakePhoneSelection();
+    final host = FakePhoneHost();
+    final logs = <String>[];
+    final container = await launchContainer(
+      runner,
+      games: [protonGame('g1', 'Alpha')],
+      selection: selection,
+      phoneHost: host,
+    );
+    final actions = container.read(launchActionsProvider);
+    final desktop = actions.playById('g1');
+    while (runner.calls.isEmpty) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    selection.next = 'g1';
+    expect(await actions.playOnPhone(1280, 800, log: logs.add), 1);
+    expect(logs, ['tsumige: Alpha is already running on this PC']);
+    expect(host.installs, 0);
+    expect(host.places, 0);
+    expect(runner.calls, hasLength(1));
+    runner.gate!.complete();
+    expect(await desktop, 0);
+  });
+
+  test('no game chosen on the phone gives 3', () async {
+    final runner = FakeRunner();
+    final logs = <String>[];
+    final container = await launchContainer(
+      runner,
+      games: [protonGame('g1', 'Alpha')],
+      phoneHost: FakePhoneHost(),
+    );
+    expect(
+      await container
+          .read(launchActionsProvider)
+          .playOnPhone(1280, 800, log: logs.add),
+      3,
+    );
+    expect(logs, ['tsumige: no game was chosen on the phone']);
+    expect(runner.calls, isEmpty);
+  });
+
+  test('an unknown game id chosen on the phone gives 3', () async {
+    final runner = FakeRunner();
+    final selection = FakePhoneSelection()..next = 'nope';
+    final host = FakePhoneHost();
+    final logs = <String>[];
+    final container = await launchContainer(
+      runner,
+      games: [protonGame('g1', 'Alpha')],
+      selection: selection,
+      phoneHost: host,
+    );
+    expect(
+      await container
+          .read(launchActionsProvider)
+          .playOnPhone(1280, 800, log: logs.add),
+      3,
+    );
+    expect(logs, ['tsumige: no game with id nope']);
+    expect(runner.calls, isEmpty);
+    expect(host.installs, 0);
+  });
+
+  test('a failed script install starts nothing and returns 1', () async {
+    final runner = FakeRunner();
+    final selection = FakePhoneSelection()..next = 'g1';
+    final host = FakePhoneHost()..installError = StateError('read-only');
+    final logs = <String>[];
+    final container = await launchContainer(
+      runner,
+      games: [protonGame('g1', 'Alpha')],
+      selection: selection,
+      phoneHost: host,
+    );
+    expect(
+      await container
+          .read(launchActionsProvider)
+          .playOnPhone(1280, 800, log: logs.add),
+      1,
+    );
+    expect(
+      logs.single,
+      startsWith('tsumige: could not install the phone screen script:'),
+    );
+    expect(runner.calls, isEmpty);
+    expect(host.places, 0);
+  });
+
+  test('a Steam game is refused for the phone and never placed', () async {
+    final runner = FakeRunner()
+      ..script = (_) async => throw const LaunchConfigError(
+        "Steam games can't be played from your phone yet",
+      );
+    final selection = FakePhoneSelection()..next = 'g1';
+    final host = FakePhoneHost();
+    final logs = <String>[];
+    final container = await launchContainer(
+      runner,
+      games: [
+        core.Game(
+          id: 'g1',
+          title: 'Alpha',
+          launch: core.LaunchOverrides(mode: core.LaunchMode.steam),
+        ),
+      ],
+      selection: selection,
+      phoneHost: host,
+    );
+    expect(
+      await container
+          .read(launchActionsProvider)
+          .playOnPhone(1280, 800, log: logs.add),
+      1,
+    );
+    expect(logs, [
+      "tsumige: could not launch Alpha: Steam games can't be played from your phone yet",
+    ]);
+    expect(host.places, 0);
+    expect(host.closes, 0);
+  });
+
+  test('desktop launches and playById never touch the phone', () async {
+    final runner = FakeRunner();
+    final selection = FakePhoneSelection()..next = 'g1';
+    final host = FakePhoneHost();
+    final container = await launchContainer(
+      runner,
+      games: [protonGame('g1', 'Alpha')],
+      selection: selection,
+      phoneHost: host,
+    );
+    expect(await container.read(launchActionsProvider).playById('g1'), 0);
+    expect(runner.calls.single.phoneScreen, isNull);
+    expect(selection.takes, 0);
+    expect(host.installs, 0);
+    expect(host.places, 0);
+    expect(host.closes, 0);
   });
 }
