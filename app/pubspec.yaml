@@ -97,6 +97,7 @@ flutter:
     - assets/icon/tsumige_mark_on_light_foreground.png
     - assets/icon/tsumige_mark_on_light_shadow.png
     - assets/fonts/Inter-OFL.txt
+    - assets/linux/phone-screen.sh
 
   fonts:
     - family: Inter
