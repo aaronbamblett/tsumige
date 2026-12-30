@@ -220,6 +220,9 @@ void main() {
         ['place', 'a b'],
         ['place', ''],
         ['close', 'x' * 65],
+        ['finish'],
+        ['finish', 'a b'],
+        ['finish', 'x' * 65],
         ['bogus'],
         <String>[],
       ]) {
@@ -462,6 +465,103 @@ void main() {
       final f = Phone();
       final r = await f.script(['close', 't9']);
       expect(r.exitCode, 0, reason: '${r.stderr}');
+    });
+
+    test('up leaves no in the stopping file on success and yes on failure',
+        () async {
+      final ok = Phone();
+      ok.put('kscreen.txt', kscreenBefore());
+      ok.put('kscreen-after.txt', kscreenAfter('1920x1080'));
+      ok.put('kscreen-restored.txt', kscreenRestored());
+      expect((await ok.script(['up', '1920', '1080'])).exitCode, 0);
+      expect(
+        File(p.join(ok.stateDir, 'stopping')).readAsStringSync().trim(),
+        'no',
+      );
+
+      final failed = Phone();
+      failed.put('kscreen.txt', kscreenBefore());
+      final r = await failed.script(['up', '1920', '1080']);
+      expect(r.exitCode, 1);
+      expect(
+        File(p.join(failed.stateDir, 'stopping')).readAsStringSync().trim(),
+        'yes',
+      );
+    });
+
+    test('up marks the old screen as stopping before it stops', () async {
+      final f = Phone();
+      f.put('kscreen.txt', kscreenBefore());
+      f.put('kscreen-after.txt', kscreenAfter('1920x1080'));
+      f.put('kscreen-restored.txt', kscreenRestored());
+      File(p.join(f.bin.path, 'systemctl')).writeAsStringSync(
+        '''#!/bin/bash
+{ printf 'CALL %s\\n' "\${0##*/}"; for a in "\$@"; do printf 'ARG %s\\n' "\$a"; done; } >> "\$TSUMIGE_TEST_LOG"
+case " \$* " in
+  *" show-environment "*) echo WAYLAND_DISPLAY=wayland-1 ;;
+  *" tsumige-screen.service"*)
+    if [ -f "\$XDG_RUNTIME_DIR/tsumige-phone/stopping" ]; then
+      cat "\$XDG_RUNTIME_DIR/tsumige-phone/stopping" >> "\$TSUMIGE_STUB_DIR/stopping-seen.txt"
+    else
+      printf 'missing\\n' >> "\$TSUMIGE_STUB_DIR/stopping-seen.txt"
+    fi
+    ;;
+esac
+exit 0
+''',
+      );
+      final r = await f.script(['up', '1920', '1080']);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(
+        File(p.join(f.stub.path, 'stopping-seen.txt')).readAsStringSync(),
+        'yes\n',
+      );
+    });
+
+    test('finish closes the game and schedules the removal', () async {
+      final f = Phone();
+      final dir = Directory(p.join(f.root.path, 'gs-finish'))..createSync();
+      final sleep = _findReal('sleep')!;
+      Link(p.join(dir.path, 'gamescope')).createSync(sleep);
+      final proc = await Process.start(p.join(dir.path, 'gamescope'), ['300']);
+      addTearDown(() => proc.kill());
+      f.addProcess('4001', environ: ['TSUMIGE_RUN=t2'], comm: 'gamescopereaper', ppid: proc.pid);
+
+      final r = await f.script(['finish', 't2']);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      await proc.exitCode.timeout(const Duration(seconds: 5));
+      expect(
+        File(p.join(f.stateDir, 'stopping')).readAsStringSync().trim(),
+        'yes',
+      );
+      final sched = f.callsTo('systemd-run').single;
+      expect(sched, contains('--on-active=3'));
+      expect(sched, contains('--unit=tsumige-screen-stop'));
+    });
+
+    test('finish still removes the screen when close fails', () async {
+      final f = Phone();
+      final dir = Directory(p.join(f.root.path, 'gs-stubborn-finish'))
+        ..createSync();
+      final file = File(p.join(dir.path, 'gamescope'))
+        ..writeAsStringSync("#!/bin/bash\ntrap '' TERM\nwhile true; do sleep 1; done\n");
+      Process.runSync('chmod', ['755', file.path]);
+      final proc = await Process.start(file.path, const []);
+      addTearDown(() => proc.kill(ProcessSignal.sigkill));
+      f.addProcess('4001', environ: ['TSUMIGE_RUN=t2'], comm: 'gamescopereaper', ppid: proc.pid);
+
+      var gone = false;
+      proc.exitCode.then((_) => gone = true);
+      final r = await f.script(['finish', 't2']);
+      expect(r.exitCode, 1);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(gone, isFalse);
+      expect(
+        File(p.join(f.stateDir, 'stopping')).readAsStringSync().trim(),
+        'yes',
+      );
+      final sched = f.callsTo('systemd-run').single;
+      expect(sched, contains('--on-active=3'));
     });
 
     test('close exits 1 and never kills with SIGKILL when gamescope ignores SIGTERM', () async {

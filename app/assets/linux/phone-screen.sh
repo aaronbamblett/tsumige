@@ -19,7 +19,7 @@ die() {
 }
 
 usage() {
-  die "Usage: phone-screen.sh check | up W H | down [--now] | place TAG | close TAG" 2
+  die "Usage: phone-screen.sh check | up W H | down [--now] | place TAG | close TAG | finish TAG" 2
 }
 
 tick() {
@@ -87,6 +87,7 @@ valid_tag() {
 }
 
 fail_up() {
+  set_stopping yes
   systemctl --user stop "$UNIT" >/dev/null 2>&1
   die "$1"
 }
@@ -182,13 +183,14 @@ cmd_up() {
     )
   fi
 
+  set_stopping yes
   systemctl --user stop "$STOP_TIMER" >/dev/null 2>&1
   systemctl --user stop "$UNIT" >/dev/null 2>&1
   saved=$(primary_name)
   [ "$saved" = "$VIRTUAL" ] && saved=
-  set_stopping no
 
   pw=$(head -c 24 /dev/urandom | base64 | tr -d '/+=\n' | head -c 20)
+  set_stopping no
   systemd-run --user --quiet --collect --unit=tsumige-screen ${extra[@]+"${extra[@]}"} \
     -E WAYLAND_DISPLAY="$WL" -E QT_QPA_PLATFORM=wayland \
     bwrap --dev-bind / / --unshare-net --die-with-parent krfb-virtualmonitor \
@@ -265,6 +267,17 @@ cmd_close() {
   exit 0
 }
 
+cmd_finish() {
+  [ $# -eq 1 ] || usage
+  valid_tag "$1" || die "The tag must be 1 to 64 letters, digits or hyphens." 2
+  local tag=$1 close_rc=0 down_rc=0
+  ( cmd_close "$tag" ) || close_rc=$?
+  ( cmd_down ) || down_rc=$?
+  [ "$close_rc" -ne 0 ] && exit 1
+  [ "$down_rc" -ne 0 ] && exit "$down_rc"
+  exit 0
+}
+
 cmd=${1:-}
 [ $# -gt 0 ] && shift
 case $cmd in
@@ -273,5 +286,6 @@ case $cmd in
   down) cmd_down "$@" ;;
   place) cmd_place "$@" ;;
   close) cmd_close "$@" ;;
+  finish) cmd_finish "$@" ;;
   *) usage ;;
 esac
