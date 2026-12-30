@@ -701,6 +701,68 @@ void main() {
     expect(store.current.library.games.single.playSessions, hasLength(1));
     expect(markerFile().existsSync(), isFalse);
   });
+
+  test('phone play starts gamescope and records one session', () async {
+    const phone =
+        PhoneScreen(width: 2856, height: 1280, runTag: 'phone-1');
+    final store = storeWith(nativeGame());
+    final starter = FakeStarter((command, log) async {
+      Future<int> exit() async {
+        now = now.add(const Duration(seconds: 90));
+        return 0;
+      }
+
+      return FakeStartedProcess(pid: 7, exitCode: exit());
+    });
+    final result = await runner(store: store, starter: starter).launch(
+      nativeGame(),
+      defaults,
+      phoneScreen: phone,
+    );
+    expect(
+      starter.started.single,
+      const LaunchCommand(
+        executable: 'gamescope',
+        args: [
+          '-W',
+          '2856',
+          '-H',
+          '1280',
+          '-f',
+          '--',
+          '/games/g/start.sh',
+        ],
+        env: {'TSUMIGE_RUN': 'phone-1'},
+        workingDirectory: '/games/g',
+      ),
+    );
+    expect(result.exitCode, 0);
+    expect(result.sessionSeconds, 90);
+    expect(store.current.library.games.single.playSessions, hasLength(1));
+    expect(markerFile().existsSync(), isFalse);
+  });
+
+  test('a refused phone launch starts no process and writes no marker',
+      () async {
+    const phone =
+        PhoneScreen(width: 2856, height: 1280, runTag: 'phone-1');
+    final store = storeWith(steamGame());
+    final starter = FakeStarter((command, log) async =>
+        FakeStartedProcess(pid: 7, exitCode: Future.value(0)));
+    await expectLater(
+      runner(store: store, starter: starter).launch(
+        steamGame(),
+        defaults,
+        phoneScreen: phone,
+      ),
+      throwsA(isA<LaunchConfigError>().having((e) => e.message, 'message',
+          "Steam games can't be played from your phone yet")),
+    );
+    expect(starter.started, isEmpty);
+    expect(markerFile().existsSync(), isFalse);
+    expect(Directory(p.join(temp.path, 'logs')).existsSync(), isFalse);
+    expect(store.current.library.games.single.playSessions, isEmpty);
+  });
 }
 
 Future<(DateTime, DateTime)> logStartedAndSeen(File marker) async {

@@ -101,6 +101,7 @@ class FakeRunner extends GameRunner {
     String? overrideExe,
     String? umuRunPath,
     bool flatpakSteam = false,
+    PhoneScreen? phoneScreen,
     void Function(LaunchPhase)? onPhase,
     void Function()? onSessionRecorded,
   }) async {

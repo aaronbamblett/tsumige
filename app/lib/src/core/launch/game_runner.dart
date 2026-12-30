@@ -208,6 +208,7 @@ class GameRunner {
     String? overrideExe,
     String? umuRunPath,
     bool flatpakSteam = false,
+    PhoneScreen? phoneScreen,
     void Function(LaunchPhase phase)? onPhase,
     void Function()? onSessionRecorded,
   }) async {
@@ -227,6 +228,7 @@ class GameRunner {
       umuRunPath: umuRunPath,
       flatpakSteam: flatpakSteam,
       platform: platform,
+      phoneScreen: phoneScreen,
     );
     final startedAt = clock();
     final logFile = newLaunchLog(dir, game, startedAt);

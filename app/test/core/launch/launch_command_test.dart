@@ -7,6 +7,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tsumige/src/core/host_platform.dart';
 import 'package:tsumige/src/core/launch/launch_command.dart';
 import 'package:tsumige/src/core/model.dart';
 
@@ -440,5 +441,275 @@ void main() {
             args: ['y'],
             env: {'K': 'V'},
             workingDirectory: '/g')));
+  });
+
+  group('phone play', () {
+    const phone = PhoneScreen(width: 2856, height: 1280, runTag: 'phone-1');
+
+    LaunchCommand buildPhone(Game game,
+            {Map<String, String> hostEnv = const {},
+            String? umuRunPath = '/usr/bin/umu-run',
+            HostPlatform? platform}) =>
+        buildLaunchCommand(game, defaults,
+            hostEnv: hostEnv,
+            umuRunPath: umuRunPath,
+            platform: platform,
+            phoneScreen: phone);
+
+    test('null phoneScreen leaves native, wine and proton unchanged', () {
+      final native = gameWith(LaunchOverrides(
+        mode: LaunchMode.native,
+        executable: '/games/suba/start.sh',
+        arguments: '--fullscreen',
+        environment: 'EXTRA=yes',
+      ));
+      final wine = gameWith(LaunchOverrides(
+        mode: LaunchMode.wine,
+        executable: '/games/suba/game.exe',
+        arguments: '-a b',
+      ));
+      final proton = gameWith(LaunchOverrides(
+        mode: LaunchMode.proton,
+        executable: '/games/suba/game.exe',
+        arguments: '--fullscreen',
+      ));
+      for (final game in [native, wine, proton]) {
+        expect(
+          buildLaunchCommand(game, defaults,
+              hostEnv: const {},
+              umuRunPath: '/usr/bin/umu-run',
+              phoneScreen: null),
+          build(game),
+        );
+      }
+    });
+
+    test('null phoneScreen leaves flatpak proton unchanged', () {
+      const flatpakEnv = {
+        'FLATPAK_ID': 'com.example.Tsumige',
+        'DISPLAY': ':0',
+      };
+      final game = gameWith(LaunchOverrides(
+        executable: '/games/suba/game.exe',
+      ));
+      expect(
+        buildLaunchCommand(game, defaults,
+            hostEnv: flatpakEnv,
+            umuRunPath: '/usr/bin/umu-run',
+            phoneScreen: null),
+        build(game, hostEnv: flatpakEnv),
+      );
+    });
+
+    test('native is wrapped in gamescope', () {
+      final game = gameWith(LaunchOverrides(
+        mode: LaunchMode.native,
+        executable: '/games/suba/start.sh',
+        arguments: '--fullscreen',
+        environment: 'EXTRA=yes',
+      ));
+      expect(
+        buildPhone(game),
+        const LaunchCommand(
+          executable: 'gamescope',
+          args: [
+            '-W',
+            '2856',
+            '-H',
+            '1280',
+            '-f',
+            '--',
+            '/games/suba/start.sh',
+            '--fullscreen',
+          ],
+          env: {'EXTRA': 'yes', 'TSUMIGE_RUN': 'phone-1'},
+          workingDirectory: '/games/suba',
+        ),
+      );
+    });
+
+    test('wine is wrapped in gamescope', () {
+      final game = gameWith(LaunchOverrides(
+        mode: LaunchMode.wine,
+        executable: '/games/suba/game.exe',
+        runner: '/opt/wine-ge/bin/wine',
+        arguments: '-a b',
+      ));
+      expect(
+        buildPhone(game),
+        const LaunchCommand(
+          executable: 'gamescope',
+          args: [
+            '-W',
+            '2856',
+            '-H',
+            '1280',
+            '-f',
+            '--',
+            '/opt/wine-ge/bin/wine',
+            '/games/suba/game.exe',
+            '-a',
+            'b',
+          ],
+          env: {
+            'WINEPREFIX': '/defaults/prefix',
+            'LANG': 'ja_JP.UTF-8',
+            'LC_ALL': 'ja_JP.UTF-8',
+            'TSUMIGE_RUN': 'phone-1',
+          },
+          workingDirectory: '/games/suba',
+        ),
+      );
+    });
+
+    test('proton outside flatpak is wrapped in gamescope', () {
+      final game = gameWith(LaunchOverrides(
+        mode: LaunchMode.proton,
+        executable: '/games/suba/game.exe',
+        arguments: '--fullscreen',
+      ));
+      expect(
+        buildPhone(game),
+        const LaunchCommand(
+          executable: 'gamescope',
+          args: [
+            '-W',
+            '2856',
+            '-H',
+            '1280',
+            '-f',
+            '--',
+            '/usr/bin/umu-run',
+            '/games/suba/game.exe',
+            '--fullscreen',
+          ],
+          env: {
+            'WINEPREFIX': '/defaults/prefix',
+            'GAMEID': 'umu-default',
+            'PROTONPATH': '/defaults/proton',
+            'LANG': 'ja_JP.UTF-8',
+            'LC_ALL': 'ja_JP.UTF-8',
+            'TSUMIGE_RUN': 'phone-1',
+          },
+          workingDirectory: '/games/suba',
+        ),
+      );
+    });
+
+    test('proton inside flatpak wraps gamescope with the tag in the env', () {
+      final game = gameWith(LaunchOverrides(
+        executable: '/games/suba/game.exe',
+      ));
+      expect(
+        buildPhone(game, hostEnv: const {
+          'FLATPAK_ID': 'com.example.Tsumige',
+          'DISPLAY': ':0',
+        }),
+        const LaunchCommand(
+          executable: 'flatpak-spawn',
+          args: [
+            '--host',
+            '--env=DISPLAY=:0',
+            '--directory=/games/suba',
+            '--env=WINEPREFIX=/defaults/prefix',
+            '--env=GAMEID=umu-default',
+            '--env=PROTONPATH=/defaults/proton',
+            '--env=LANG=ja_JP.UTF-8',
+            '--env=LC_ALL=ja_JP.UTF-8',
+            '--env=TSUMIGE_RUN=phone-1',
+            '--',
+            'gamescope',
+            '-W',
+            '2856',
+            '-H',
+            '1280',
+            '-f',
+            '--',
+            'umu-run',
+            '/games/suba/game.exe',
+          ],
+          env: {},
+          workingDirectory: null,
+        ),
+      );
+    });
+
+    test('game arguments with spaces survive the wrap', () {
+      final game = gameWith(LaunchOverrides(
+        mode: LaunchMode.proton,
+        executable: '/games/suba/game.exe',
+        arguments: '--fullscreen "data dir"',
+      ));
+      final command = buildPhone(game);
+      expect(command.executable, 'gamescope');
+      expect(
+        command.args,
+        [
+          '-W',
+          '2856',
+          '-H',
+          '1280',
+          '-f',
+          '--',
+          '/usr/bin/umu-run',
+          '/games/suba/game.exe',
+          '--fullscreen',
+          'data dir',
+        ],
+      );
+      expect(command.workingDirectory, '/games/suba');
+    });
+
+    test('the tag wins over the game TSUMIGE_RUN', () {
+      final game = gameWith(LaunchOverrides(
+        mode: LaunchMode.native,
+        executable: '/games/suba/start.sh',
+        environment: 'TSUMIGE_RUN=game-value',
+      ));
+      final command = buildPhone(game);
+      expect(command.env['TSUMIGE_RUN'], 'phone-1');
+    });
+
+    test('steam refuses phone play', () {
+      final game = gameWith(LaunchOverrides(
+        mode: LaunchMode.steam,
+        steamAppId: 12345,
+      ));
+      expect(
+        () => buildPhone(game),
+        throwsA(isA<LaunchConfigError>().having((e) => e.message, 'message',
+            "Steam games can't be played from your phone yet")),
+      );
+    });
+
+    test('non-linux refuses phone play', () {
+      final game = gameWith(LaunchOverrides(
+        mode: LaunchMode.native,
+        executable: '/games/suba/start.sh',
+      ));
+      for (final platform in [
+        const HostPlatform(HostOs.macos),
+        const HostPlatform(HostOs.windows),
+      ]) {
+        expect(
+          () => buildPhone(game, platform: platform),
+          throwsA(isA<LaunchConfigError>().having(
+              (e) => e.message, 'message', 'Phone play needs Linux')),
+        );
+      }
+    });
+
+    test('overrideExe refuses phone play', () {
+      final game = gameWith(LaunchOverrides(mode: LaunchMode.proton));
+      expect(
+        () => buildLaunchCommand(game, defaults,
+            overrideExe: '/games/suba/patcher.exe',
+            hostEnv: const {},
+            umuRunPath: '/usr/bin/umu-run',
+            phoneScreen: phone),
+        throwsA(isA<LaunchConfigError>().having((e) => e.message, 'message',
+            "Patchers can't be run from your phone")),
+      );
+    });
   });
 }

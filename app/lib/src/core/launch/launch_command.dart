@@ -37,6 +37,34 @@ class LaunchDefaults {
   });
 }
 
+/// The phone screen a game fills during a phone session. The game runs
+/// inside gamescope at exactly this size so it fills a hidden screen that
+/// gets streamed.
+class PhoneScreen {
+  const PhoneScreen({
+    required this.width,
+    required this.height,
+    required this.runTag,
+  });
+
+  final int width;
+  final int height;
+  final String runTag;
+
+  @override
+  bool operator ==(Object other) =>
+      other is PhoneScreen &&
+      other.width == width &&
+      other.height == height &&
+      other.runTag == runTag;
+
+  @override
+  int get hashCode => Object.hash(width, height, runTag);
+
+  @override
+  String toString() => 'PhoneScreen(${width}x$height, runTag: $runTag)';
+}
+
 class LaunchCommand {
   final String executable;
   final List<String> args;
@@ -165,9 +193,22 @@ LaunchCommand buildLaunchCommand(
   String? umuRunPath,
   bool flatpakSteam = false,
   HostPlatform? platform,
+  PhoneScreen? phoneScreen,
 }) {
   final host = platform ?? HostPlatform.fromEnvironment(hostEnv);
   final mode = effectiveLaunchMode(game, host);
+  if (phoneScreen != null) {
+    if (host.os != HostOs.linux) {
+      throw const LaunchConfigError('Phone play needs Linux');
+    }
+    if (mode == LaunchMode.steam) {
+      throw const LaunchConfigError(
+          "Steam games can't be played from your phone yet");
+    }
+    if (overrideExe != null) {
+      throw const LaunchConfigError("Patchers can't be run from your phone");
+    }
+  }
   final unavailable = launchModeUnavailableMessage(mode, host);
   if (unavailable != null) throw LaunchConfigError(unavailable);
   final extraEnv = parseEnv(game.launch.environment ?? '');
@@ -297,6 +338,23 @@ LaunchCommand buildLaunchCommand(
       case LaunchMode.steam:
         throw StateError('unreachable');
     }
+  }
+  if (phoneScreen != null) {
+    command = LaunchCommand(
+      executable: 'gamescope',
+      args: [
+        '-W',
+        '${phoneScreen.width}',
+        '-H',
+        '${phoneScreen.height}',
+        '-f',
+        '--',
+        command.executable,
+        ...command.args,
+      ],
+      env: {...command.env, 'TSUMIGE_RUN': phoneScreen.runTag},
+      workingDirectory: command.workingDirectory,
+    );
   }
   if (!inFlatpak) return command;
   final wrapped = <String>['--host'];
