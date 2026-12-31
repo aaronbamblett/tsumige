@@ -9,9 +9,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:tsumige/src/constants/app_theme.dart';
-import 'package:tsumige/src/utils/font_licenses.dart';
-import 'package:tsumige/src/utils/theme/app_theme_builder.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 
 ThemeData themeFor(Brightness brightness) => buildAppTheme(
       theme: kDefaultAppTheme,
@@ -31,9 +29,16 @@ void main() {
 
   test('Inter Bold (700) asset is declared', () {
     final pubspec = File('pubspec.yaml').readAsStringSync();
-    expect(pubspec, contains('assets/fonts/Inter-Bold.ttf'));
+    expect(
+      pubspec,
+      contains('packages/tsumige_shared/fonts/Inter-Bold.ttf'),
+    );
     expect(pubspec, contains('weight: 700'));
-    expect(File('assets/fonts/Inter-Bold.ttf').existsSync(), isTrue);
+    expect(
+      File('../packages/tsumige_shared/lib/fonts/Inter-Bold.ttf')
+          .existsSync(),
+      isTrue,
+    );
   });
 
   test('Inter licence is registered', () async {

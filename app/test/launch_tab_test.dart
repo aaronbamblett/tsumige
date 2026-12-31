@@ -30,7 +30,7 @@ import 'package:tsumige/src/features/library/presentation/widgets/library_toolba
 import 'package:tsumige/src/features/settings/presentation/sections/settings_widgets.dart';
 import 'package:tsumige/src/utils/platform/platform_runtime.dart';
 import 'package:tsumige/src/utils/prefs/prefs_mixin.dart';
-import 'package:tsumige/src/utils/theme/brand.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 
 class LaunchFakeRepository implements LibraryRepository {
   LaunchFakeRepository(this.games);

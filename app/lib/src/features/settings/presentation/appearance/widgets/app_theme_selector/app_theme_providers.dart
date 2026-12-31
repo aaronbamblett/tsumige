@@ -7,7 +7,7 @@
 
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
-import '../../../../../../constants/app_theme.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 import '../../../../../../constants/pref_keys.dart';
 import '../../../../../../utils/prefs/prefs_mixin.dart';
 

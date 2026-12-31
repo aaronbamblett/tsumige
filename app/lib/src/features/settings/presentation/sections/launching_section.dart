@@ -10,7 +10,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import '../../../../constants/pref_keys.dart' as keys;
 import '../../../../core/launch/detect.dart';
 import '../../../../utils/prefs/app_prefs.dart';
-import '../../../../utils/theme/brand.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 import '../../../library/domain/runner_detection.dart';
 import 'settings_widgets.dart';
 

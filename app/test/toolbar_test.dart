@@ -30,7 +30,7 @@ import 'package:tsumige/src/features/library/presentation/widgets/library_toolba
 import 'package:tsumige/src/utils/desktop/desktop_window.dart';
 import 'package:tsumige/src/utils/prefs/app_prefs.dart';
 import 'package:tsumige/src/utils/prefs/prefs_mixin.dart';
-import 'package:tsumige/src/utils/theme/brand.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 
 class ToolbarFakeRepository implements LibraryRepository {
   ToolbarFakeRepository(this.games);
