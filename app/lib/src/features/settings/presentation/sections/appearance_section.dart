@@ -7,7 +7,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
-import '../../../../constants/app_theme.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 import '../../../../constants/pref_keys.dart' as keys;
 import '../../../../utils/prefs/app_prefs.dart';
 import '../../widgets/app_theme_mode_tile/app_theme_mode_tile.dart';

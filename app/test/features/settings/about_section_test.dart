@@ -10,7 +10,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tsumige/src/features/settings/presentation/sections/about_section.dart';
 import 'package:tsumige/src/utils/prefs/prefs_mixin.dart';
-import 'package:tsumige/src/utils/theme/brand.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 
 void main() {
   testWidgets('GitHub button opens the repository through the opener', (

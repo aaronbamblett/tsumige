@@ -28,7 +28,7 @@ import 'package:tsumige/src/features/library/domain/cover_source.dart';
 import 'package:tsumige/src/features/library/domain/launch_actions.dart';
 import 'package:tsumige/src/utils/platform/platform_runtime.dart';
 import 'package:tsumige/src/utils/prefs/prefs_mixin.dart';
-import 'package:tsumige/src/utils/theme/brand.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 
 class FakeRepository implements LibraryRepository {
   FakeRepository(this.games);

@@ -10,11 +10,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
-import '../../../../../../constants/app_theme.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 import '../../../../../../utils/extensions/l10n.dart';
 import '../../../../../../utils/motion/reduce_motion.dart';
-import '../../../../../../utils/theme/app_color_scheme.dart';
-import '../../../../../../utils/theme/theme_tokens.dart';
+import '../../../../../../constants/app_theme_label.dart';
 import 'app_theme_providers.dart';
 
 /// Horizontal curated theme picker. Each card previews the theme's surface +
