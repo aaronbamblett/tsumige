@@ -35,9 +35,6 @@ flutter:
   assets:
     - LICENSE
     - assets/licenses/fluent_icons_mit.txt
-  # The Inter files live in the shared package under lib/fonts: an
-  # app-side `packages/` font asset resolves against the package's lib/
-  # directory, so the family stays plain `Inter` with no package prefix.
   fonts:
     - family: Inter
       fonts:

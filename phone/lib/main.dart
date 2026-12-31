@@ -4,10 +4,15 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
+
+import 'src/library/router.dart';
 
 void main() {
-  runApp(const TsumigePhoneApp());
+  registerFontLicenses();
+  runApp(const ProviderScope(child: TsumigePhoneApp()));
 }
 
 class TsumigePhoneApp extends StatelessWidget {
@@ -15,14 +20,19 @@ class TsumigePhoneApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const MaterialApp(
+    final theme = buildAppTheme(
+      theme: kDefaultAppTheme,
+      brightness: Brightness.dark,
+      customSeed: const Color(0xFF7C7BFF),
+    );
+    return MaterialApp.router(
       title: 'Tsumige',
-      home: Scaffold(
-        backgroundColor: Colors.black,
-        body: Center(
-          child: Text('Tsumige', style: TextStyle(color: Colors.white)),
-        ),
-      ),
+      theme: theme,
+      darkTheme: theme,
+      themeMode: ThemeMode.dark,
+      routerConfig: _router,
     );
   }
 }
+
+final _router = buildPhoneRouter();
