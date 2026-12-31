@@ -4,9 +4,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-// Screenshots for the mockup comparison in /var/tmp/tsumige-work/phone-ui/.
-// A normal `flutter test` run skips these; capture them with
-// `TSUMIGE_SHOTS=1 flutter test test/setup/shots_test.dart`.
+// Shot capture for /var/tmp/tsumige-work/phone-ui/; run with TSUMIGE_SHOTS=1.
 
 import 'dart:async';
 import 'dart:convert';
@@ -158,7 +156,10 @@ void main() {
         overrides: [
           ..._unpaired(FakePairing()),
           scanQrViewBuilderProvider.overrideWithValue(
-            fakeQrView(scanText: testQrText()),
+            fakeQrView(
+              scanText: testQrText(),
+              color: const Color(0xFFD6D2EA),
+            ),
           ),
         ],
         initialLocation: SetupPaths.scan,
@@ -227,7 +228,9 @@ void main() {
       await tester.pump();
       await tester.tap(find.text('Connect'));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
       expect(find.text('Connecting to your PC…'), findsOneWidget);
       await tester.runAsync(() async {
         final boundary =

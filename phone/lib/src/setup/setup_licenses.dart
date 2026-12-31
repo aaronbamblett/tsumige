@@ -6,18 +6,17 @@
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 
 bool _registered = false;
 
-/// Lists the phone app's own licences on Flutter's licence page: the GPL
-/// text of the app itself (phone/LICENSE) under its own name and under
-/// Moonlight's — Moonlight's LICENSE.txt is byte-identical — plus the
-/// MIT text of the Fluent icons. Safe to call more than once.
+/// Adds the app, Moonlight, Fluent icons and Inter licences to the licence page.
 Future<void> ensureSetupLicenses() async {
   if (_registered) {
     return;
   }
   _registered = true;
+  registerFontLicenses();
   final gpl = await rootBundle.loadString('LICENSE');
   final fluentMit = await rootBundle.loadString(
     'assets/licenses/fluent_icons_mit.txt',

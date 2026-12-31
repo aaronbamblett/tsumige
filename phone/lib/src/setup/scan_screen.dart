@@ -19,25 +19,20 @@ import '../link/link_providers.dart';
 import '../link/pairing_text.dart';
 import 'setup_routes.dart';
 
-/// Builds the camera picture for tests that replay scans and permission
-/// answers with no camera. When null, the screen shows the real scanner.
+/// Camera picture for tests; null means the screen shows the real scanner.
 typedef QrViewBuilder =
     Widget Function(ValueChanged<String> onScan, ValueChanged<bool> onPermission);
 
-/// Opens the app's page in the system settings.
 Future<void> openAppSettingsPage() =>
     AppSettings.openAppSettings(asAnotherTask: true);
 
-/// Test seam: a camera picture that replays scans with no camera.
 final scanQrViewBuilderProvider = Provider<QrViewBuilder?>((_) => null);
 
-/// Test seam: opening the system settings.
 final scanOpenSettingsProvider = Provider<Future<void> Function()>(
   (_) => openAppSettingsPage,
 );
 
-/// Point the phone at the PC's QR code. Codes that aren't ours are ignored
-/// without a message; ours stop the camera and move on to pairing.
+/// Foreign codes are ignored silently; ours stop the camera and move to pairing.
 class ScanScreen extends ConsumerStatefulWidget {
   const ScanScreen({super.key});
 
@@ -50,6 +45,8 @@ class _ScanScreenState extends ConsumerState<ScanScreen>
   final _viewKey = GlobalKey<_RealQrViewState>();
   bool _denied = false;
   bool _leaving = false;
+  bool _settingsOpened = false;
+  int _generation = 0;
 
   @override
   void initState() {
@@ -65,7 +62,8 @@ class _ScanScreenState extends ConsumerState<ScanScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _denied) {
+    if (state == AppLifecycleState.resumed && _denied && _settingsOpened) {
+      _settingsOpened = false;
       setState(() => _denied = false);
     }
   }
@@ -81,28 +79,24 @@ class _ScanScreenState extends ConsumerState<ScanScreen>
       return;
     }
     _leaving = true;
-    final stop = _viewKey.currentState?.stop();
-    if (stop != null) {
-      unawaited(() async {
-        await stop;
-        if (!mounted) {
-          return;
-        }
-        await context.push(
-          SetupPaths.connecting,
-          extra: PairingRequest.text(text),
-        );
-        _leaving = false;
-      }());
-    } else {
-      unawaited(
-        context
-            .push(SetupPaths.connecting, extra: PairingRequest.text(text))
-            .then((_) {
-              _leaving = false;
-            }),
+    unawaited(() async {
+      await _viewKey.currentState?.stop();
+      if (!mounted) {
+        return;
+      }
+      await context.push(
+        SetupPaths.connecting,
+        extra: PairingRequest.text(text),
       );
-    }
+      if (!mounted) {
+        return;
+      }
+      await _viewKey.currentState?.start();
+      setState(() {
+        _leaving = false;
+        _generation++;
+      });
+    }());
   }
 
   void _onPermission(bool granted) {
@@ -111,76 +105,126 @@ class _ScanScreenState extends ConsumerState<ScanScreen>
     }
   }
 
+  Future<void> _openSettings() async {
+    _settingsOpened = true;
+    await ref.read(scanOpenSettingsProvider)();
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final qrViewBuilder = ref.watch(scanQrViewBuilderProvider);
-    final openSettings = ref.watch(scanOpenSettingsProvider);
+    final denied = _denied;
     return Scaffold(
       backgroundColor: const Color(0xFF100E1A),
-      body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: _RoundButton(
-                  icon: FluentIcons.arrow_left_24_regular,
-                  label: 'Back',
-                  onPressed: () => context.pop(),
+      body: Stack(
+        children: [
+          if (!denied)
+            Positioned.fill(
+              child: KeyedSubtree(
+                key: ValueKey(_generation),
+                child:
+                    qrViewBuilder?.call(_onScan, _onPermission) ??
+                    _RealQrView(
+                      key: _viewKey,
+                      onScan: _onScan,
+                      onPermission: _onPermission,
+                    ),
+              ),
+            ),
+          if (!denied) ...[
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: IgnorePointer(
+                child: Container(
+                  height: 200,
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Colors.black.withValues(alpha: 0.72),
+                        Colors.transparent,
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ),
-            Expanded(
-              child: _denied
-                  ? _Denied(openSettings: openSettings)
-                  : Column(
-                      children: [
-                        const Spacer(),
-                        _Frame(
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(10),
-                            child: SizedBox(
-                              width: 212,
-                              height: 212,
-                              child:
-                                  qrViewBuilder?.call(_onScan, _onPermission) ??
-                                  _RealQrView(
-                                    key: _viewKey,
-                                    onScan: _onScan,
-                                    onPermission: _onPermission,
-                                  ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 44),
-                        Text(
-                          'Scan the QR code',
-                          style: TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w600,
-                            color: scheme.onSurface,
-                          ),
-                        ),
-                        const Spacer(),
+            Positioned(
+              bottom: 0,
+              left: 0,
+              right: 0,
+              child: IgnorePointer(
+                child: Container(
+                  height: 340,
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.bottomCenter,
+                      end: Alignment.topCenter,
+                      colors: [
+                        Colors.black.withValues(alpha: 0.72),
+                        Colors.transparent,
                       ],
                     ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 14, 20, 32),
-              child: BrandGlassButton(
-                icon: const Icon(FluentIcons.keyboard_24_regular),
-                onPressed: () => context.push(SetupPaths.code),
-                label: const Text(
-                  'Enter code manually',
-                  style: TextStyle(fontSize: 15),
+                  ),
                 ),
               ),
             ),
           ],
-        ),
+          SafeArea(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: _RoundButton(
+                      icon: FluentIcons.arrow_left_24_regular,
+                      label: 'Back',
+                      onPressed: () => context.pop(),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: denied
+                      ? _Denied(openSettings: _openSettings)
+                      : const Column(
+                          children: [
+                            Spacer(),
+                            IgnorePointer(child: _Frame()),
+                            Spacer(),
+                          ],
+                        ),
+                ),
+                if (!denied)
+                  Text(
+                    'Scan the QR code',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w600,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 32),
+                  child: BrandGlassButton(
+                    icon: const Icon(FluentIcons.keyboard_24_regular),
+                    onPressed: () => context.push(SetupPaths.code),
+                    label: const Text(
+                      'Enter code manually',
+                      style: TextStyle(fontSize: 15),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -201,6 +245,7 @@ class _RealQrView extends StatefulWidget {
 }
 
 class _RealQrViewState extends State<_RealQrView> {
+  final _qrKey = GlobalKey(debugLabel: 'setup-scanner');
   QRViewController? _controller;
   StreamSubscription<Barcode>? _scanSub;
 
@@ -208,6 +253,17 @@ class _RealQrViewState extends State<_RealQrView> {
     await _scanSub?.cancel();
     _scanSub = null;
     await _controller?.stopCamera();
+  }
+
+  Future<void> start() async {
+    if (_scanSub != null) {
+      return;
+    }
+    await _controller?.resumeCamera();
+    final controller = _controller;
+    if (controller != null) {
+      _scanSub = controller.scannedDataStream.listen(_report);
+    }
   }
 
   @override
@@ -218,7 +274,7 @@ class _RealQrViewState extends State<_RealQrView> {
 
   @override
   Widget build(BuildContext context) => QRView(
-    key: GlobalKey(debugLabel: 'setup-scanner'),
+    key: _qrKey,
     formatsAllowed: const [BarcodeFormat.qrcode],
     onQRViewCreated: _onView,
     onPermissionSet: (controller, granted) =>
@@ -227,20 +283,20 @@ class _RealQrViewState extends State<_RealQrView> {
 
   void _onView(QRViewController controller) {
     _controller = controller;
-    _scanSub = controller.scannedDataStream.listen((scan) {
-      final code = scan.code;
-      if (code != null) {
-        widget.onScan(code);
-      }
-    });
+    _scanSub?.cancel();
+    _scanSub = controller.scannedDataStream.listen(_report);
+  }
+
+  void _report(Barcode scan) {
+    final code = scan.code;
+    if (code != null) {
+      widget.onScan(code);
+    }
   }
 }
 
-/// The 280 px viewfinder with gold corners, as drawn in the mockup.
 class _Frame extends StatelessWidget {
-  const _Frame({required this.child});
-
-  final Widget child;
+  const _Frame();
 
   @override
   Widget build(BuildContext context) {
@@ -259,10 +315,11 @@ class _Frame extends StatelessWidget {
       height: 280,
       child: Stack(
         children: [
-          Positioned.fill(
-            child: Padding(
-              padding: const EdgeInsets.all(34),
-              child: child,
+          Center(
+            child: Container(
+              height: 2,
+              margin: const EdgeInsets.symmetric(horizontal: 34),
+              color: accent,
             ),
           ),
           corner(

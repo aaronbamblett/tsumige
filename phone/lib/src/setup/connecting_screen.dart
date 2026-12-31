@@ -14,9 +14,7 @@ import '../link/link_error.dart';
 import '../link/link_providers.dart';
 import 'setup_routes.dart';
 
-/// Runs the pairing and waits: it can take 20 seconds. On success the
-/// redirect sends the phone to the library. Each failure is one line with
-/// a Try again button; the system back gesture leaves at any time.
+/// Pairing can take 20 seconds; the redirect sends a paired phone to the library.
 class ConnectingScreen extends ConsumerStatefulWidget {
   const ConnectingScreen({super.key, required this.request});
 
@@ -28,21 +26,29 @@ class ConnectingScreen extends ConsumerStatefulWidget {
 
 class _ConnectingScreenState extends ConsumerState<ConnectingScreen> {
   String? _error;
+  bool _expired = false;
   bool _running = true;
 
   @override
   void initState() {
     super.initState();
-    _connect();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _connect();
+      }
+    });
   }
 
   Future<void> _connect() async {
+    final router = GoRouter.of(context);
     setState(() {
       _error = null;
+      _expired = false;
       _running = true;
     });
     final request = widget.request;
     String? failure;
+    var expired = false;
     try {
       final env = ref.read(linkEnvironmentProvider);
       final pairing = ref.read(pairedPcProvider.notifier);
@@ -61,20 +67,24 @@ class _ConnectingScreenState extends ConsumerState<ConnectingScreen> {
       }
     } on LinkCodeExpired {
       failure = 'That code has expired.';
+      expired = true;
     } on LinkOffline {
       failure = "Your PC can't be reached.";
     } on LinkError {
       failure = 'Pairing failed.';
+    } catch (_) {
+      failure = 'Pairing failed.';
+    }
+    if (failure == null) {
+      router.go('/');
+      return;
     }
     if (!mounted) {
       return;
     }
-    if (failure == null) {
-      context.go('/');
-      return;
-    }
     setState(() {
       _error = failure;
+      _expired = expired;
       _running = false;
     });
   }
@@ -85,41 +95,46 @@ class _ConnectingScreenState extends ConsumerState<ConnectingScreen> {
     final error = _error;
     return Scaffold(
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 48),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (error == null) ...[
-                CircularProgressIndicator(color: scheme.primary),
-                const SizedBox(height: 26),
-                Text(
-                  'Connecting to your PC…',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 17, color: scheme.onSurface),
-                ),
-              ] else ...[
-                Icon(
-                  FluentIcons.error_circle_24_regular,
-                  size: 40,
-                  color: scheme.error,
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  error,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 16, color: scheme.onSurface),
-                ),
-                const SizedBox(height: 26),
-                BrandButton(
-                  onPressed: _running ? null : _connect,
-                  label: const Text(
-                    'Try again',
-                    style: TextStyle(fontSize: 15),
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 48),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                if (error == null) ...[
+                  CircularProgressIndicator(color: scheme.primary),
+                  const SizedBox(height: 26),
+                  Text(
+                    'Connecting to your PC…',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 17, color: scheme.onSurface),
                   ),
-                ),
+                ] else ...[
+                  Icon(
+                    FluentIcons.error_circle_24_regular,
+                    size: 40,
+                    color: scheme.error,
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    error,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 16, color: scheme.onSurface),
+                  ),
+                  const SizedBox(height: 26),
+                  BrandButton(
+                    onPressed: _running
+                        ? null
+                        : (_expired ? () => context.pop() : _connect),
+                    label: const Text(
+                      'Try again',
+                      style: TextStyle(fontSize: 15),
+                    ),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),

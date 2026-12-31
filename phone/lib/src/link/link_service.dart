@@ -50,7 +50,7 @@ class LinkService {
   Future<LibraryRefresh>? _refreshFlight;
   Future<List<String>>? _discoverFlight;
 
-  /// Closes the kept client, if any. Safe to call more than once.
+  /// Closes the kept client; safe to call more than once.
   void dispose() {
     _closePooled();
   }
@@ -165,7 +165,7 @@ class LinkService {
             linkUri(target.address, target.port, '/v1/status'),
           );
         } on LinkError {
-          // No answer on this address; try the next candidate.
+          // Silent here; the next candidate is tried.
           continue;
         }
         final probeDer = probeResponse.certificateDer;
@@ -174,9 +174,8 @@ class LinkService {
         }
         final seenHash = PairingCodeCrypto.sha256Bytes(probeDer);
         final nonce = _randomBytes(16);
-        // The proof is bound to the certificate the probe saw, so it goes
-        // out on a fresh client pinned to exactly that certificate. A relay
-        // showing another certificate never receives the proof.
+        // The proof only goes out pinned to the probed certificate, never to a relay's.
+
         final client = PinnedClient(
           pin: seenHash,
           requestTimeout: pairingTimeout,
@@ -317,8 +316,7 @@ class LinkService {
     } catch (_) {
       return null;
     }
-    // Covers never search the network: when the stored address is silent
-    // they return null and leave the search to library, play and status.
+    // Covers never search; they return null when the stored address is silent.
     try {
       final client = _clientFor(pc, pc.address, pc.port);
       final response = await client.get(
@@ -388,8 +386,7 @@ class LinkService {
   Uint8List _pinFor(PairedPc pc) =>
       PairingCodeCrypto.sha256Bytes(pc.certificateDer);
 
-  /// One shared search at a time: callers that arrive while a search runs
-  /// wait for its result instead of starting their own.
+  /// Callers arriving mid-search wait for its result instead of starting their own.
   Future<List<String>> _sharedDiscover() {
     final flight = _discoverFlight;
     if (flight != null) {

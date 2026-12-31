@@ -99,9 +99,7 @@ class LibraryState {
   final bool? online;
   final bool refreshing;
 
-  /// The PC answered 401: it no longer knows this phone. The stored
-  /// pairing is kept; only [PairedPcNotifier.forget] or a new pairing
-  /// replaces it.
+  /// The PC answered 401; the stored pairing stays until a new pairing replaces it.
   final bool notPaired;
 }
 

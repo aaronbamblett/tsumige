@@ -15,18 +15,15 @@ import '../link/link_providers.dart';
 import 'setup_licenses.dart';
 import 'setup_routes.dart';
 
-/// Test seam: reading the app version.
 final settingsPackageInfoProvider = Provider<Future<PackageInfo> Function()>(
   (_) => PackageInfo.fromPlatform,
 );
 
-/// Test seam: opening the source code link.
 final settingsLinkOpenerProvider = Provider<Future<bool> Function(Uri url)>(
   (_) => launchUrl,
 );
 
-/// From the library's header. Shows the paired computer with Unpair, and
-/// the About rows: version, source code, licences.
+/// Paired computer with Unpair, plus version, source code and licences rows.
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
 
@@ -96,7 +93,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           if (paired != null)
             ListTile(
               leading: Icon(
-                FluentIcons.phone_24_regular,
+                FluentIcons.desktop_24_regular,
                 color: scheme.primary,
                 size: 24,
               ),
@@ -143,11 +140,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             subtitle: Text(
               'github.com/aaronbamblett/tsumige',
               style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
-            ),
-            trailing: Icon(
-              FluentIcons.chevron_right_24_regular,
-              color: scheme.onSurfaceVariant,
-              size: 20,
             ),
             contentPadding: const EdgeInsets.symmetric(horizontal: 16),
             onTap: () => linkOpener(

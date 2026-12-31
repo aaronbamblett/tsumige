@@ -11,8 +11,7 @@ import 'package:tsumige_shared/tsumige_shared.dart';
 
 import 'setup_routes.dart';
 
-/// The code the PC shows next to its QR code, typed by hand: capitals with
-/// a space after the fourth character while typing.
+/// The code shown next to the PC's QR code, typed by hand on this phone.
 class CodeScreen extends StatefulWidget {
   const CodeScreen({super.key});
 
@@ -72,6 +71,9 @@ class _CodeScreenState extends State<CodeScreen> {
                       controller: _controller,
                       onChanged: (_) => _changed(),
                       onSubmitted: (_) => _connect(),
+                      autofocus: false,
+                      autocorrect: false,
+                      enableSuggestions: false,
                       textCapitalization: TextCapitalization.characters,
                       keyboardType: TextInputType.text,
                       textInputAction: TextInputAction.go,

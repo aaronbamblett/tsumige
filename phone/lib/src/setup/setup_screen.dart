@@ -13,8 +13,7 @@ import 'package:tsumige_shared/tsumige_shared.dart';
 import '../link/link_providers.dart';
 import 'setup_routes.dart';
 
-/// First screen: what to do on the PC, then the scan button. When the PC
-/// answered "not paired", one line above the steps says so.
+/// First screen: steps to do on the PC, then the scan button.
 class SetupScreen extends ConsumerWidget {
   const SetupScreen({super.key});
 

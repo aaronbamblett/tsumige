@@ -234,7 +234,6 @@ void main() {
   });
 
   final errorCases = <Object, String>{
-    const LinkCodeExpired(): 'That code has expired.',
     const LinkOffline(): "Your PC can't be reached.",
     const LinkFailed(): 'Pairing failed.',
   };
@@ -265,6 +264,156 @@ void main() {
       expect(pairing.pairCalls, 2);
     });
   }
+
+  testWidgets('coming back to the scanner restarts the camera', (tester) async {
+    var inits = 0;
+    final pairing = FakePairing();
+    pairing.pairBehavior = () async => throw const LinkFailed();
+    await _pump(
+      tester,
+      overrides: [
+        ..._unpaired(pairing),
+        scanQrViewBuilderProvider.overrideWithValue(
+          fakeQrView(scanText: testQrText(), onInit: () => inits++),
+        ),
+      ],
+      initialLocation: SetupPaths.scan,
+    );
+    expect(inits, 1);
+
+    await tester.tap(find.byKey(const ValueKey('fake-qr-tap')));
+    await tester.pumpAndSettle();
+    expect(find.text('Pairing failed.'), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(inits, 2);
+    expect(find.text('Scan the QR code'), findsOneWidget);
+
+    pairing.pairBehavior = () async => testPairedPc();
+    await tester.tap(find.byKey(const ValueKey('fake-qr-tap')));
+    await tester.pumpAndSettle();
+    expect(find.text('Library'), findsOneWidget);
+    expect(pairing.pairCalls, 2);
+  });
+
+  testWidgets('the permission question waits for the settings visit', (
+    tester,
+  ) async {
+    var inits = 0;
+    var settingsOpened = 0;
+    final pairing = FakePairing();
+    await _pump(
+      tester,
+      overrides: [
+        ..._unpaired(pairing),
+        scanQrViewBuilderProvider.overrideWithValue(
+          fakeQrView(granted: false, onInit: () => inits++),
+        ),
+        scanOpenSettingsProvider.overrideWithValue(() async {
+          settingsOpened++;
+        }),
+      ],
+      initialLocation: SetupPaths.scan,
+    );
+    expect(find.textContaining('camera is needed'), findsOneWidget);
+    expect(inits, 1);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(inits, 1);
+    expect(find.textContaining('camera is needed'), findsOneWidget);
+
+    await tester.tap(find.text('Open settings'));
+    await tester.pump();
+    expect(settingsOpened, 1);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(inits, 2);
+    expect(find.textContaining('camera is needed'), findsOneWidget);
+  });
+
+  testWidgets('an expired code goes back for a new one', (tester) async {
+    final pairing = FakePairing();
+    pairing.pairBehavior = () async => throw const LinkCodeExpired();
+    await _pump(
+      tester,
+      overrides: _unpaired(pairing),
+      initialLocation: SetupPaths.code,
+    );
+
+    await tester.enterText(find.byType(TextField), 'K7QX 3MPD');
+    await tester.pump();
+    await tester.tap(find.text('Connect'));
+    await tester.pumpAndSettle();
+    expect(find.text('That code has expired.'), findsOneWidget);
+
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(find.text('Connect'), findsOneWidget);
+    expect(pairing.pairCalls, 1);
+
+    pairing.pairBehavior = () async => testPairedPc();
+    await tester.tap(find.text('Connect'));
+    await tester.pumpAndSettle();
+    expect(find.text('Library'), findsOneWidget);
+    expect(pairing.pairCalls, 2);
+  });
+
+  testWidgets('an expired scan goes back to the scanner', (tester) async {
+    final pairing = FakePairing();
+    pairing.pairBehavior = () async => throw const LinkCodeExpired();
+    await _pump(
+      tester,
+      overrides: [
+        ..._unpaired(pairing),
+        scanQrViewBuilderProvider.overrideWithValue(
+          fakeQrView(scanText: testQrText()),
+        ),
+      ],
+      initialLocation: SetupPaths.scan,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('fake-qr-tap')));
+    await tester.pumpAndSettle();
+    expect(find.text('That code has expired.'), findsOneWidget);
+
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(find.text('Scan the QR code'), findsOneWidget);
+    expect(pairing.pairCalls, 1);
+  });
+
+  testWidgets('unpairing opens setup by itself; pairing again leaves', (
+    tester,
+  ) async {
+    final pairing = FakePairing(initial: testPairedPc());
+    final library = FakeLibrary(const LibraryState());
+    await _pump(
+      tester,
+      overrides: [
+        pairedPcProvider.overrideWith(() => pairing),
+        libraryProvider.overrideWith(() => library),
+      ],
+      initialLocation: '/',
+    );
+    expect(find.text('Library'), findsOneWidget);
+
+    library.update(const LibraryState(notPaired: true));
+    await tester.pumpAndSettle();
+    expect(find.text('Scan QR code'), findsOneWidget);
+
+    pairing.pairBehavior = () async => testPairedPc();
+    await pairing.pairWithText(testQrText(), 'Test Phone', 'test-certificate');
+    library.update(const LibraryState());
+    await tester.pumpAndSettle();
+    expect(find.text('Library'), findsOneWidget);
+    expect(
+      find.text('This phone is no longer paired with your computer.'),
+      findsNothing,
+    );
+  });
 
   testWidgets('system back leaves the code screen', (tester) async {
     final pairing = FakePairing();

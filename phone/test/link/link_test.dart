@@ -588,9 +588,8 @@ void main() {
       } finally {
         await fake.close();
       }
-      // A relay that shows one certificate to the probe and another to the
-      // proof connection learns nothing: pairing fails and it never sees
-      // an HTTP request on the second connection.
+      // A relay showing mismatched certificates learns nothing; pairing fails.
+
       SecurityContext relayContext(String name) => SecurityContext()
         ..useCertificateChain('${certDir.path}/$name-cert.pem')
         ..usePrivateKey('${certDir.path}/$name-key.pem');
@@ -727,8 +726,8 @@ void main() {
         fake.library = _library([_game(id: 'g1')]);
         final third = await env.service.refreshLibrary();
         expect(third.library.games.map((g) => g.id), ['g1']);
-        // Two refreshes at once share the running one: a single library
-        // request, and both callers see the same ETag and body.
+        // Concurrent refreshes share one library request and result.
+
         fake.etag = 'etag-3';
         fake.library = _library([_game(id: 'g1')]);
         final before = fake.requests;
@@ -827,9 +826,8 @@ void main() {
         } finally {
           await second.close();
         }
-        // Ten covers plus a refresh, all offline, run one search between
-        // them: covers never search and return null, the refresh finds
-        // the PC and the covers work again afterwards.
+        // Offline covers share one search; the refresh finds the PC again.
+
         final third = await _FakePc.start(
           certPath: '${certDir.path}/a-cert.pem',
           keyPath: '${certDir.path}/a-key.pem',

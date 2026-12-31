@@ -19,7 +19,7 @@ import 'package:tsumige_phone/src/setup/scan_screen.dart';
 import 'package:tsumige_phone/src/setup/setup_routes.dart';
 import 'package:tsumige_shared/tsumige_shared.dart';
 
-/// A QR text in our own format, pointing at a private address.
+/// QR text in our own format, pointing at a private address.
 String testQrText({String address = '192.168.1.2'}) {
   String hash(int seed) => base64Url
       .encode(List.generate(32, (i) => (seed + i) % 256))
@@ -27,16 +27,19 @@ String testQrText({String address = '192.168.1.2'}) {
   return 'tsumige://pair?v=1&a=$address&p=48170&c=${hash(1)}&t=${hash(9)}';
 }
 
-/// A camera picture stand-in: a dark box that answers the permission
-/// question after the first frame and replays one scan on tap.
+/// Camera picture with no camera: answers permission, replays one scan on tap.
 QrViewBuilder fakeQrView({
   bool granted = true,
   String? scanText,
+  Color color = const Color(0xFF000000),
+  VoidCallback? onInit,
 }) => (onScan, onPermission) => _FakeQrView(
   onScan: onScan,
   onPermission: onPermission,
   granted: granted,
   scanText: scanText,
+  color: color,
+  onInit: onInit,
 );
 
 class _FakeQrView extends StatefulWidget {
@@ -45,12 +48,16 @@ class _FakeQrView extends StatefulWidget {
     required this.onPermission,
     required this.granted,
     required this.scanText,
+    required this.color,
+    required this.onInit,
   });
 
   final ValueChanged<String> onScan;
   final ValueChanged<bool> onPermission;
   final bool granted;
   final String? scanText;
+  final Color color;
+  final VoidCallback? onInit;
 
   @override
   State<_FakeQrView> createState() => _FakeQrViewState();
@@ -60,6 +67,7 @@ class _FakeQrViewState extends State<_FakeQrView> {
   @override
   void initState() {
     super.initState();
+    widget.onInit?.call();
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => widget.onPermission(widget.granted),
     );
@@ -69,7 +77,7 @@ class _FakeQrViewState extends State<_FakeQrView> {
   Widget build(BuildContext context) {
     final scanText = widget.scanText;
     return Container(
-      color: const Color(0xFF000000),
+      color: widget.color,
       alignment: Alignment.center,
       child: scanText == null
           ? const SizedBox.expand()
@@ -103,7 +111,6 @@ LinkEnvironment testEnvironment() => LinkEnvironment(
   discover: () async => <String>[],
 );
 
-/// Scripted stand-in for the pairing notifier.
 class FakePairing extends PairedPcNotifier {
   FakePairing({PairedPc? initial}) : _current = initial;
 
@@ -147,11 +154,14 @@ class FakePairing extends PairedPcNotifier {
   }
 }
 
-/// Fixed stand-in for the library state.
 class FakeLibrary extends LibraryNotifier {
   FakeLibrary(this.fixed);
 
   final LibraryState fixed;
+
+  void update(LibraryState value) {
+    state = value;
+  }
 
   @override
   LibraryState build() => fixed;
@@ -163,34 +173,64 @@ ThemeData testTheme() => buildAppTheme(
   customSeed: const Color(0xFF7C7BFF),
 );
 
-/// The setup routes plus a stub library at `/`, as the real app mounts them.
+/// Setup routes plus a stub library at `/`, redirecting without navigation.
 Widget testApp({
   required List<Override> overrides,
   String initialLocation = SetupPaths.setup,
-}) {
-  final pairingOverrides = <Override>[
-    linkEnvironmentProvider.overrideWithValue(testEnvironment()),
-    ...overrides,
-  ];
-  return ProviderScope(
-    overrides: pairingOverrides,
-    child: Builder(
-      builder: (context) => MaterialApp.router(
-        theme: testTheme(),
-        routerConfig: GoRouter(
-          initialLocation: initialLocation,
-          redirect: setupRedirect,
-          routes: [
-            ...setupRoutes(),
-            GoRoute(
-              path: '/',
-              builder: (context, state) => const Scaffold(
-                body: Center(child: Text('Library')),
-              ),
-            ),
-          ],
+}) => _TestApp(overrides: overrides, initialLocation: initialLocation);
+
+class _TestApp extends StatefulWidget {
+  const _TestApp({required this.overrides, required this.initialLocation});
+
+  final List<Override> overrides;
+  final String initialLocation;
+
+  @override
+  State<_TestApp> createState() => _TestAppState();
+}
+
+class _TestAppState extends State<_TestApp> {
+  late final ProviderContainer _container = ProviderContainer(
+    overrides: [
+      linkEnvironmentProvider.overrideWithValue(testEnvironment()),
+      ...widget.overrides,
+    ],
+  );
+  late final SetupRefreshListenable _refresh = SetupRefreshListenable(
+    _container,
+  );
+  late final GoRouter _router = GoRouter(
+    initialLocation: widget.initialLocation,
+    redirect: setupRedirect,
+    refreshListenable: _refresh,
+    routes: [
+      ...setupRoutes(),
+      GoRoute(
+        path: '/',
+        builder: (context, state) => const Scaffold(
+          body: Center(child: Text('Library')),
         ),
       ),
-    ),
+    ],
   );
+
+  @override
+  void dispose() {
+    _router.dispose();
+    _refresh.dispose();
+    _container.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return UncontrolledProviderScope(
+      container: _container,
+      child: MaterialApp.router(
+        theme: testTheme(),
+        debugShowCheckedModeBanner: false,
+        routerConfig: _router,
+      ),
+    );
+  }
 }

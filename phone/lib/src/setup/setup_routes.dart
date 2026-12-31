@@ -9,14 +9,14 @@ import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../link/link_providers.dart';
+import '../link/paired_pc.dart';
 import 'code_screen.dart';
 import 'connecting_screen.dart';
 import 'scan_screen.dart';
 import 'settings_screen.dart';
 import 'setup_screen.dart';
 
-/// Route paths for first setup and settings. The main app mounts these
-/// next to the library (which lives at `/`).
+/// Route paths for first setup and settings, mounted next to the library at `/`.
 abstract final class SetupPaths {
   static const setup = '/setup';
   static const scan = '/setup/scan';
@@ -25,7 +25,7 @@ abstract final class SetupPaths {
   static const settings = '/settings';
 }
 
-/// What the connecting screen pairs with: the scanned QR text or a typed code.
+/// The scanned QR text or the typed code that the connecting screen pairs with.
 class PairingRequest {
   const PairingRequest.text(this.value) : isCode = false;
   const PairingRequest.code(this.value) : isCode = true;
@@ -34,8 +34,7 @@ class PairingRequest {
   final bool isCode;
 }
 
-/// Redirect rule for the main app's router: no paired PC, or the PC answered
-/// "not paired", leads to setup. A paired phone never stays on a setup page.
+/// Without a paired PC, or after the PC answered "not paired", any page is setup.
 String? setupRedirect(BuildContext context, GoRouterState state) {
   final container = ProviderScope.containerOf(context);
   final paired = container.read(pairedPcProvider);
@@ -50,6 +49,30 @@ String? setupRedirect(BuildContext context, GoRouterState state) {
     return '/';
   }
   return null;
+}
+
+/// Notifies the router when the paired PC or the "not paired" flag changes.
+class SetupRefreshListenable extends ChangeNotifier {
+  SetupRefreshListenable(ProviderContainer container) {
+    _paired = container.listen<PairedPc?>(
+      pairedPcProvider,
+      (_, _) => notifyListeners(),
+    );
+    _notPaired = container.listen<bool>(
+      libraryProvider.select((library) => library.notPaired),
+      (_, _) => notifyListeners(),
+    );
+  }
+
+  late final ProviderSubscription<PairedPc?> _paired;
+  late final ProviderSubscription<bool> _notPaired;
+
+  @override
+  void dispose() {
+    _paired.close();
+    _notPaired.close();
+    super.dispose();
+  }
 }
 
 /// The setup, scanner, code entry and settings routes.
