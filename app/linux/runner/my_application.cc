@@ -235,9 +235,7 @@ static void detach_owner_child_setup(gpointer) {
   }
 }
 
-// Mirrors linuxAppImageRelaunchEnvironment in app_update.dart: drops the
-// AppImage variables and any path entry under $APPDIR, so the background
-// copy never inherits paths into the caller's mount.
+// Mirrors linuxAppImageRelaunchEnvironment in the Dart updater: drops AppImage variables and $APPDIR path entries.
 static gboolean env_value_points_into_appdir(const gchar* app_dir,
                                              const gchar* value) {
   if (app_dir == nullptr || app_dir[0] == '\0' || value == nullptr ||
@@ -308,10 +306,7 @@ static gchar** cleaned_owner_environment() {
   return env;
 }
 
-// True when a user systemd manager accepts transient scopes, so the
-// background copy can leave Sunshine's control group. Probed synchronously
-// with `true`, so a broken user systemd falls back below without making the
-// caller wait out the bus-name timeout.
+// True when a user systemd manager accepts transient scopes, taking the background copy out of Sunshine's control group.
 static gboolean user_scope_usable() {
   g_autofree gchar* resolved = g_find_program_in_path("systemd-run");
   if (resolved == nullptr) return FALSE;
