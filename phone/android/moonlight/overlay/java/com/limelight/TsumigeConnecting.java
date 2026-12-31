@@ -6,6 +6,7 @@ import android.graphics.Bitmap;
 import android.graphics.PorterDuff;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -23,7 +24,7 @@ public final class TsumigeConnecting {
         Button button = new Button(context);
         button.setText(label);
         button.setAllCaps(false);
-        button.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         button.setTextColor(theme.accentBright);
         if (theme.semibold != null) {
             button.setTypeface(theme.semibold);

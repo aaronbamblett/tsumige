@@ -47,6 +47,12 @@ class PlayerSession(
     private var open = false
     private var pendingResult: MethodChannel.Result? = null
     private val replied = AtomicBoolean(false)
+    @Volatile
+    private var quitDecision: QuitDecision? = null
+    @Volatile
+    private var quitAnswerTimeout: Runnable? = null
+    @Volatile
+    private var quitCloseTimeout: Runnable? = null
     private val identityLock = Any()
     private var cachedUniqueId: String? = null
 
@@ -76,6 +82,7 @@ class PlayerSession(
     fun play(args: PlayArgs, result: MethodChannel.Result) {
         pendingResult = result
         replied.set(false)
+        quitDecision = QuitDecision()
         Game.tsumigeQuitRequested = false
         executor.execute {
             try {
@@ -101,67 +108,83 @@ class PlayerSession(
 
     private fun askDartToQuit() {
         val call = dartQuitCall
-        if (call == null) {
-            failQuit()
+        val decision = quitDecision
+        if (call == null || decision == null) {
+            showQuitFailed()
+            decision?.onPlayEnded()
             return
         }
-        val answered = AtomicBoolean(false)
+        Game.tsumigeQuitRequested = true
+        decision.onQuitConfirmed()
         val timeout = Runnable {
-            if (answered.compareAndSet(false, true)) {
-                failQuit()
+            if (decision !== quitDecision || !decision.onAnswerTimeout()) {
+                return@Runnable
             }
+            showQuitFailed()
         }
+        quitAnswerTimeout = timeout
         mainHandler.postDelayed(timeout, QUIT_ANSWER_TIMEOUT_MS)
         val callback = object : MethodChannel.Result {
             override fun success(result: Any?) {
                 mainHandler.post {
-                    if (!answered.compareAndSet(false, true)) {
+                    if (decision !== quitDecision || !decision.onAnswer(result == true)) {
                         return@post
                     }
                     mainHandler.removeCallbacks(timeout)
                     if (result == true) {
                         Game.tsumigeQuitRequested = true
-                        mainHandler.postDelayed({
+                        val game = Game.tsumigeCurrent
+                        val close = Runnable {
+                            if (decision !== quitDecision || !decision.onCloseTimeout()) {
+                                return@Runnable
+                            }
                             if (!replied.get()) {
                                 finishPlay(endResult("quit", null, null))
-                                Game.tsumigeCurrent?.finish()
+                                val current = Game.tsumigeCurrent
+                                if (current != null && current === game) {
+                                    current.finish()
+                                }
                             }
-                        }, QUIT_CLOSE_TIMEOUT_MS)
+                        }
+                        quitCloseTimeout = close
+                        mainHandler.postDelayed(close, QUIT_CLOSE_TIMEOUT_MS)
                     } else {
-                        failQuit()
+                        showQuitFailed()
                     }
                 }
             }
 
             override fun error(code: String, message: String?, details: Any?) {
                 mainHandler.post {
-                    if (answered.compareAndSet(false, true)) {
-                        mainHandler.removeCallbacks(timeout)
-                        failQuit()
+                    if (decision !== quitDecision || !decision.onAnswer(false)) {
+                        return@post
                     }
+                    mainHandler.removeCallbacks(timeout)
+                    showQuitFailed()
                 }
             }
 
             override fun notImplemented() {
                 mainHandler.post {
-                    if (answered.compareAndSet(false, true)) {
-                        mainHandler.removeCallbacks(timeout)
-                        failQuit()
+                    if (decision !== quitDecision || !decision.onAnswer(false)) {
+                        return@post
                     }
+                    mainHandler.removeCallbacks(timeout)
+                    showQuitFailed()
                 }
             }
         }
         try {
             call(callback)
         } catch (_: Exception) {
-            if (answered.compareAndSet(false, true)) {
+            if (decision === quitDecision && decision.onAnswer(false)) {
                 mainHandler.removeCallbacks(timeout)
-                failQuit()
+                showQuitFailed()
             }
         }
     }
 
-    private fun failQuit() {
+    private fun showQuitFailed() {
         Game.tsumigeQuitRequested = false
         Game.tsumigeCurrent?.tsumigeShowQuitFailed("Failed to quit")
     }
@@ -251,6 +274,11 @@ class PlayerSession(
         if (!replied.compareAndSet(false, true)) {
             return
         }
+        quitDecision?.onPlayEnded()
+        quitAnswerTimeout?.let { mainHandler.removeCallbacks(it) }
+        quitCloseTimeout?.let { mainHandler.removeCallbacks(it) }
+        quitAnswerTimeout = null
+        quitCloseTimeout = null
         val result = synchronized(sessionLock) {
             pendingResult.also {
                 pendingResult = null

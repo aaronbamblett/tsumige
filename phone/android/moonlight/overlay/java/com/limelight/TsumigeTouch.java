@@ -96,6 +96,7 @@ public final class TsumigeTouch {
     private float lastX;
     private float lastY;
     private int heldButton;
+    private long downTime = -1;
     private long longDeadline = -1;
     private long quickUpDeadline = -1;
     private float lastClickX;
@@ -173,12 +174,7 @@ public final class TsumigeTouch {
         }
         pointers.put(id, new float[] { x, y });
         if (pointers.size() == 1) {
-            if (afterTwo) {
-                lastX = x;
-                lastY = y;
-            } else {
-                beginWaiting(x, y, time);
-            }
+            beginWaiting(x, y, time);
         } else {
             releaseSingle(out);
             longDeadline = -1;
@@ -270,7 +266,7 @@ public final class TsumigeTouch {
         } else if (singleState == SINGLE_WAITING) {
             float clickX = downX;
             float clickY = downY;
-            if (lastClickTime >= 0 && time - lastClickTime <= DOUBLE_TAP_MS
+            if (lastClickTime >= 0 && downTime - lastClickTime <= DOUBLE_TAP_MS
                     && dist(downX, downY, lastClickX, lastClickY) <= DOUBLE_TAP_DIST_PX) {
                 clickX = lastClickX;
                 clickY = lastClickY;
@@ -337,6 +333,7 @@ public final class TsumigeTouch {
     private void beginWaiting(float x, float y, long time) {
         downX = lastX = x;
         downY = lastY = y;
+        downTime = time;
         singleState = SINGLE_WAITING;
         heldButton = 0;
         longDeadline = time + LONG_PRESS_MS;

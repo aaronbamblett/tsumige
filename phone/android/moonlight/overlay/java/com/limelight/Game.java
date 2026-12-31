@@ -677,6 +677,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     }
 
     private void tsumigeQuitGame() {
+        // The PC closes the game first and answers afterwards, so the flag
+        // goes up before asking, not after a true answer.
+        tsumigeQuitRequested = true;
         if (tsumigeListener != null) {
             tsumigeListener.onQuit();
         }

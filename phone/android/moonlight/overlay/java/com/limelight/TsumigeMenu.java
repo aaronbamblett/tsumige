@@ -5,6 +5,7 @@ import android.content.Context;
 import android.graphics.PorterDuff;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -200,6 +201,11 @@ public final class TsumigeMenu {
                     android.view.DisplayCutout cutout = insets.getDisplayCutout();
                     panel.setPadding(0, cutout.getSafeInsetTop(),
                             cutout.getSafeInsetRight(), cutout.getSafeInsetBottom());
+                    FrameLayout.LayoutParams panelParams =
+                            (FrameLayout.LayoutParams) panel.getLayoutParams();
+                    panelParams.width = TsumigeTheme.dp(context, 336)
+                            + cutout.getSafeInsetRight();
+                    panel.setLayoutParams(panelParams);
                     quitOverlay.setPadding(cutout.getSafeInsetLeft(), cutout.getSafeInsetTop(),
                             cutout.getSafeInsetRight(), cutout.getSafeInsetBottom());
                 }
@@ -269,7 +275,7 @@ public final class TsumigeMenu {
         row.setPadding(hPad, 0, hPad, 0);
         row.setClickable(true);
         row.setFocusable(true);
-        android.util.TypedValue ripple = new android.util.TypedValue();
+        TypedValue ripple = new TypedValue();
         if (context.getTheme().resolveAttribute(
                 android.R.attr.selectableItemBackground, ripple, true)) {
             row.setBackgroundResource(ripple.resourceId);
@@ -359,18 +365,17 @@ public final class TsumigeMenu {
         FrameLayout overlay = new FrameLayout(context);
         overlay.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        View dim = new View(context);
-        dim.setLayoutParams(new FrameLayout.LayoutParams(
+        View tapCatcher = new View(context);
+        tapCatcher.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        dim.setBackgroundColor(0x80000000);
-        dim.setClickable(true);
-        dim.setOnClickListener(new View.OnClickListener() {
+        tapCatcher.setClickable(true);
+        tapCatcher.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 hideQuit();
             }
         });
-        overlay.addView(dim);
+        overlay.addView(tapCatcher);
         LinearLayout card = new LinearLayout(context);
         card.setOrientation(LinearLayout.VERTICAL);
         FrameLayout.LayoutParams cardParams = new FrameLayout.LayoutParams(
@@ -423,7 +428,7 @@ public final class TsumigeMenu {
         quitButton = new Button(context);
         quitButton.setText("Quit game");
         quitButton.setAllCaps(false);
-        quitButton.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15);
+        quitButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         quitButton.setTextColor(theme.onDanger);
         if (theme.semibold != null) {
             quitButton.setTypeface(theme.semibold);

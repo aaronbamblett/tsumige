@@ -177,6 +177,18 @@ class TsumigeTouchTest {
         val moves = lifted.filterIsInstance<TsumigeTouch.Move>()
         assertEquals(listOf(100, 100), listOf(moves[1].x, moves[1].y))
         t.advanceTime(1350)
+
+        // A slow lift still double-taps when the next touch-down is quick:
+        // the gap is measured from the last lift to the next touch-down.
+        val slow = touches()
+        slow.down(1, 100f, 100f, 1000)
+        slow.up(1, 100f, 100f, 1180)
+        slow.advanceTime(1280)
+        slow.down(1, 130f, 120f, 1300)
+        val slowLifted = slow.up(1, 130f, 120f, 1480)
+        val slowMoves = slowLifted.filterIsInstance<TsumigeTouch.Move>()
+        assertEquals(listOf(100, 100), listOf(slowMoves[1].x, slowMoves[1].y))
+        slow.advanceTime(1580)
     }
 
     @Test
