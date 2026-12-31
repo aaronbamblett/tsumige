@@ -22,6 +22,7 @@ import '../../../core/launch/process_table.dart';
 import '../../../core/launch/session_recorder.dart';
 import '../../../core/model.dart' as core;
 import '../../../core/phone_play.dart';
+import '../../../utils/desktop/app_instance.dart';
 import '../../../utils/platform/platform_runtime.dart';
 import '../../../utils/prefs/app_prefs.dart';
 import '../../../utils/toast.dart';
@@ -150,8 +151,30 @@ class LaunchActions {
   final Map<String, _ActiveRun> _runs = <String, _ActiveRun>{};
   final Set<String> _pickerGameIds = <String>{};
   Future<void>? _phoneInFlight;
+  String? _phoneGameId;
 
   static const _phoneSlotWait = Duration(seconds: 10);
+
+  String? get phoneGameId =>
+      _phoneGameId != null && _runs.containsKey(_phoneGameId)
+          ? _phoneGameId
+          : null;
+
+  Future<bool> closePhoneGame() async {
+    try {
+      return await _ref.read(phoneScreenHostProvider).closeGame();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> releasePhoneGame() async {
+    try {
+      return await _ref.read(phoneScreenHostProvider).releaseGame();
+    } catch (_) {
+      return false;
+    }
+  }
 
   LaunchDefaults _defaults() => LaunchDefaults(
         prefix: _ref.read(launchPrefixProvider),
@@ -263,8 +286,16 @@ class LaunchActions {
       writeErr('tsumige: no game with id $gameId');
       return 3;
     }
-    if (_isBusy(game.id)) {
+    final existing = _runs[game.id];
+    if (existing != null) {
+      if (_phoneGameId == game.id) {
+        return _attachToPhoneGame(game, existing, writeErr);
+      }
       writeErr('tsumige: ${game.title} is already running on this PC');
+      return 1;
+    }
+    if (_phoneGameId != null && _runs.containsKey(_phoneGameId)) {
+      writeErr('tsumige: a game is already being played on the phone');
       return 1;
     }
     final host = _ref.read(phoneScreenHostProvider);
@@ -286,7 +317,50 @@ class LaunchActions {
       writeErr('tsumige: ${game.title} is already running on this PC');
       return 1;
     }
-    return _reportOutcome(game, await run.outcome, writeErr);
+    _phoneGameId = game.id;
+    _notifyPhoneGameStarted();
+    return _attachToPhoneGame(game, run, writeErr);
+  }
+
+  Future<int> _attachToPhoneGame(
+    core.Game game,
+    _ActiveRun run,
+    void Function(String) writeErr,
+  ) async {
+    int attachCode;
+    try {
+      attachCode = await _ref.read(phoneScreenHostProvider).attach();
+    } catch (_) {
+      attachCode = phoneSupervisorFailureExitCode;
+    }
+    _LaunchOutcome? outcome;
+    try {
+      outcome = await run.outcome
+          .timeout(const Duration(milliseconds: 500));
+    } on TimeoutException {
+      outcome = null;
+    }
+    if (outcome == null) {
+      if (attachCode == 0) return 0;
+      return 1;
+    }
+    return _reportOutcome(game, outcome, writeErr);
+  }
+
+  void _notifyPhoneGameStarted() {
+    unawaited(
+      appInstanceChannel
+          .invokeMethod<void>('phoneGameStarted')
+          .catchError((_) {}),
+    );
+  }
+
+  void _notifyPhoneGameEnded() {
+    unawaited(
+      appInstanceChannel
+          .invokeMethod<void>('phoneGameEnded')
+          .catchError((_) {}),
+    );
   }
 
   Future<core.LoadedLibrary?> _loadLibrary(
@@ -420,6 +494,10 @@ class LaunchActions {
     } finally {
       _runs.remove(game.id);
       _ref.read(runningGamesProvider.notifier).remove(game.id);
+      if (phoneScreen != null && _phoneGameId == game.id) {
+        _phoneGameId = null;
+        _notifyPhoneGameEnded();
+      }
     }
   }
 

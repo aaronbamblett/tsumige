@@ -150,6 +150,24 @@ void main() {
       );
     });
 
+    test('attach, close and release fail gracefully with no script', () async {
+      expect(await host().attach(), 125);
+      expect(await host().closeGame(), isFalse);
+      expect(await host().releaseGame(), isFalse);
+    });
+
+    test('attach, close and release run the installed script', () async {
+      final h = host();
+      await h.install('#!/bin/sh\nexit 0\n');
+      expect(await h.attach(), 0);
+      expect(await h.closeGame(), isTrue);
+      expect(await h.releaseGame(), isTrue);
+      await h.install('#!/bin/sh\nexit 3\n');
+      expect(await h.attach(), 3);
+      expect(await h.closeGame(), isFalse);
+      expect(await h.releaseGame(), isFalse);
+    });
+
     test('install leaves no temp files behind', () async {
       final path = await host().install('#!/usr/bin/env bash\n');
       await host().install('#!/usr/bin/env bash\nchanged\n');

@@ -79,6 +79,35 @@ class PhoneScreenHost {
   String get scriptPath =>
       p.join(dir.root, _phoneDirName, phoneScreenScriptName);
 
+  Future<int> attach() async {
+    try {
+      return await _runScript(const ['attach']);
+    } catch (_) {
+      return 125;
+    }
+  }
+
+  Future<bool> closeGame() async {
+    try {
+      return await _runScript(const ['close']) == 0;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> releaseGame() async {
+    try {
+      return await _runScript(const ['release']) == 0;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<int> _runScript(List<String> args) async {
+    final result = await Process.run(scriptPath, args);
+    return result.exitCode;
+  }
+
   Future<String> install(String scriptText) async {
     final file = File(scriptPath);
     await file.parent.create(recursive: true);

@@ -49,6 +49,7 @@ struct _MyApplication {
   guint owner_idle_timeout_id;
   guint dart_ready_timeout_id;
   guint pending_play_count;
+  guint phone_game_count;
   FlushState* flush_state;
   gint64 next_play_request_id;
   GQueue* queued_plays;
@@ -526,7 +527,8 @@ static gboolean should_quit_after_play(MyApplication* self) {
   const gboolean visible =
       self->window != nullptr &&
       gtk_widget_get_visible(GTK_WIDGET(self->window));
-  return self->pending_play_count == 0 && !self->window_requested && !visible;
+  return self->pending_play_count == 0 && self->phone_game_count == 0 &&
+         !self->window_requested && !visible;
 }
 
 struct FlushState {
@@ -819,6 +821,21 @@ static void app_instance_method_call(FlMethodChannel*,
         }
       }
     }
+    fl_method_call_respond_success(method_call, nullptr, nullptr);
+    return;
+  }
+  if (g_strcmp0(method, "phoneGameStarted") == 0) {
+    self->phone_game_count++;
+    g_application_hold(G_APPLICATION(self));
+    fl_method_call_respond_success(method_call, nullptr, nullptr);
+    return;
+  }
+  if (g_strcmp0(method, "phoneGameEnded") == 0) {
+    if (self->phone_game_count > 0) {
+      self->phone_game_count--;
+      g_application_release(G_APPLICATION(self));
+    }
+    maybe_quit_after_play(self);
     fl_method_call_respond_success(method_call, nullptr, nullptr);
     return;
   }
@@ -1146,6 +1163,10 @@ static void my_application_shutdown(GApplication* application) {
   g_clear_handle_id(&self->dart_ready_timeout_id, g_source_remove);
   clear_flush_timer(self);
   release_owner_hold(self);
+  while (self->phone_game_count > 0) {
+    self->phone_game_count--;
+    g_application_release(G_APPLICATION(self));
+  }
   fail_all_pending_plays(self, 1, FALSE);
   G_APPLICATION_CLASS(my_application_parent_class)->shutdown(application);
 }

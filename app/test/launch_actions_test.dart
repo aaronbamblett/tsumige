@@ -157,6 +157,36 @@ class FakePhoneHost extends PhoneScreenHost {
     if (error != null) throw error;
     return scriptPath;
   }
+
+  var attachCalls = 0;
+  int attachResult = 0;
+  Completer<int>? attachGate;
+
+  @override
+  Future<int> attach() async {
+    attachCalls++;
+    final gate = attachGate;
+    if (gate != null) return gate.future;
+    return attachResult;
+  }
+
+  var closeCalls = 0;
+  bool closeResult = true;
+
+  @override
+  Future<bool> closeGame() async {
+    closeCalls++;
+    return closeResult;
+  }
+
+  var releaseCalls = 0;
+  bool releaseResult = true;
+
+  @override
+  Future<bool> releaseGame() async {
+    releaseCalls++;
+    return releaseResult;
+  }
 }
 
 class _FailingRepository extends FakeRepository {
@@ -972,7 +1002,7 @@ void main() {
     () async {
       final runner = FakeRunner()..gate = Completer<void>();
       final selection = FakePhoneSelection()..next = 'g1';
-      final host = FakePhoneHost();
+      final host = FakePhoneHost()..attachGate = Completer<int>();
       final logs = <String>[];
       final container = await launchContainer(
         runner,
@@ -984,7 +1014,7 @@ void main() {
       );
       final actions = container.read(launchActionsProvider);
       final first = actions.playOnPhone(1280, 800, log: logs.add);
-      while (runner.calls.isEmpty) {
+      while (host.attachCalls == 0) {
         await Future<void>.delayed(Duration.zero);
       }
       selection.next = 'g1';
@@ -992,13 +1022,16 @@ void main() {
       expect(logs, ['tsumige: a game is already being played on the phone']);
       expect(selection.takes, 1);
       expect(selection.next, 'g1');
-      runner.gate!.complete();
+      host.attachGate!.complete(0);
       expect(await first, 0);
       expect(runner.calls, hasLength(1));
+      expect(host.attachCalls, 1);
+      runner.gate!.complete();
     },
   );
 
-  test('a phone play waits for the draining run, then runs', () async {
+  test('a phone request ends with the session while the game runs on',
+      () async {
     final runner = FakeRunner()..gate = Completer<void>();
     final selection = FakePhoneSelection()..next = 'g1';
     final host = FakePhoneHost();
@@ -1010,30 +1043,32 @@ void main() {
       phoneHost: host,
     );
     final actions = container.read(launchActionsProvider);
-    final first = actions.playOnPhone(1280, 800, log: logs.add);
-    while (runner.calls.isEmpty) {
-      await Future<void>.delayed(Duration.zero);
-    }
-    selection.next = 'g1';
-    final second = actions.playOnPhone(1280, 800, log: logs.add);
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-    runner.gate!.complete();
-    expect(await first, 0);
-    expect(await second, 0);
-    expect(runner.calls, hasLength(2));
+    expect(await actions.playOnPhone(1280, 800, log: logs.add), 0);
     expect(logs, isEmpty);
+    expect(runner.calls, hasLength(1));
+    expect(actions.phoneGameId, 'g1');
+    selection.next = 'g1';
+    expect(await actions.playOnPhone(1280, 800, log: logs.add), 0);
+    expect(runner.calls, hasLength(1));
+    expect(host.installs, 1);
+    expect(host.attachCalls, 2);
+    expect(actions.phoneGameId, 'g1');
+    runner.gate!.complete();
+    await Future<void>.delayed(Duration.zero);
+    expect(actions.phoneGameId, isNull);
   });
 
   test('a phone play is refused when the wait times out after 10 s', () async {
     final runner = FakeRunner()..gate = Completer<void>();
     final selection = FakePhoneSelection()..next = 'g1';
+    final host = FakePhoneHost()..attachGate = Completer<int>();
     final logs = <String>[];
     Duration? waited;
     final container = await launchContainer(
       runner,
       games: [protonGame('g1', 'Alpha')],
       selection: selection,
-      phoneHost: FakePhoneHost(),
+      phoneHost: host,
       phoneSlotWait: (_, timeout) async {
         waited = timeout;
         throw TimeoutException('phone slot busy');
@@ -1041,7 +1076,7 @@ void main() {
     );
     final actions = container.read(launchActionsProvider);
     final first = actions.playOnPhone(1280, 800, log: logs.add);
-    while (runner.calls.isEmpty) {
+    while (host.attachCalls == 0) {
       await Future<void>.delayed(Duration.zero);
     }
     selection.next = 'g1';
@@ -1049,34 +1084,57 @@ void main() {
     expect(waited, const Duration(seconds: 10));
     expect(logs, ['tsumige: a game is already being played on the phone']);
     expect(runner.calls, hasLength(1));
-    runner.gate!.complete();
+    host.attachGate!.complete(0);
     expect(await first, 0);
+    runner.gate!.complete();
   });
 
-  test('two waiting phone plays: one runs and one is refused', () async {
+  test('another phone game is refused while one runs', () async {
     final runner = FakeRunner()..gate = Completer<void>();
     final selection = FakePhoneSelection()..next = 'g1';
+    final host = FakePhoneHost();
     final logs = <String>[];
+    final container = await launchContainer(
+      runner,
+      games: [protonGame('g1', 'Alpha'), protonGame('g2', 'Beta')],
+      selection: selection,
+      phoneHost: host,
+    );
+    final actions = container.read(launchActionsProvider);
+    expect(await actions.playOnPhone(1280, 800, log: logs.add), 0);
+    expect(actions.phoneGameId, 'g1');
+    selection.next = 'g2';
+    expect(await actions.playOnPhone(1280, 800, log: logs.add), 1);
+    expect(logs, ['tsumige: a game is already being played on the phone']);
+    expect(runner.calls, hasLength(1));
+    runner.gate!.complete();
+  });
+
+  test('close and release run the script and report the game id', () async {
+    final runner = FakeRunner()..gate = Completer<void>();
+    final selection = FakePhoneSelection()..next = 'g1';
+    final host = FakePhoneHost();
     final container = await launchContainer(
       runner,
       games: [protonGame('g1', 'Alpha')],
       selection: selection,
-      phoneHost: FakePhoneHost(),
+      phoneHost: host,
     );
     final actions = container.read(launchActionsProvider);
-    final first = actions.playOnPhone(1280, 800, log: logs.add);
-    while (runner.calls.isEmpty) {
-      await Future<void>.delayed(Duration.zero);
-    }
-    selection.next = 'g1';
-    final second = actions.playOnPhone(1280, 800, log: logs.add);
-    final third = actions.playOnPhone(1280, 800, log: logs.add);
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(actions.phoneGameId, isNull);
+    expect(await actions.playOnPhone(1280, 800), 0);
+    expect(actions.phoneGameId, 'g1');
+    expect(await actions.closePhoneGame(), isTrue);
+    expect(host.closeCalls, 1);
+    host.closeResult = false;
+    expect(await actions.closePhoneGame(), isFalse);
+    expect(await actions.releasePhoneGame(), isTrue);
+    expect(host.releaseCalls, 1);
+    host.releaseResult = false;
+    expect(await actions.releasePhoneGame(), isFalse);
     runner.gate!.complete();
-    expect(await first, 0);
-    expect(await Future.wait([second, third]), [0, 1]);
-    expect(runner.calls, hasLength(2));
-    expect(logs, ['tsumige: a game is already being played on the phone']);
+    await Future<void>.delayed(Duration.zero);
+    expect(actions.phoneGameId, isNull);
   });
 
   test(
