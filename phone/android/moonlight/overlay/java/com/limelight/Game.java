@@ -31,8 +31,6 @@ import com.limelight.preferences.GlPreferences;
 import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.ui.GameGestures;
 import com.limelight.ui.StreamView;
-import com.limelight.utils.Dialog;
-import com.limelight.utils.SpinnerDialog;
 import com.limelight.utils.UiHelper;
 
 import android.annotation.SuppressLint;
@@ -75,7 +73,6 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import java.io.ByteArrayInputStream;
 import java.lang.reflect.InvocationTargetException;
@@ -115,7 +112,6 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     private SharedPreferences tombstonePrefs;
 
     private NvConnection conn;
-    private SpinnerDialog spinner;
     private boolean displayedFailureDialog = false;
     private boolean connecting = false;
     private boolean connected = false;
@@ -178,6 +174,13 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     public static final String EXTRA_PC_NAME = "PcName";
     public static final String EXTRA_APP_HDR = "HDR";
     public static final String EXTRA_SERVER_CERT = "ServerCert";
+    public static final String EXTRA_TITLE = "Title";
+
+    public static volatile TsumigePlayerListener tsumigeListener;
+    public static volatile boolean tsumigeQuitRequested;
+    private boolean tsumigeEndReported;
+    private android.view.View tsumigeConnectingView;
+    private TextView tsumigeStageView;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -209,9 +212,16 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         // Inflate the content
         setContentView(R.layout.activity_game);
 
-        // Start the spinner
-        spinner = SpinnerDialog.displayDialog(this, getResources().getString(R.string.conn_establishing_title),
-                getResources().getString(R.string.conn_establishing_msg), true);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            getWindow().getAttributes().layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        }
+        else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            getWindow().getAttributes().layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        }
 
         // Read the stream preferences
         prefConfig = PreferenceConfiguration.readPreferences(this);
@@ -220,18 +230,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         // Enter landscape unless we're on a square screen
         setPreferredOrientationForCurrentDisplay();
 
-        if (prefConfig.stretchVideo || shouldIgnoreInsetsForResolution(prefConfig.width, prefConfig.height)) {
-            // Allow the activity to layout under notches if the fill-screen option
-            // was turned on by the user or it's a full-screen native resolution
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                getWindow().getAttributes().layoutInDisplayCutoutMode =
-                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
-            }
-            else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                getWindow().getAttributes().layoutInDisplayCutoutMode =
-                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-            }
-        }
+        showTsumigeConnecting();
 
         // Listen for non-touch events on the game surface
         streamView = findViewById(R.id.surfaceView);
@@ -358,11 +357,11 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
                 if (!willStreamHdr) {
                     // Nope, no HDR for us :(
-                    Toast.makeText(this, "Display does not support HDR10", Toast.LENGTH_LONG).show();
+                    tsumigeStage("Display does not support HDR10");
                 }
             }
             else {
-                Toast.makeText(this, "HDR requires Android 7.0 or later", Toast.LENGTH_LONG).show();
+                tsumigeStage("HDR requires Android 7.0 or later");
             }
         }
 
@@ -394,17 +393,17 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         // Don't stream HDR if the decoder can't support it
         if (willStreamHdr && !decoderRenderer.isHevcMain10Hdr10Supported() && !decoderRenderer.isAv1Main10Supported()) {
             willStreamHdr = false;
-            Toast.makeText(this, "Decoder does not support HDR10 profile", Toast.LENGTH_LONG).show();
+            tsumigeStage("Decoder does not support HDR10 profile");
         }
 
         // Display a message to the user if HEVC was forced on but we still didn't find a decoder
         if (prefConfig.videoFormat == PreferenceConfiguration.FormatOption.FORCE_HEVC && !decoderRenderer.isHevcSupported()) {
-            Toast.makeText(this, "No HEVC decoder found", Toast.LENGTH_LONG).show();
+            tsumigeStage("No HEVC decoder found");
         }
 
         // Display a message to the user if AV1 was forced on but we still didn't find a decoder
         if (prefConfig.videoFormat == PreferenceConfiguration.FormatOption.FORCE_AV1 && !decoderRenderer.isAv1Supported()) {
-            Toast.makeText(this, "No AV1 decoder found", Toast.LENGTH_LONG).show();
+            tsumigeStage("No AV1 decoder found");
         }
 
         // H.264 is always supported
@@ -518,19 +517,83 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         }
 
         if (!decoderRenderer.isAvcSupported()) {
-            if (spinner != null) {
-                spinner.dismiss();
-                spinner = null;
-            }
-
             // If we can't find an AVC decoder, we can't proceed
-            Dialog.displayDialog(this, getResources().getString(R.string.conn_error_title),
-                    "This device or ROM doesn't support hardware accelerated H.264 playback.", true);
+            tsumigeEnd("failed",
+                    "This device or ROM doesn't support hardware accelerated H.264 playback.", null);
+            finish();
             return;
         }
 
         // The connection will be started when the surface gets created
         streamView.getHolder().addCallback(this);
+    }
+
+    private void showTsumigeConnecting() {
+        android.widget.FrameLayout overlay = new android.widget.FrameLayout(this);
+        overlay.setBackgroundColor(0xFF000000);
+        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        box.setGravity(android.view.Gravity.CENTER);
+        android.widget.FrameLayout.LayoutParams boxParams = new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.CENTER);
+        String title = getIntent().getStringExtra(EXTRA_TITLE);
+        if (title == null || title.isEmpty()) {
+            title = getIntent().getStringExtra(EXTRA_APP_NAME);
+        }
+        if (title == null) {
+            title = "";
+        }
+        android.widget.TextView titleView = new android.widget.TextView(this);
+        titleView.setText(title);
+        titleView.setTextColor(0xFFFFFFFF);
+        titleView.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 20);
+        titleView.setGravity(android.view.Gravity.CENTER);
+        box.addView(titleView);
+        tsumigeStageView = new android.widget.TextView(this);
+        tsumigeStageView.setTextColor(0xFFBBBBBB);
+        tsumigeStageView.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16);
+        tsumigeStageView.setGravity(android.view.Gravity.CENTER);
+        String pc = getIntent().getStringExtra(EXTRA_PC_NAME);
+        if (pc == null || pc.isEmpty()) {
+            pc = "PC";
+        }
+        tsumigeStageView.setText("Connecting to " + pc + "…");
+        box.addView(tsumigeStageView);
+        overlay.addView(box, boxParams);
+        addContentView(overlay, new android.view.ViewGroup.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+        tsumigeConnectingView = overlay;
+    }
+
+    private void hideTsumigeConnecting() {
+        if (tsumigeConnectingView != null) {
+            tsumigeConnectingView.setVisibility(View.GONE);
+            tsumigeConnectingView = null;
+            tsumigeStageView = null;
+        }
+    }
+
+    private void tsumigeStage(String text) {
+        if (tsumigeStageView != null) {
+            tsumigeStageView.setText(text);
+        }
+        if (tsumigeListener != null) {
+            tsumigeListener.onStage(text);
+        }
+    }
+
+    private void tsumigeEnd(String end, String message, Integer code) {
+        if (tsumigeEndReported) {
+            return;
+        }
+        tsumigeEndReported = true;
+        hideTsumigeConnecting();
+        if (tsumigeListener != null) {
+            tsumigeListener.onEnded(end, message, code);
+        }
     }
 
     private void setPreferredOrientationForCurrentDisplay() {
@@ -1077,61 +1140,13 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     protected void onStop() {
         super.onStop();
 
-        SpinnerDialog.closeDialogs(this);
-        Dialog.closeDialogs();
-
         if (virtualController != null) {
             virtualController.hide();
         }
 
         if (conn != null) {
-            int videoFormat = decoderRenderer.getActiveVideoFormat();
-
             displayedFailureDialog = true;
             stopConnection();
-
-            if (prefConfig.enableLatencyToast) {
-                int averageEndToEndLat = decoderRenderer.getAverageEndToEndLatency();
-                int averageDecoderLat = decoderRenderer.getAverageDecoderLatency();
-                String message = null;
-                if (averageEndToEndLat > 0) {
-                    message = getResources().getString(R.string.conn_client_latency)+" "+averageEndToEndLat+" ms";
-                    if (averageDecoderLat > 0) {
-                        message += " ("+getResources().getString(R.string.conn_client_latency_hw)+" "+averageDecoderLat+" ms)";
-                    }
-                }
-                else if (averageDecoderLat > 0) {
-                    message = getResources().getString(R.string.conn_hardware_latency)+" "+averageDecoderLat+" ms";
-                }
-
-                // Add the video codec to the post-stream toast
-                if (message != null) {
-                    message += " [";
-
-                    if ((videoFormat & MoonBridge.VIDEO_FORMAT_MASK_H264) != 0) {
-                        message += "H.264";
-                    }
-                    else if ((videoFormat & MoonBridge.VIDEO_FORMAT_MASK_H265) != 0) {
-                        message += "HEVC";
-                    }
-                    else if ((videoFormat & MoonBridge.VIDEO_FORMAT_MASK_AV1) != 0) {
-                        message += "AV1";
-                    }
-                    else {
-                        message += "UNKNOWN";
-                    }
-
-                    if ((videoFormat & MoonBridge.VIDEO_FORMAT_MASK_10BIT) != 0) {
-                        message += " HDR";
-                    }
-
-                    message += "]";
-                }
-
-                if (message != null) {
-                    Toast.makeText(this, message, Toast.LENGTH_LONG).show();
-                }
-            }
 
             // Clear the tombstone count if we terminated normally
             if (!reportedCrash && tombstonePrefs.getInt("CrashCount", 0) != 0) {
@@ -1140,6 +1155,14 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                         .putInt("LastNotifiedCrashCount", 0)
                         .apply();
             }
+
+            if (attemptedConnection) {
+                tsumigeEnd("left", null, null);
+            } else {
+                tsumigeEnd("failed", "Stream closed before it started", null);
+            }
+        } else if (!tsumigeEndReported) {
+            tsumigeEnd("failed", "Stream closed before it started", null);
         }
 
         finish();
@@ -2212,9 +2235,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                if (spinner != null) {
-                    spinner.setMessage(getResources().getString(R.string.conn_starting) + " " + stage);
-                }
+                tsumigeStage(getResources().getString(R.string.conn_starting) + " " + stage);
             }
         });
     }
@@ -2248,39 +2269,26 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     @Override
     public void stageFailed(final String stage, final int portFlags, final int errorCode) {
-        // Perform a connection test if the failure could be due to a blocked port
-        // This does network I/O, so don't do it on the main thread.
-        final int portTestResult = MoonBridge.testClientConnectivity("android.conntest.moonlight-stream.org", 443, portFlags);
-
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                if (spinner != null) {
-                    spinner.dismiss();
-                    spinner = null;
-                }
-
                 if (!displayedFailureDialog) {
                     displayedFailureDialog = true;
                     LimeLog.severe(stage + " failed: " + errorCode);
 
-                    // If video initialization failed and the surface is still valid, display extra information for the user
+                    String message = getResources().getString(R.string.conn_error_msg) + " " + stage +" (error "+errorCode+")";
+
                     if (stage.contains("video") && streamView.getHolder().getSurface().isValid()) {
-                        Toast.makeText(Game.this, getResources().getText(R.string.video_decoder_init_failed), Toast.LENGTH_LONG).show();
+                        message += "\n\n" + getResources().getText(R.string.video_decoder_init_failed);
                     }
 
-                    String dialogText = getResources().getString(R.string.conn_error_msg) + " " + stage +" (error "+errorCode+")";
-
                     if (portFlags != 0) {
-                        dialogText += "\n\n" + getResources().getString(R.string.check_ports_msg) + "\n" +
+                        message += "\n\n" + getResources().getString(R.string.check_ports_msg) + "\n" +
                                 MoonBridge.stringifyPortFlags(portFlags, "\n");
                     }
 
-                    if (portTestResult != MoonBridge.ML_TEST_RESULT_INCONCLUSIVE && portTestResult != 0)  {
-                        dialogText += "\n\n" + getResources().getString(R.string.nettest_text_blocked);
-                    }
-
-                    Dialog.displayDialog(Game.this, getResources().getString(R.string.conn_error_title), dialogText, true);
+                    tsumigeEnd("failed", message, errorCode);
+                    finish();
                 }
             }
         });
@@ -2288,11 +2296,6 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     @Override
     public void connectionTerminated(final int errorCode) {
-        // Perform a connection test if the failure could be due to a blocked port
-        // This does network I/O, so don't do it on the main thread.
-        final int portFlags = MoonBridge.getPortFlagsFromTerminationErrorCode(errorCode);
-        final int portTestResult = MoonBridge.testClientConnectivity("android.conntest.moonlight-stream.org",443, portFlags);
-
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
@@ -2310,47 +2313,46 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                     LimeLog.severe("Connection terminated: " + errorCode);
                     stopConnection();
 
-                    // Display the error dialog if it was an unexpected termination.
-                    // Otherwise, just finish the activity immediately.
-                    if (errorCode != MoonBridge.ML_ERROR_GRACEFUL_TERMINATION) {
+                    if (tsumigeQuitRequested) {
+                        tsumigeEnd("quit", null, null);
+                    }
+                    else if (errorCode == MoonBridge.ML_ERROR_GRACEFUL_TERMINATION) {
+                        tsumigeEnd("ended", null, errorCode);
+                    }
+                    else {
+                        final int portFlags = MoonBridge.getPortFlagsFromTerminationErrorCode(errorCode);
                         String message;
 
-                        if (portTestResult != MoonBridge.ML_TEST_RESULT_INCONCLUSIVE && portTestResult != 0) {
-                            // If we got a blocked result, that supersedes any other error message
-                            message = getResources().getString(R.string.nettest_text_blocked);
-                        }
-                        else {
-                            switch (errorCode) {
-                                case MoonBridge.ML_ERROR_NO_VIDEO_TRAFFIC:
-                                    message = getResources().getString(R.string.no_video_received_error);
-                                    break;
+                        switch (errorCode) {
+                            case MoonBridge.ML_ERROR_NO_VIDEO_TRAFFIC:
+                                message = getResources().getString(R.string.no_video_received_error);
+                                break;
 
-                                case MoonBridge.ML_ERROR_NO_VIDEO_FRAME:
-                                    message = getResources().getString(R.string.no_frame_received_error);
-                                    break;
+                            case MoonBridge.ML_ERROR_NO_VIDEO_FRAME:
+                                message = getResources().getString(R.string.no_frame_received_error);
+                                break;
 
-                                case MoonBridge.ML_ERROR_UNEXPECTED_EARLY_TERMINATION:
-                                case MoonBridge.ML_ERROR_PROTECTED_CONTENT:
-                                    message = getResources().getString(R.string.early_termination_error);
-                                    break;
+                            case MoonBridge.ML_ERROR_UNEXPECTED_EARLY_TERMINATION:
+                            case MoonBridge.ML_ERROR_PROTECTED_CONTENT:
+                                message = getResources().getString(R.string.early_termination_error);
+                                break;
 
-                                case MoonBridge.ML_ERROR_FRAME_CONVERSION:
-                                    message = getResources().getString(R.string.frame_conversion_error);
-                                    break;
+                            case MoonBridge.ML_ERROR_FRAME_CONVERSION:
+                                message = getResources().getString(R.string.frame_conversion_error);
+                                break;
 
-                                default:
-                                    String errorCodeString;
-                                    // We'll assume large errors are hex values
-                                    if (Math.abs(errorCode) > 1000) {
-                                        errorCodeString = Integer.toHexString(errorCode);
-                                    }
-                                    else {
-                                        errorCodeString = Integer.toString(errorCode);
-                                    }
-                                    message = getResources().getString(R.string.conn_terminated_msg) + "\n\n" +
-                                            getResources().getString(R.string.error_code_prefix) + " " + errorCodeString;
-                                    break;
-                            }
+                            default:
+                                String errorCodeString;
+                                // We'll assume large errors are hex values
+                                if (Math.abs(errorCode) > 1000) {
+                                    errorCodeString = Integer.toHexString(errorCode);
+                                }
+                                else {
+                                    errorCodeString = Integer.toString(errorCode);
+                                }
+                                message = getResources().getString(R.string.conn_terminated_msg) + "\n\n" +
+                                        getResources().getString(R.string.error_code_prefix) + " " + errorCodeString;
+                                break;
                         }
 
                         if (portFlags != 0) {
@@ -2358,12 +2360,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                                     MoonBridge.stringifyPortFlags(portFlags, "\n");
                         }
 
-                        Dialog.displayDialog(Game.this, getResources().getString(R.string.conn_terminated_title),
-                                message, true);
+                        tsumigeEnd("failed", message, errorCode);
                     }
-                    else {
-                        finish();
-                    }
+                    finish();
                 }
             }
         });
@@ -2380,20 +2379,11 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
                 if (connectionStatus == MoonBridge.CONN_STATUS_POOR) {
                     if (prefConfig.bitrate > 5000) {
-                        notificationOverlayView.setText(getResources().getString(R.string.slow_connection_msg));
+                        tsumigeStage(getResources().getString(R.string.slow_connection_msg));
                     }
                     else {
-                        notificationOverlayView.setText(getResources().getString(R.string.poor_connection_msg));
+                        tsumigeStage(getResources().getString(R.string.poor_connection_msg));
                     }
-
-                    requestedNotificationOverlayVisibility = View.VISIBLE;
-                }
-                else if (connectionStatus == MoonBridge.CONN_STATUS_OKAY) {
-                    requestedNotificationOverlayVisibility = View.GONE;
-                }
-
-                if (!isHidingOverlays) {
-                    notificationOverlayView.setVisibility(requestedNotificationOverlayVisibility);
                 }
             }
         });
@@ -2404,20 +2394,17 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                if (spinner != null) {
-                    spinner.dismiss();
-                    spinner = null;
-                }
+                hideTsumigeConnecting();
 
                 connected = true;
                 connecting = false;
                 updatePipAutoEnter();
 
                 // Hide the mouse cursor now after a short delay.
-                // Doing it before dismissing the spinner seems to be undone
-                // when the spinner gets displayed. On Android Q, even now
+                // Doing it after hiding the connecting overlay seems to be undone
+                // otherwise. On Android Q, even now
                 // is too early to capture. We will delay a second to allow
-                // the spinner to dismiss before capturing.
+                // the overlay to hide before capturing.
                 Handler h = new Handler();
                 h.postDelayed(new Runnable() {
                     @Override
@@ -2432,6 +2419,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 // Update GameManager state to indicate we're in game
                 UiHelper.notifyStreamConnected(Game.this);
 
+                if (tsumigeListener != null) {
+                    tsumigeListener.onConnected();
+                }
+
                 hideSystemUi(1000);
             }
         });
@@ -2442,7 +2433,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                Toast.makeText(Game.this, message, Toast.LENGTH_LONG).show();
+                tsumigeStage(message);
             }
         });
     }
@@ -2453,7 +2444,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
-                    Toast.makeText(Game.this, message, Toast.LENGTH_LONG).show();
+                    tsumigeStage(message);
                 }
             });
         }

@@ -15,6 +15,24 @@ itself is never edited.
 1. `phone/android/moonlight/overlay/java/com/limelight/Game.java`
    - **What:** Removed `import com.limelight.utils.ServerHelper` and `import com.limelight.utils.ShortcutHelper`; replaced the two references to `ServerHelper.CONNECTION_TEST_SERVER` in `stageFailed` and `connectionTerminated` with the literal `"android.conntest.moonlight-stream.org"`; removed the `ShortcutHelper` reporting block at the end of `connectionStarted`.
    - **Why:** `ServerHelper` pulls in `AppView`, `ShortcutTrampoline`, and `ComputerManagerService`; `ShortcutHelper` pulls in the launcher-shortcut subsystem. Neither is needed for embedding the stream activity.
+   - **What:** Removed `import com.limelight.utils.Dialog`, `import com.limelight.utils.SpinnerDialog`, and `import android.widget.Toast`; removed the `spinner` field and every `SpinnerDialog`, `Dialog`, and `Toast` call in this file.
+   - **Why:** The stream screen must show no Moonlight dialog, spinner, or toast. All of them are replaced by calls to our `TsumigePlayerListener` interface (below), and the connecting state is shown by our own black overlay view instead of `SpinnerDialog`.
+   - **What:** Removed the port-connectivity probe (`MoonBridge.testClientConnectivity`) from `stageFailed` and `connectionTerminated`; the port flags are still appended to the failure message in both.
+   - **Why:** The probe does network I/O on the failure path and its "blocked network" verdict has nowhere to go once dialogs are gone. The failure message keeps the check-ports hint.
+   - **What:** Added `EXTRA_TITLE`, static `tsumigeListener` / `tsumigeQuitRequested`, and private `tsumigeEndReported` / `tsumigeConnectingView` / `tsumigeStageView` state, plus `showTsumigeConnecting`, `hideTsumigeConnecting`, `tsumigeStage`, and `tsumigeEnd` helpers.
+   - **Why:** This is the whole embedding contract. `tsumigeListener` carries `onStage` / `onConnected` / `onEnded` to our Kotlin; `tsumigeQuitRequested` (set by our `quit`) maps the next termination to `quit`; `tsumigeEnd` reports each end exactly once. The helpers draw the plain black screen with the title and `Connecting to <PC name>…` until the first picture.
+   - **What:** `onCreate` always sets fullscreen cutout mode (`LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS`) and `FLAG_KEEP_SCREEN_ON` instead of gating cutout mode on `stretchVideo` / native resolution.
+   - **Why:** The player always draws into the camera cutout area and the screen stays on while connecting.
+   - **What:** `stageFailed` reports `onEnded("failed", message, errorCode)` and finishes; the AVC-missing early return reports `onEnded("failed", …, null)` and finishes.
+   - **Why:** Never connected (or cannot decode) maps to `failed`.
+   - **What:** `connectionTerminated` reports `onEnded("quit", null, null)` when our quit was requested, `onEnded("ended", null, errorCode)` on graceful termination, else `onEnded("failed", message, errorCode)`; then finishes.
+   - **Why:** After our own quit, and when the PC ends the session, no error is shown whatever code arrives. Anything else is a broken connection: `failed`.
+   - **What:** `connectionStarted` hides our connecting overlay and calls `onConnected()`.
+   - **Why:** First picture replaces `Connecting to …`; the app marks the session live.
+   - **What:** `stageStarting`, `displayMessage`, `displayTransientMessage`, and the poor-connection branch of `connectionStatusUpdate` call `tsumigeStage(text)` instead of touching the spinner, a toast, or the notification overlay.
+   - **Why:** Every remaining Moonlight message in the stream screen goes through the interface; there is no other on-screen text of ours after the first picture.
+   - **What:** `onStop` keeps `stopConnection`, the decoder-tombstone reset, and `finish`, but drops the dialog closes and the latency toast; when the stream was attempted it reports `onEnded("left", null, null)`, otherwise `onEnded("failed", "Stream closed before it started", null)`.
+   - **Why:** Leaving (home, back, system finish) ends the stream but not the game: `left`. The tombstone reset is crash bookkeeping, not UI, so it stays.
 
 2. `phone/android/moonlight/overlay/java/com/limelight/utils/Dialog.java`
    - **What:** Removed the `AlertDialog.BUTTON_NEUTRAL` ("Help") button in `Dialog.run()` that called `HelpLauncher.launchTroubleshooting(activity)`.
@@ -24,8 +42,9 @@ itself is never edited.
    - **What:** Replaced Moonlight's application manifest with a library manifest containing only the permissions, optional hardware features, `android.game_mode_config` metadata, `com.limelight.Game` activity, and `com.limelight.binding.input.driver.UsbDriverService` service.
    - **Why:** Library modules cannot declare launcher activities, providers, or application-level attributes that belong to the host Flutter app (`PcView`, `AppView`, `ShortcutTrampoline`, `StreamSettings`, `AddComputerManually`, `HelpActivity`, `PosterContentProvider`, `DiscoveryService`, and `ComputerManagerService` were omitted).
 
-## New module wiring files (not edited copies)
+## New files (ours, not edited copies)
 
+- `phone/android/moonlight/overlay/java/com/limelight/TsumigePlayerListener.java` — the one small Java interface Moonlight calls: `onStage(text)`, `onConnected()`, `onEnded(end, message, code)`. Our Kotlin in the app module implements it; the app sets `Game.tsumigeListener` before opening the player.
 - `phone/android/moonlight/build.gradle.kts` — Android library module build config (`com.android.library`, `namespace = "com.limelight"`, `ndkVersion = "28.2.13676358"`, `compileSdk = 37`, `buildToolsVersion = "36.0.0"`, ABIs `arm64-v8a`, `armeabi-v7a` and `x86_64`, `ROOT_BUILD = false`, `PRODUCT_FLAVOR=nonRoot`, `ndkBuild` pointing straight at the submodule's `src/main/jni/Android.mk`).
 
 ## Notes on prebuilt native dependencies
