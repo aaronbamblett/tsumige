@@ -10,6 +10,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import 'atomic_write.dart';
+import 'host_platform.dart';
 import 'paths.dart';
 
 const phoneScreenScriptName = 'phone-screen.sh';
@@ -72,16 +73,22 @@ class PhoneSelection {
 }
 
 class PhoneScreenHost {
-  PhoneScreenHost({required this.dir});
+  PhoneScreenHost({
+    required this.dir,
+    this.platform = const HostPlatform(HostOs.linux),
+    Future<ProcessResult> Function(String, List<String>)? runCommand,
+  }) : _runCommand = runCommand ?? Process.run;
 
   final DataDir dir;
+  final HostPlatform platform;
+  final Future<ProcessResult> Function(String, List<String>) _runCommand;
 
   String get scriptPath =>
       p.join(dir.root, _phoneDirName, phoneScreenScriptName);
 
   Future<int> attach() async {
     try {
-      return await _runScript(const ['attach']);
+      return await _runScript(const ['attach'], watchBus: true);
     } catch (_) {
       return 125;
     }
@@ -103,8 +110,19 @@ class PhoneScreenHost {
     }
   }
 
-  Future<int> _runScript(List<String> args) async {
-    final result = await Process.run(scriptPath, args);
+  // Inside a Flatpak the session lives on the host, so run the script there.
+  Future<int> _runScript(List<String> args, {bool watchBus = false}) async {
+    if (platform.inFlatpak) {
+      final result = await _runCommand('flatpak-spawn', [
+        '--host',
+        if (watchBus) '--watch-bus',
+        '--',
+        scriptPath,
+        ...args,
+      ]);
+      return result.exitCode;
+    }
+    final result = await _runCommand(scriptPath, args);
     return result.exitCode;
   }
 

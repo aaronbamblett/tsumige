@@ -981,7 +981,8 @@ void main() {
         quickFailure: true,
       );
     final selection = FakePhoneSelection()..next = 'g1';
-    final host = FakePhoneHost();
+    // Hold attach open: a finished game reports its outcome first.
+    final host = FakePhoneHost()..attachGate = Completer<int>();
     final logs = <String>[];
     final container = await launchContainer(
       runner,
@@ -995,6 +996,74 @@ void main() {
     expect(code, 1);
     expect(runner.calls.single.game.id, 'g1');
     expect(logs, ['tsumige: Alpha exited right away. Log: fake.log']);
+    host.attachGate!.complete(0);
+  });
+
+  test('a session that ends first returns 0 while the game runs on', () async {
+    final runner = FakeRunner()..gate = Completer<void>();
+    final selection = FakePhoneSelection()..next = 'g1';
+    final host = FakePhoneHost();
+    final logs = <String>[];
+    final container = await launchContainer(
+      runner,
+      games: [protonGame('g1', 'Alpha')],
+      selection: selection,
+      phoneHost: host,
+    );
+    expect(
+      await container
+          .read(launchActionsProvider)
+          .playOnPhone(1280, 800, log: logs.add),
+      0,
+    );
+    expect(logs, isEmpty);
+    runner.gate!.complete();
+  });
+
+  test('attach reporting the game ended waits for the outcome', () async {
+    final runner = FakeRunner()..gate = Completer<void>();
+    final selection = FakePhoneSelection()..next = 'g1';
+    final host = FakePhoneHost()..attachResult = 3;
+    final logs = <String>[];
+    final container = await launchContainer(
+      runner,
+      games: [protonGame('g1', 'Alpha')],
+      selection: selection,
+      phoneHost: host,
+    );
+    final actions = container.read(launchActionsProvider);
+    final future = actions.playOnPhone(1280, 800, log: logs.add);
+    while (host.attachCalls == 0) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    await Future<void>.delayed(Duration.zero);
+    runner.gate!.complete();
+    expect(await future, 0);
+    expect(logs, isEmpty);
+  });
+
+  test('attach failing while the game runs returns 1 with a message', () async {
+    final runner = FakeRunner()..gate = Completer<void>();
+    final selection = FakePhoneSelection()..next = 'g1';
+    final host = FakePhoneHost()..attachResult = 125;
+    final logs = <String>[];
+    final container = await launchContainer(
+      runner,
+      games: [protonGame('g1', 'Alpha')],
+      selection: selection,
+      phoneHost: host,
+    );
+    expect(
+      await container
+          .read(launchActionsProvider)
+          .playOnPhone(1280, 800, log: logs.add),
+      1,
+    );
+    expect(logs, [
+      'tsumige: lost track of the phone session '
+          'while the game is still running',
+    ]);
+    runner.gate!.complete();
   });
 
   test(

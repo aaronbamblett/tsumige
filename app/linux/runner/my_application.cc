@@ -846,7 +846,7 @@ static gboolean on_window_delete_event(GtkWidget* widget,
                                        GdkEvent*,
                                        gpointer user_data) {
   MyApplication* self = MY_APPLICATION(user_data);
-  if (self->pending_play_count > 0) {
+  if (self->pending_play_count > 0 || self->phone_game_count > 0) {
     gtk_widget_hide(widget);
     return TRUE;
   }

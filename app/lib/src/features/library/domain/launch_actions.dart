@@ -62,7 +62,10 @@ final phoneSelectionProvider = Provider<PhoneSelection>(
 );
 
 final phoneScreenHostProvider = Provider<PhoneScreenHost>(
-  (ref) => PhoneScreenHost(dir: ref.watch(dataDirProvider)),
+  (ref) => PhoneScreenHost(
+    dir: ref.watch(dataDirProvider),
+    platform: ref.watch(hostPlatformProvider),
+  ),
 );
 
 final phoneScriptLoaderProvider = Provider<Future<String> Function()>(
@@ -327,24 +330,44 @@ class LaunchActions {
     _ActiveRun run,
     void Function(String) writeErr,
   ) async {
-    int attachCode;
-    try {
-      attachCode = await _ref.read(phoneScreenHostProvider).attach();
-    } catch (_) {
-      attachCode = phoneSupervisorFailureExitCode;
+    final host = _ref.read(phoneScreenHostProvider);
+    Future<int> attach() async {
+      try {
+        return await host.attach();
+      } catch (_) {
+        return phoneSupervisorFailureExitCode;
+      }
     }
-    _LaunchOutcome? outcome;
+
+    final outcomeFuture = run.outcome;
+    final attachFuture = attach();
+    var attachCode = phoneSupervisorFailureExitCode;
+    final outcomeFirst = await Future.any([
+      outcomeFuture.then((_) => true),
+      attachFuture.then((code) {
+        attachCode = code;
+        return false;
+      }),
+    ]);
+    if (outcomeFirst) {
+      return _reportOutcome(game, await outcomeFuture, writeErr);
+    }
+    // The game already ended; report it as before.
     try {
-      outcome = await run.outcome
-          .timeout(const Duration(milliseconds: 500));
+      final settled = await outcomeFuture.timeout(Duration.zero);
+      return _reportOutcome(game, settled, writeErr);
     } on TimeoutException {
-      outcome = null;
+      // The session ended first; fall through to the attach code.
     }
-    if (outcome == null) {
-      if (attachCode == 0) return 0;
-      return 1;
+    if (attachCode == 0) return 0;
+    if (attachCode == 3) {
+      return _reportOutcome(game, await outcomeFuture, writeErr);
     }
-    return _reportOutcome(game, outcome, writeErr);
+    writeErr(
+      'tsumige: lost track of the phone session '
+      'while the game is still running',
+    );
+    return 1;
   }
 
   void _notifyPhoneGameStarted() {

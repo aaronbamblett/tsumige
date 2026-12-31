@@ -9,6 +9,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:tsumige/src/core/host_platform.dart';
 import 'package:tsumige/src/core/paths.dart';
 import 'package:tsumige/src/core/phone_play.dart';
 
@@ -178,6 +179,59 @@ void main() {
           .where((entry) => entry.path.contains('.tmp'))
           .toList();
       expect(leftovers, isEmpty);
+    });
+
+    test('attach, close and release run on the host inside a Flatpak',
+        () async {
+      final seen = <List<String>>[];
+      Future<ProcessResult> fakeRunner(String exe, List<String> args) async {
+        seen.add([exe, ...args]);
+        return ProcessResult(0, 0, '', '');
+      }
+
+      final host = PhoneScreenHost(
+        dir: dir,
+        platform: const HostPlatform(HostOs.linux, inFlatpak: true),
+        runCommand: fakeRunner,
+      );
+      expect(await host.attach(), 0);
+      expect(await host.closeGame(), isTrue);
+      expect(await host.releaseGame(), isTrue);
+      expect(seen, [
+        [
+          'flatpak-spawn',
+          '--host',
+          '--watch-bus',
+          '--',
+          host.scriptPath,
+          'attach',
+        ],
+        ['flatpak-spawn', '--host', '--', host.scriptPath, 'close'],
+        ['flatpak-spawn', '--host', '--', host.scriptPath, 'release'],
+      ]);
+    });
+
+    test('attach, close and release run the script directly outside a Flatpak',
+        () async {
+      final seen = <List<String>>[];
+      Future<ProcessResult> fakeRunner(String exe, List<String> args) async {
+        seen.add([exe, ...args]);
+        return ProcessResult(0, 0, '', '');
+      }
+
+      final host = PhoneScreenHost(
+        dir: dir,
+        platform: const HostPlatform(HostOs.linux),
+        runCommand: fakeRunner,
+      );
+      expect(await host.attach(), 0);
+      expect(await host.closeGame(), isTrue);
+      expect(await host.releaseGame(), isTrue);
+      expect(seen, [
+        [host.scriptPath, 'attach'],
+        [host.scriptPath, 'close'],
+        [host.scriptPath, 'release'],
+      ]);
     });
 
     test('a failed rename leaves no temp file behind', () async {
