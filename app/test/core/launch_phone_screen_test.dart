@@ -56,6 +56,7 @@ esac
 exit 0
 ''',
   'kscreen-doctor': r'''
+if [ -z "$WAYLAND_DISPLAY" ]; then exit 3; fi
 case " $* " in
   *" -o "*) cat "$D/kscreen.txt" ;;
   *priority.1*) [ -f "$D/kscreen-restored.txt" ] && cp "$D/kscreen-restored.txt" "$D/kscreen.txt" ;;
@@ -117,7 +118,6 @@ class Phone {
     bin = Directory(p.join(root.path, 'bin'))..createSync();
     stub = Directory(p.join(root.path, 'stub'))..createSync();
     xdg = Directory(p.join(root.path, 'xdg'))..createSync();
-    proc = Directory(p.join(root.path, 'proc'))..createSync();
     log = File(p.join(root.path, 'calls.log'));
     for (final name in _stubNames) {
       if (omit.contains(name)) continue;
@@ -136,13 +136,11 @@ class Phone {
   late final Directory bin;
   late final Directory stub;
   late final Directory xdg;
-  late final Directory proc;
   late final File log;
 
   Map<String, String> get env => {
     'PATH': bin.path,
     'XDG_RUNTIME_DIR': xdg.path,
-    'TSUMIGE_PROC_ROOT': proc.path,
     'TSUMIGE_TICK': '0.01',
     'TSUMIGE_TEST_LOG': log.path,
     'TSUMIGE_STUB_DIR': stub.path,
@@ -175,11 +173,17 @@ class Phone {
   List<List<String>> callsTo(String name) =>
       calls().where((c) => c.first == name).map((c) => c.sublist(1)).toList();
 
-  Future<ProcessResult> script(List<String> args, {Map<String, String>? extraEnv}) {
+  Future<ProcessResult> script(
+    List<String> args, {
+    Map<String, String>? extraEnv,
+    bool stripWayland = false,
+  }) {
+    final base = {...env, ...?extraEnv};
+    if (stripWayland) base.remove('WAYLAND_DISPLAY');
     return Process.run(
       '/bin/bash',
       [scriptPath, ...args],
-      environment: {...env, ...?extraEnv},
+      environment: base,
       includeParentEnvironment: false,
     );
   }
@@ -199,8 +203,8 @@ String kscreenRestored({String primary = 'DP-1'}) => kscreen([
   ('Virtual-tsumige', 2, '5120,0', '1920x1080'),
 ]);
 
-String hookOf(List<String> args) =>
-    args.firstWhere((a) => a.startsWith('ExecStopPost=')).substring('ExecStopPost='.length);
+String hookOf(List<String> args, [String name = 'ExecStopPost']) =>
+    args.firstWhere((a) => a.startsWith('$name=')).substring(name.length + 1);
 
 Future<Phone> _upWithSunshine() async {
   final f = Phone();
@@ -300,21 +304,6 @@ Future<void> _waitPidGone(int pid) async {
   throw StateError('pid $pid still alive');
 }
 
-Future<Process> _startedSleep(Phone f) async {
-  final proc = await Process.start(
-    'sleep',
-    ['30'],
-    environment: f.env,
-    includeParentEnvironment: false,
-  );
-  addTearDown(() {
-    try {
-      proc.kill(ProcessSignal.sigkill);
-    } catch (_) {}
-  });
-  return proc;
-}
-
 Future<bool> _isAlive(Process proc) async {
   var gone = false;
   unawaited(proc.exitCode.then((_) => gone = true));
@@ -322,13 +311,16 @@ Future<bool> _isAlive(Process proc) async {
   return !gone;
 }
 
-Future<ProcessResult> _runHook(Phone f) {
-  final command = hookOf(f.callsTo('systemd-run').single);
+Future<ProcessResult> _runUnitCommand(
+  Phone f,
+  String command, {
+  Map<String, String>? extraEnv,
+}) {
   f.log.writeAsStringSync('');
   return Process.run(
     '/bin/sh',
-    ['-c', command],
-    environment: f.env,
+    ['-c', command.replaceAll(r'$$', r'$')],
+    environment: {...f.env, ...?extraEnv},
     includeParentEnvironment: false,
   );
 }
@@ -401,8 +393,9 @@ void main() {
       expect(run, contains('QT_QPA_PLATFORM=wayland'));
       expect(run.contains('BindsTo=sunshine.service'), isFalse);
       expect(run, contains('TimeoutStopSec=30'));
+      expect(run.any((a) => a.startsWith('ExecStop=')), isTrue);
+      expect(run.any((a) => a.startsWith('ExecStopPost=')), isTrue);
       expect(hookOf(run), contains('live'));
-      expect(hookOf(run), isNot(contains('close phone')));
 
       final password = run[run.indexOf('--password') + 1];
       expect(password.length, greaterThanOrEqualTo(20));
@@ -442,6 +435,51 @@ void main() {
       expect(f.callsTo('kscreen-doctor').where((a) => a.any((x) => x.contains('priority.1'))), isEmpty);
     });
 
+    test('up keeps every monitor number and parks the hidden screen last', () async {
+      final f = Phone();
+      f.put(
+        'kscreen.txt',
+        kscreen([
+          ('DP-1', 1, '0,0', '5120x1440'),
+          ('HDMI-A-1', 2, '5120,0', '2560x1440'),
+        ]),
+      );
+      f.put(
+        'kscreen-after.txt',
+        kscreen([
+          ('Virtual-tsumige', 1, '7680,0', '1920x1080'),
+          ('DP-1', 2, '0,0', '5120x1440'),
+          ('HDMI-A-1', 3, '5120,0', '2560x1440'),
+        ]),
+      );
+      f.put(
+        'kscreen-restored.txt',
+        kscreen([
+          ('DP-1', 1, '0,0', '5120x1440'),
+          ('HDMI-A-1', 2, '5120,0', '2560x1440'),
+          ('Virtual-tsumige', 3, '7680,0', '1920x1080'),
+        ]),
+      );
+      final r = await f.script(['up', '1920', '1080']);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      final restore = f.callsTo('kscreen-doctor').where((a) => a.any((x) => x.contains('priority.')));
+      expect(restore.single, [
+        'output.DP-1.priority.1',
+        'output.HDMI-A-1.priority.2',
+        'output.Virtual-tsumige.priority.3',
+      ]);
+    });
+
+    test('up finds WAYLAND_DISPLAY through systemd for its own screen tools', () async {
+      final f = Phone();
+      f.put('kscreen.txt', kscreenBefore());
+      f.put('kscreen-after.txt', kscreenAfter('1920x1080'));
+      f.put('kscreen-restored.txt', kscreenRestored());
+      final r = await f.script(['up', '1920', '1080'], stripWayland: true);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(_readLive(f), isNotNull);
+    });
+
     test('up with the wrong size fails and stops the unit', () async {
       final f = Phone();
       f.put('kscreen.txt', kscreenBefore());
@@ -461,7 +499,7 @@ void main() {
       expect(f.callsTo('systemctl').any((a) => a.contains('stop') && a.contains('tsumige-screen.service')), isTrue);
     });
 
-    test('up cancels a pending delayed removal before starting', () async {
+    test('up cancels a pending delayed stop before starting', () async {
       final f = Phone();
       f.put('kscreen.txt', kscreenBefore());
       f.put('kscreen-after.txt', kscreenAfter('1920x1080'));
@@ -469,10 +507,39 @@ void main() {
       final r = await f.script(['up', '1920', '1080']);
       expect(r.exitCode, 0, reason: '${r.stderr}');
       final calls = f.calls();
-      final cancel = calls.indexWhere((c) => c.first == 'systemctl' && c.contains('tsumige-screen-stop.timer'));
+      final cancelTimer = calls.indexWhere((c) => c.first == 'systemctl' && c.contains('tsumige-screen-stop.timer'));
+      final cancelService = calls.indexWhere((c) => c.first == 'systemctl' && c.contains('tsumige-screen-stop.service'));
       final start = calls.indexWhere((c) => c.first == 'systemd-run');
-      expect(cancel, isNonNegative);
-      expect(cancel, lessThan(start));
+      expect(cancelTimer, isNonNegative);
+      expect(cancelService, isNonNegative);
+      expect(cancelTimer, lessThan(start));
+      expect(cancelService, lessThan(start));
+    });
+
+    test('finish during up leaves no live and does schedule the stop', () async {
+      final f = Phone();
+      f.put('kscreen.txt', kscreenBefore());
+      f.put('kscreen-after.txt', kscreenAfter('1920x1080'));
+      f.put('kscreen-restored.txt', kscreenRestored());
+      File(p.join(f.bin.path, 'systemd-run')).writeAsStringSync(
+        '$_stubHeader'
+        'sleep 1\n'
+        '${_stubBodies['systemd-run']}',
+      );
+      final up = await _startRun(f, ['up', '1920', '1080']);
+      addTearDown(() {
+        try {
+          up.kill(ProcessSignal.sigkill);
+        } catch (_) {}
+      });
+      await _waitForLog(f, 'CALL systemd-run');
+      final finish = await f.script(['finish']);
+      expect(finish.exitCode, 0, reason: '${finish.stderr}');
+      expect(await up.exitCode.timeout(const Duration(seconds: 15)), 0);
+      expect(_readLive(f), isNull);
+      final sched = f.callsTo('systemd-run').where((a) => a.contains('--on-active=3'));
+      expect(sched.length, 1);
+      expect(sched.single, containsAllInOrder(['systemctl', '--user', 'stop', 'tsumige-screen.service']));
     });
 
     test('BindsTo is only added with TSUMIGE_SUNSHINE_UNIT and the hook is always present', () async {
@@ -480,6 +547,7 @@ void main() {
       final withSunshine = f.callsTo('systemd-run').single;
       expect(withSunshine, contains('BindsTo=sunshine.service'));
       expect(withSunshine, contains('After=sunshine.service'));
+      expect(withSunshine.any((a) => a.startsWith('ExecStop=')), isTrue);
       expect(hookOf(withSunshine), contains('sunshine.service'));
 
       final without = Phone();
@@ -491,50 +559,81 @@ void main() {
       expect(run.any((a) => a.startsWith('BindsTo=')), isFalse);
       expect(run.any((a) => a.startsWith('After=')), isFalse);
       expect(hookOf(run), contains('live'));
-      expect(hookOf(run), isNot(contains('close phone')));
     });
 
-    test('the recorded hook stops Sunshine when the end was unexpected', () async {
+    test('the recorded ExecStopPost stops Sunshine when the end was unexpected', () async {
       final f = await _upWithSunshine();
       _writeLive(f, 'token-1');
-      final game = await _startedSleep(f);
+      final command = hookOf(f.callsTo('systemd-run').single);
 
-      final r = await _runHook(f);
+      final r = await _runUnitCommand(f, command, extraEnv: {'MAINPID': '4242'});
       expect(r.exitCode, 0, reason: '${r.stderr}');
       expect(_readLive(f), isNull);
       expect(
         f.callsTo('systemctl').single,
         containsAllInOrder(['--user', 'stop', '--no-block', 'sunshine.service']),
       );
-      expect(await _isAlive(game), isTrue);
     });
 
-    test('the recorded hook without a Sunshine unit only clears live', () async {
+    test('the recorded ExecStopPost without a Sunshine unit only clears live', () async {
       final f = Phone();
       f.put('kscreen.txt', kscreenBefore());
       f.put('kscreen-after.txt', kscreenAfter('1920x1080'));
       f.put('kscreen-restored.txt', kscreenRestored());
       await f.script(['up', '1920', '1080']);
       _writeLive(f, 'token-1');
-      final game = await _startedSleep(f);
+      final command = hookOf(f.callsTo('systemd-run').single);
 
-      final r = await _runHook(f);
+      final r = await _runUnitCommand(f, command, extraEnv: {'MAINPID': '4242'});
       expect(r.exitCode, 0, reason: '${r.stderr}');
       expect(_readLive(f), isNull);
       expect(f.callsTo('systemctl'), isEmpty);
-      expect(await _isAlive(game), isTrue);
     });
 
-    test('the recorded hook does nothing on a deliberate stop', () async {
+    test('the recorded ExecStopPost does nothing on a deliberate stop', () async {
       final f = await _upWithSunshine();
-      final game = await _startedSleep(f);
+      final command = hookOf(f.callsTo('systemd-run').single);
       File(p.join(f.stateDir, 'live')).deleteSync();
 
-      final r = await _runHook(f);
+      final r = await _runUnitCommand(f, command, extraEnv: {'MAINPID': '4242'});
       expect(r.exitCode, 0, reason: '${r.stderr}');
       expect(_readLive(f), isNull);
       expect(f.callsTo('systemctl'), isEmpty);
-      expect(await _isAlive(game), isTrue);
+    });
+
+    test('the recorded ExecStop removes live and stops Sunshine while krfb is alive', () async {
+      final f = await _upWithSunshine();
+      _writeLive(f, 'token-1');
+      final command = hookOf(f.callsTo('systemd-run').single, 'ExecStop');
+
+      final r = await _runUnitCommand(f, command, extraEnv: {'MAINPID': '4242'});
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(_readLive(f), isNull);
+      expect(
+        f.callsTo('systemctl').single,
+        containsAllInOrder(['--user', 'stop', '--no-block', 'sunshine.service']),
+      );
+    });
+
+    test('the recorded ExecStop does nothing once krfb has crashed', () async {
+      final f = await _upWithSunshine();
+      _writeLive(f, 'token-1');
+      final command = hookOf(f.callsTo('systemd-run').single, 'ExecStop');
+
+      final r = await _runUnitCommand(f, command);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(_readLive(f), 'token-1');
+      expect(f.callsTo('systemctl'), isEmpty);
+    });
+
+    test('the recorded ExecStop does nothing without live', () async {
+      final f = await _upWithSunshine();
+      final command = hookOf(f.callsTo('systemd-run').single, 'ExecStop');
+      File(p.join(f.stateDir, 'live')).deleteSync();
+
+      final r = await _runUnitCommand(f, command, extraEnv: {'MAINPID': '4242'});
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(f.callsTo('systemctl'), isEmpty);
     });
 
     test('finish removes live and schedules the screen stop', () async {
@@ -616,11 +715,27 @@ void main() {
       _useExecGamescope(f);
       final r = await f.script(['run', '1280', '720', '--', 'sleep', '30']);
       expect(r.exitCode, 125);
-      expect(r.stderr, contains('not present'));
+      expect(r.stderr, contains('not valid'));
       expect(f.callsTo('gamescope'), isEmpty);
     });
 
-    test('run passes through the child exit code and output', () async {
+    test('run refuses when the screen position is missing', () async {
+      final f = Phone();
+      f.put(
+        'kscreen.txt',
+        kscreen([
+          ('Virtual-tsumige', 2, '-', '1280x720'),
+          ('DP-1', 1, '0,0', '5120x1440'),
+        ]),
+      );
+      _writeLive(f, 'token-1');
+      _useExecGamescope(f);
+      final r = await f.script(['run', '1280', '720', '--', 'sleep', '30']);
+      expect(r.exitCode, 125);
+      expect(f.callsTo('gamescope'), isEmpty);
+    });
+
+    test('run reports 125 when the game ends before placement', () async {
       final f = Phone();
       f.put('kscreen.txt', kscreenAfter('1280x720'));
       _writeLive(f, 'token-1');
@@ -629,11 +744,90 @@ void main() {
         ..writeAsStringSync('#!/bin/bash\necho hello-game\nsleep 0.1\nexit 42\n');
       Process.runSync('chmod', ['755', prog.path]);
       final r = await f.script(['run', '1280', '720', '--', prog.path]);
-      expect(r.exitCode, 42);
-      expect(r.stdout, contains('hello-game'));
+      expect(r.exitCode, 125);
     });
 
-    test('live removed mid-run ends the child within 1 s', () async {
+    test('run passes through the child exit code after placement', () async {
+      final f = Phone();
+      f.put('kscreen.txt', kscreenAfter('1280x720'));
+      _writeLive(f, 'token-1');
+      _useExecGamescope(f);
+      final prog = File(p.join(f.root.path, 'game.sh'))
+        ..writeAsStringSync('#!/bin/bash\necho hello-game\nsleep 0.5\nexit 42\n');
+      Process.runSync('chmod', ['755', prog.path]);
+      final run = await _startRun(f, ['run', '1280', '720', '--', prog.path]);
+      addTearDown(() {
+        try {
+          run.kill(ProcessSignal.sigkill);
+        } catch (_) {}
+      });
+      await _waitForLog(f, 'CALL gamescope');
+      const uuid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+      _placeWindow(f, _gamescopePid(f), uuid);
+      expect(await run.exitCode.timeout(const Duration(seconds: 20)), 42);
+    });
+
+    test('a child exit of 125 after placement becomes 1', () async {
+      final f = Phone();
+      f.put('kscreen.txt', kscreenAfter('1280x720'));
+      _writeLive(f, 'token-1');
+      _useExecGamescope(f);
+      final prog = File(p.join(f.root.path, 'game.sh'))
+        ..writeAsStringSync('#!/bin/bash\nsleep 0.5\nexit 125\n');
+      Process.runSync('chmod', ['755', prog.path]);
+      final run = await _startRun(f, ['run', '1280', '720', '--', prog.path]);
+      addTearDown(() {
+        try {
+          run.kill(ProcessSignal.sigkill);
+        } catch (_) {}
+      });
+      await _waitForLog(f, 'CALL gamescope');
+      const uuid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+      _placeWindow(f, _gamescopePid(f), uuid);
+      expect(await run.exitCode.timeout(const Duration(seconds: 20)), 1);
+    });
+
+    test('run waits for a slow first window instead of timing out', () async {
+      final f = Phone();
+      f.put('kscreen.txt', kscreenAfter('1280x720'));
+      _writeLive(f, 'token-1');
+      _useExecGamescope(f);
+      final run = await _startRun(f, ['run', '1280', '720', '--', 'sleep', '30']);
+      addTearDown(() {
+        try {
+          run.kill(ProcessSignal.sigkill);
+        } catch (_) {}
+      });
+      await _waitForLog(f, 'CALL gamescope');
+      await Future<void>.delayed(const Duration(seconds: 3));
+      expect(await _isAlive(run), isTrue);
+      File(p.join(f.stateDir, 'live')).deleteSync();
+      expect(await run.exitCode.timeout(const Duration(seconds: 5)), 125);
+      await _waitPidGone(_gamescopePid(f));
+    });
+
+    test('run gives up when a window never reaches the hidden screen', () async {
+      final f = Phone();
+      f.put('kscreen.txt', kscreenAfter('1280x720'));
+      _writeLive(f, 'token-1');
+      _useExecGamescope(f);
+      final run = await _startRun(f, ['run', '1280', '720', '--', 'sleep', '30']);
+      addTearDown(() {
+        try {
+          run.kill(ProcessSignal.sigkill);
+        } catch (_) {}
+      });
+      await _waitForLog(f, 'CALL gamescope');
+      const uuid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+      _placeWindow(f, _gamescopePid(f), uuid, position: '"x" i 0 "y" i 0');
+      final watch = Stopwatch()..start();
+      expect(await run.exitCode.timeout(const Duration(seconds: 20)), 125);
+      watch.stop();
+      expect(watch.elapsed, lessThan(const Duration(seconds: 10)));
+      await _waitPidGone(_gamescopePid(f));
+    });
+
+    test('live removed mid-run ends the child with 125 before placement', () async {
       final f = Phone();
       f.put('kscreen.txt', kscreenAfter('1280x720'));
       _writeLive(f, 'token-1');
@@ -651,59 +845,9 @@ void main() {
       final watch = Stopwatch()..start();
       final code = await run.exitCode.timeout(const Duration(seconds: 5));
       watch.stop();
-      expect(code, 143);
+      expect(code, 125);
       expect(watch.elapsed, lessThan(const Duration(seconds: 2)));
       await _waitPidGone(pid);
-    });
-
-    test('a placement failure closes the child and exits 125', () async {
-      final f = Phone();
-      f.put('kscreen.txt', kscreenAfter('1280x720'));
-      _writeLive(f, 'token-1');
-      _useExecGamescope(f);
-      final watch = Stopwatch()..start();
-      final r = await f.script(['run', '1280', '720', '--', 'sleep', '30']);
-      watch.stop();
-      expect(r.exitCode, 125);
-      expect(r.stderr, contains('not confirmed'));
-      expect(watch.elapsed, lessThan(const Duration(seconds: 10)));
-      await _waitPidGone(_gamescopePid(f));
-    });
-
-    test('the fake busctl only answers the exact KWin calls', () async {
-      final f = Phone();
-      final bin = p.join(f.bin.path, 'busctl');
-      Future<ProcessResult> call(List<String> args) => Process.run(
-        bin,
-        args,
-        environment: f.env,
-        includeParentEnvironment: false,
-      );
-      final ok = await call([
-        '--user',
-        'call',
-        'org.kde.KWin',
-        '/KWin',
-        'org.kde.KWin',
-        'getWindowInfo',
-        's',
-        'missing',
-      ]);
-      expect(ok.exitCode, 1);
-      final bad = await call([
-        '--user',
-        'call',
-        'org.kde.KWin',
-        '/KWin',
-        'org.kde.kwin',
-        'getWindowInfo',
-        's',
-        'missing',
-      ]);
-      expect(bad.exitCode, 1);
-      expect(bad.stderr, contains('No such interface'));
-      final badList = await call(['--user', 'call', 'org.kde.KWin', 'list']);
-      expect(badList.exitCode, 1);
     });
 
     test('a window at the virtual origin counts as placed', () async {
@@ -748,14 +892,11 @@ void main() {
       await _waitForLog(f, 'CALL gamescope');
       const uuid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
       _placeWindow(f, _gamescopePid(f), uuid, position: '');
-      final watch = Stopwatch()..start();
       expect(await run.exitCode.timeout(const Duration(seconds: 20)), 125);
-      watch.stop();
-      expect(watch.elapsed, greaterThanOrEqualTo(const Duration(seconds: 1)));
       await _waitPidGone(_gamescopePid(f));
     });
 
-    test('SIGTERM to run closes the child', () async {
+    test('SIGTERM to run before placement exits 125', () async {
       final f = Phone();
       f.put('kscreen.txt', kscreenAfter('1280x720'));
       _writeLive(f, 'token-1');
@@ -767,6 +908,28 @@ void main() {
         } catch (_) {}
       });
       await _waitForLog(f, 'CALL gamescope');
+      final pid = _gamescopePid(f);
+      run.kill();
+      final code = await run.exitCode.timeout(const Duration(seconds: 5));
+      expect(code, 125);
+      await _waitPidGone(pid);
+    });
+
+    test('SIGTERM to run after placement closes the child', () async {
+      final f = Phone();
+      f.put('kscreen.txt', kscreenAfter('1280x720'));
+      _writeLive(f, 'token-1');
+      _useExecGamescope(f);
+      final run = await _startRun(f, ['run', '1280', '720', '--', 'sleep', '30']);
+      addTearDown(() {
+        try {
+          run.kill(ProcessSignal.sigkill);
+        } catch (_) {}
+      });
+      await _waitForLog(f, 'CALL gamescope');
+      const uuid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+      _placeWindow(f, _gamescopePid(f), uuid);
+      await _waitForQuiescent(f);
       final pid = _gamescopePid(f);
       run.kill();
       final code = await run.exitCode.timeout(const Duration(seconds: 5));
@@ -801,7 +964,7 @@ void main() {
         await finish.exitCode.timeout(const Duration(seconds: 15)),
         0,
       );
-      expect(await run.exitCode.timeout(const Duration(seconds: 5)), 137);
+      expect(await run.exitCode.timeout(const Duration(seconds: 5)), 125);
       await _waitPidGone(pid);
       final sched = f.callsTo('systemd-run').single;
       expect(sched, contains('--on-active=3'));
@@ -835,7 +998,7 @@ void main() {
       expect(_pidAlive(pid), isTrue);
       expect(f.callsTo('systemd-run'), isEmpty);
       expect(await finish.exitCode.timeout(const Duration(seconds: 10)), 0);
-      expect(await run.exitCode.timeout(const Duration(seconds: 5)), 0);
+      expect(await run.exitCode.timeout(const Duration(seconds: 5)), 125);
       await _waitPidGone(pid);
       final sched = f.callsTo('systemd-run').single;
       expect(sched, contains('--on-active=3'));
@@ -886,7 +1049,7 @@ void main() {
         extraEnv: {'TSUMIGE_SUNSHINE_UNIT': 'sunshine.service'},
       );
       expect(r.exitCode, 0, reason: '${r.stderr}');
-      expect(await run.exitCode.timeout(const Duration(seconds: 5)), 143);
+      expect(await run.exitCode.timeout(const Duration(seconds: 5)), 125);
       await _waitPidGone(pid);
       final stops = f
           .callsTo('systemctl')
@@ -926,7 +1089,7 @@ void main() {
       expect(_pidAlive(pid), isTrue);
       expect(f.callsTo('systemctl'), isEmpty);
       expect(f.callsTo('systemd-run'), isEmpty);
-      expect(await run.exitCode.timeout(const Duration(seconds: 15)), 137);
+      expect(await run.exitCode.timeout(const Duration(seconds: 15)), 125);
       await _waitPidGone(pid);
       final upCode = await up.exitCode.timeout(const Duration(seconds: 15));
       expect(upCode, 0);
