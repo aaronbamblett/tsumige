@@ -18,7 +18,7 @@ die() {
 }
 
 usage() {
-  die "Usage: phone-screen.sh check | up W H | run W H -- CMD... | finish" 2
+  die "Usage: phone-screen.sh check | up W H | run W H -- CMD... | finish | attach | release | close" 2
 }
 
 tick() {
@@ -91,16 +91,47 @@ fail_up() {
   die "$1"
 }
 
-wait_run_lock() {
-  exec 9>"$STATE/run.lock" || die "Could not open the run lock $STATE/run.lock."
-  local i=0 t
-  t=$(tick 0.1)
-  while ! flock -n 9 2>/dev/null; do
-    [ "$i" -ge 250 ] && die "A phone game is still running, so the screen stays up." 125
-    rm -f "$STATE/live"
-    sleep "$t"
-    i=$((i + 1))
-  done
+read_live() {
+  cat "$STATE/live" 2>/dev/null | tr -d '\n'
+}
+
+read_phase() {
+  cat "$STATE/phase" 2>/dev/null | tr -d '\n'
+}
+
+write_phase() {
+  printf '%s\n' "$1" >"$STATE/phase.tmp.$$"
+  mv "$STATE/phase.tmp.$$" "$STATE/phase"
+}
+
+held_by_other() {
+  [ -e "$STATE/run.lock" ] || return 1
+  exec 10<>"$STATE/run.lock" 2>/dev/null || return 1
+  if flock -n 10 2>/dev/null; then
+    exec 10>&-
+    return 1
+  fi
+  exec 10>&-
+  return 0
+}
+
+game_running() {
+  held_by_other
+}
+
+settled() {
+  held_by_other || return 0
+  [ "$(read_phase)" = "released" ] && return 0
+  return 1
+}
+
+wait_settled() {
+  poll 250 0.1 settled 9>&- 2>/dev/null
+}
+
+lock_session() {
+  exec 8>"$STATE/session.lock" || die "Could not open the session lock $STATE/session.lock."
+  flock 8 || die "Could not take the session lock." 125
 }
 
 window_uuids() {
@@ -206,6 +237,14 @@ close_child() {
   fi
 }
 
+close_code_mapped() {
+  if [ "$CLOSE_CODE" -eq 125 ]; then
+    printf '1'
+  else
+    printf '%s' "$CLOSE_CODE"
+  fi
+}
+
 wayland_display() {
   local WL=${WAYLAND_DISPLAY:-$(systemctl --user show-environment 2>/dev/null | sed -n 's/^WAYLAND_DISPLAY=//p')}
   [ -n "$WL" ] || return 1
@@ -236,11 +275,12 @@ cmd_up() {
     unit_arg=$TSUMIGE_SUNSHINE_UNIT
     extra+=(-p "BindsTo=$TSUMIGE_SUNSHINE_UNIT" -p "After=$TSUMIGE_SUNSHINE_UNIT")
   fi
-  extra+=(-p "ExecStopPost=/bin/sh -c 'if [ -e \"\$\$0/live\" ]; then rm -f \"\$\$0/live\"; if [ -n \"\$\$1\" ]; then systemctl --user stop --no-block \"\$\$1\"; fi; fi' $STATE $unit_arg")
-  extra+=(-p "ExecStop=/bin/sh -c 'if [ -z \"\$\$MAINPID\" ]; then exit 0; fi; if [ ! -e \"\$\$0/live\" ]; then exit 0; fi; rm -f \"\$\$0/live\"; flock -w 25 \"\$\$0/run.lock\" true 2>/dev/null || true; if [ -n \"\$\$1\" ]; then systemctl --user stop --no-block \"\$\$1\"; fi' $STATE $unit_arg")
+  extra+=(-p "ExecStopPost=/bin/sh -c 'if [ ! -e \"\$\$0/live\" ]; then exit 0; fi; rm -f \"\$\$0/live\"; S=\"\$\$0\"; exec 9>\"\$\$S/run.lock\" 2>/dev/null; i=0; while [ \$\$i -lt 250 ]; do if flock -n 9 2>/dev/null; then break; fi; if [ \"\$\$(cat \"\$\$S/phase\" 2>/dev/null)\" = released ]; then break; fi; sleep 0.1; i=\$\$((i+1)); done; if [ -n \"\$\$1\" ]; then systemctl --user stop --no-block \"\$\$1\"; fi' $STATE $unit_arg")
+  extra+=(-p "ExecStop=/bin/sh -c 'if [ -z \"\$\$MAINPID\" ]; then exit 0; fi; if [ ! -e \"\$\$0/live\" ]; then exit 0; fi; rm -f \"\$\$0/live\"; S=\"\$\$0\"; exec 9>\"\$\$S/run.lock\" 2>/dev/null; i=0; while [ \$\$i -lt 250 ]; do if flock -n 9 2>/dev/null; then break; fi; if [ \"\$\$(cat \"\$\$S/phase\" 2>/dev/null)\" = released ]; then break; fi; sleep 0.1; i=\$\$((i+1)); done; if [ -n \"\$\$1\" ]; then systemctl --user stop --no-block \"\$\$1\"; fi' $STATE $unit_arg")
 
+  lock_session
   rm -f "$STATE/live"
-  wait_run_lock
+  wait_settled 9>&- || { exec 8>&-; die "A phone game is still running, so the screen stays up." 125; }
   systemctl --user stop "$STOP_TIMER" 9>&- >/dev/null 2>&1
   systemctl --user stop "$STOP_UNIT.service" 9>&- >/dev/null 2>&1
   systemctl --user stop "$UNIT" 9>&- >/dev/null 2>&1
@@ -255,9 +295,9 @@ cmd_up() {
     -E WAYLAND_DISPLAY="$WAYLAND_DISPLAY" -E QT_QPA_PLATFORM=wayland \
     bwrap --dev-bind / / --unshare-net --die-with-parent krfb-virtualmonitor \
     --resolution "${W}x${H}" --name tsumige --password "$pw" --port 5999 9>&- >/dev/null 2>&1 ||
-    fail_up "The virtual screen service could not start."
+    { exec 8>&-; fail_up "The virtual screen service could not start."; }
 
-  poll 50 0.1 virtual_ready 9>&- "$W" "$H" || fail_up "The virtual screen did not appear at ${W}x${H}."
+  poll 50 0.1 virtual_ready 9>&- "$W" "$H" || { exec 8>&-; fail_up "The virtual screen did not appear at ${W}x${H}."; }
   if restore_needed "$saved_list" "$want_virt"; then
     local -a args=()
     local n pr
@@ -268,12 +308,13 @@ cmd_up() {
     args+=("output.$VIRTUAL.priority.$want_virt")
     kscreen-doctor "${args[@]}" 9>&- >/dev/null 2>&1
     if [ -n "$saved_main" ]; then
-      poll 50 0.1 primary_is 9>&- "$saved_main" || fail_up "The real monitor $saved_main could not be restored as primary."
+      poll 50 0.1 primary_is 9>&- "$saved_main" || { exec 8>&-; fail_up "The real monitor $saved_main could not be restored as primary."; }
     fi
   fi
   pw=$(head -c 24 /dev/urandom | base64 | tr -d '/+=\n' | head -c 20)
   printf '%s\n' "$pw" > "$STATE/live.tmp.$$"
   mv "$STATE/live.tmp.$$" "$STATE/live"
+  exec 8>&-
   exec 9>&-
   exit 0
 }
@@ -290,12 +331,14 @@ cmd_run() {
   exec 9>"$STATE/run.lock" || die "Could not open the run lock $STATE/run.lock."
   flock -n 9 || die "A phone game is already running." 125
   wayland_display || die "WAYLAND_DISPLAY is unknown, so nothing was started." 125
-  local want origin child sig t code cur
+  local want origin child sig t cur code
   want=
-  read -r want <"$STATE/live" 2>/dev/null || want=
+  read -r want 2>/dev/null <"$STATE/live" || want=
   [ -n "$want" ] || die "No phone session is live, so nothing was started." 125
   origin=$(virtual_origin)
   [[ $origin =~ ^-?[0-9]+,-?[0-9]+$ ]] || die "The virtual screen position ${origin:-unknown} is not valid, so nothing was started." 125
+  rm -f "$STATE/close"
+  write_phase starting
   sig=0
   trap 'sig=143' TERM
   trap 'sig=130' INT
@@ -309,7 +352,17 @@ cmd_run() {
   if load_place "$child" "$place_name" "$place_js" >/dev/null 2>&1; then
     place_loaded=1
   fi
-  local i=0 placed_ok=0 seen=0 seen_ticks=0
+  local state placed_token attempt_token attempt_origin
+  local attempt_start failed_token seen seen_ticks i
+  state=starting
+  placed_token=
+  attempt_token=
+  attempt_origin=
+  attempt_start=0
+  failed_token=
+  seen=0
+  seen_ticks=0
+  i=0
   t=$(tick 0.2)
   while true; do
     sleep "$t"
@@ -317,7 +370,7 @@ cmd_run() {
     if [ "$sig" -ne 0 ]; then
       close_child "$child"
       unload_place "$place_name"
-      if [ "$placed_ok" -eq 0 ]; then
+      if [ "$state" = "starting" ]; then
         exit 125
       fi
       exit "$sig"
@@ -326,7 +379,7 @@ cmd_run() {
       wait "$child"
       code=$?
       unload_place "$place_name"
-      if [ "$placed_ok" -eq 0 ]; then
+      if [ "$state" = "starting" ]; then
         exit 125
       fi
       if [ "$code" -eq 125 ]; then
@@ -334,20 +387,22 @@ cmd_run() {
       fi
       exit "$code"
     fi
-    cur=
-    read -r cur <"$STATE/live" 2>/dev/null || cur=
-    if [ "$cur" != "$want" ]; then
+    if [ -e "$STATE/close" ]; then
       close_child "$child"
       unload_place "$place_name"
-      if [ "$placed_ok" -eq 0 ]; then
+      if [ "$state" = "starting" ]; then
         exit 125
       fi
-      if [ "$CLOSE_CODE" -eq 125 ]; then
-        CLOSE_CODE=1
-      fi
-      exit "$CLOSE_CODE"
+      exit "$(close_code_mapped)"
     fi
-    if [ "$placed_ok" -eq 0 ]; then
+    cur=
+    read -r cur 2>/dev/null <"$STATE/live" || cur=
+    if [ "$state" = "starting" ]; then
+      if [ "$cur" != "$want" ]; then
+        close_child "$child"
+        unload_place "$place_name"
+        exit 125
+      fi
       if [ "$seen" -eq 0 ] && window_seen "$child" 2>/dev/null; then
         seen=1
         seen_ticks=0
@@ -362,12 +417,66 @@ cmd_run() {
       fi
       if [ $((i % 3)) -eq 0 ]; then
         if placed "$child" "$origin" 2>/dev/null; then
-          placed_ok=1
+          state=placed
+          placed_token=$want
+          write_phase "placed $want"
         elif [ "$seen" -eq 1 ] && [ "$seen_ticks" -ge 25 ]; then
           printf '%s\n' "The game window was not confirmed on $VIRTUAL." >&2
           close_child "$child" >/dev/null 2>&1 || true
           unload_place "$place_name"
           exit 125
+        fi
+      fi
+    elif [ "$state" = "placed" ]; then
+      if [ "$cur" != "$placed_token" ]; then
+        unload_place "$place_name"
+        place_loaded=0
+        state=released
+        placed_token=
+        attempt_token=
+        write_phase released
+      fi
+    else
+      if [ -n "$cur" ] && [ "$cur" != "$failed_token" ] && [ "$cur" != "$attempt_token" ]; then
+        attempt_token=$cur
+        attempt_origin=$(virtual_origin)
+        if [[ $attempt_origin =~ ^-?[0-9]+,-?[0-9]+$ ]]; then
+          attempt_start=$i
+          seen_ticks=0
+          if load_place "$child" "$place_name" "$place_js" >/dev/null 2>&1; then
+            place_loaded=1
+          else
+            place_loaded=0
+          fi
+        else
+          attempt_token=
+        fi
+      fi
+      if [ -n "$attempt_token" ]; then
+        if [ "$cur" != "$attempt_token" ]; then
+          unload_place "$place_name"
+          place_loaded=0
+          attempt_token=
+        else
+          if [ "$place_loaded" -eq 0 ] && [ $((i % 3)) -eq 0 ]; then
+            if load_place "$child" "$place_name" "$place_js" >/dev/null 2>&1; then
+              place_loaded=1
+            fi
+          fi
+          if [ $((i % 3)) -eq 0 ]; then
+            if [ "$place_loaded" -eq 1 ] && placed "$child" "$attempt_origin" 2>/dev/null; then
+              state=placed
+              placed_token=$attempt_token
+              write_phase "placed $attempt_token"
+              attempt_token=
+            elif [ "$i" -ge $((attempt_start + 25)) ]; then
+              unload_place "$place_name"
+              place_loaded=0
+              write_phase released
+              failed_token=$attempt_token
+              attempt_token=
+            fi
+          fi
         fi
       fi
     fi
@@ -377,14 +486,76 @@ cmd_run() {
 cmd_finish() {
   [ $# -eq 0 ] || usage
   state_dir
+  lock_session
   rm -f "$STATE/live"
-  wait_run_lock
-  rm -f "$STATE/live"
+  wait_settled 9>&- || { exec 8>&-; die "A phone game is still running, so the screen stays up." 125; }
   systemctl --user stop "$STOP_TIMER" >/dev/null 2>&1
   systemd-run --user --quiet --collect --on-active=3 --unit="$STOP_UNIT" \
     systemctl --user stop "$UNIT" >/dev/null 2>&1 ||
-    { systemctl --user stop "$UNIT" >/dev/null 2>&1; die "The delayed stop could not be scheduled, so the screen was stopped now."; }
+    { exec 8>&-; systemctl --user stop "$UNIT" >/dev/null 2>&1; die "The delayed stop could not be scheduled, so the screen was stopped now."; }
+  exec 8>&-
   exit 0
+}
+
+cmd_attach() {
+  [ $# -eq 0 ] || usage
+  state_dir
+  local want phase cur waited t
+  want=$(read_live)
+  [ -n "$want" ] || die "No phone session is live." 125
+  game_running || die "No phone game is running." 125
+  t=$(tick 0.1)
+  waited=0
+  while true; do
+    want=$(read_live)
+    [ -n "$want" ] || die "No phone session is live." 125
+    game_running || exit 0
+    phase=$(read_phase)
+    if [ "$phase" = "placed $want" ]; then
+      break
+    fi
+    if [ "$phase" = "starting" ] || [ -z "$phase" ]; then
+      sleep "$t"
+      continue
+    fi
+    [ "$waited" -ge 100 ] && die "The game is not on the hidden screen." 125
+    sleep "$t"
+    waited=$((waited + 1))
+  done
+  while true; do
+    sleep "$t"
+    game_running || exit 0
+    cur=$(read_live)
+    if [ "$cur" != "$want" ]; then
+      exit 0
+    fi
+  done
+}
+
+cmd_release() {
+  [ $# -eq 0 ] || usage
+  state_dir
+  rm -f "$STATE/live"
+  wait_settled 9>&- || true
+  exit 0
+}
+
+cmd_close() {
+  [ $# -eq 0 ] || usage
+  state_dir
+  game_running || exit 0
+  printf 'close\n' >"$STATE/close"
+  if poll 250 0.1 pid_gone_by_lock 9>&- 2>/dev/null; then
+    exit 0
+  fi
+  if game_running; then
+    exit 125
+  fi
+  exit 0
+}
+
+pid_gone_by_lock() {
+  ! game_running
 }
 
 cmd=${1:-}
@@ -394,5 +565,8 @@ case $cmd in
   up) cmd_up "$@" ;;
   run) cmd_run "$@" ;;
   finish) cmd_finish "$@" ;;
+  attach) cmd_attach "$@" ;;
+  release) cmd_release "$@" ;;
+  close) cmd_close "$@" ;;
   *) usage ;;
 esac

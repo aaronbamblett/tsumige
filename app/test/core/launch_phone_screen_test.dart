@@ -222,6 +222,39 @@ String? _readLive(Phone f) {
   return file.existsSync() ? file.readAsStringSync().trim() : null;
 }
 
+String _readPhase(Phone f) {
+  final file = File(p.join(f.stateDir, 'phase'));
+  return file.existsSync() ? file.readAsStringSync().trim() : '';
+}
+
+Future<void> _waitForPhase(Phone f, String want) async {
+  for (var i = 0; i < 250; i++) {
+    if (_readPhase(f) == want) return;
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+  }
+  throw StateError('phase never became $want (is ${_readPhase(f)})');
+}
+
+int _unloadCalls(Phone f) => f
+    .callsTo('busctl')
+    .where((a) => a.contains('unloadScript'))
+    .length;
+
+Future<void> _killRunAndGame(Process run, Phone f) async {
+  var child = -1;
+  try {
+    child = _gamescopePid(f);
+  } catch (_) {}
+  try {
+    run.kill(ProcessSignal.sigkill);
+  } catch (_) {}
+  if (child != -1) Process.killPid(child);
+  try {
+    await run.exitCode.timeout(const Duration(seconds: 5));
+  } catch (_) {}
+  if (child != -1) await _waitPidGone(child);
+}
+
 void _writeLive(Phone f, String value) {
   Directory(f.stateDir).createSync(recursive: true);
   File(p.join(f.stateDir, 'live')).writeAsStringSync('$value\n');
@@ -274,8 +307,9 @@ Future<Process> _startRun(
   Phone f,
   List<String> args, {
   bool stripWayland = false,
+  Map<String, String>? extraEnv,
 }) {
-  final env = {...f.env};
+  final env = {...f.env, ...?extraEnv};
   if (stripWayland) env.remove('WAYLAND_DISPLAY');
   return Process.start(
     '/bin/bash',
@@ -350,6 +384,9 @@ void main() {
         ['run', '1920', '1080', 'sleep', '1'],
         ['run', '1920', '1080', '--'],
         ['finish', 'x'],
+        ['attach', 'x'],
+        ['release', 'x'],
+        ['close', 'x'],
         ['down'],
         ['down', '--now'],
         ['bogus'],
@@ -867,19 +904,19 @@ void main() {
       _writeLive(f, 'token-1');
       _useExecGamescope(f);
       final run = await _startRun(f, ['run', '1280', '720', '--', 'sleep', '30']);
-      addTearDown(() {
-        try {
-          run.kill(ProcessSignal.sigkill);
-        } catch (_) {}
-      });
+      addTearDown(() => _killRunAndGame(run, f));
       await _waitForLog(f, 'CALL gamescope');
       const uuid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
       _placeWindow(f, _gamescopePid(f), uuid);
       await _waitForQuiescent(f);
       expect(await _isAlive(run), isTrue);
+      expect(_readPhase(f), 'placed token-1');
+      final unloads = _unloadCalls(f);
       File(p.join(f.stateDir, 'live')).deleteSync();
-      expect(await run.exitCode.timeout(const Duration(seconds: 5)), 143);
-      await _waitPidGone(_gamescopePid(f));
+      await _waitForPhase(f, 'released');
+      expect(await _isAlive(run), isTrue);
+      expect(_pidAlive(_gamescopePid(f)), isTrue);
+      expect(_unloadCalls(f), greaterThan(unloads));
     });
 
     test('a failed first placement is retried and the window is placed',
@@ -900,11 +937,7 @@ void main() {
         ),
       );
       final run = await _startRun(f, ['run', '1280', '720', '--', 'sleep', '30']);
-      addTearDown(() {
-        try {
-          run.kill(ProcessSignal.sigkill);
-        } catch (_) {}
-      });
+      addTearDown(() => _killRunAndGame(run, f));
       await _waitForLog(f, 'CALL gamescope');
       const uuid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
       _placeWindow(f, _gamescopePid(f), uuid);
@@ -919,9 +952,11 @@ void main() {
         f.callsTo('busctl').any((a) => a.contains('unloadScript')),
         isTrue,
       );
+      expect(_readPhase(f), 'placed token-1');
       File(p.join(f.stateDir, 'live')).deleteSync();
-      expect(await run.exitCode.timeout(const Duration(seconds: 5)), 143);
-      await _waitPidGone(_gamescopePid(f));
+      await _waitForPhase(f, 'released');
+      expect(await _isAlive(run), isTrue);
+      expect(_pidAlive(_gamescopePid(f)), isTrue);
     });
 
     test('a window with no position is not placed when the origin is 0,0',
@@ -1125,6 +1160,318 @@ void main() {
       final live2 = _readLive(f);
       expect(live2, isNotNull);
       expect(live2, isNot(live1));
+    });
+
+    test('up over a placed game leaves it running on the new screen',
+        () async {
+      final f = Phone();
+      f.put('kscreen.txt', kscreenBefore());
+      f.put('kscreen-after.txt', kscreenAfter('1920x1080'));
+      f.put('kscreen-restored.txt', kscreenRestored());
+      var r = await f.script(['up', '1920', '1080'],
+          extraEnv: {'TSUMIGE_SUNSHINE_UNIT': 'sunshine.service'});
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      final live1 = _readLive(f);
+      _useExecGamescope(f);
+      final run = await _startRun(f, ['run', '1920', '1080', '--', 'sleep', '30']);
+      addTearDown(() => _killRunAndGame(run, f));
+      await _waitForLog(f, 'CALL gamescope');
+      const uuid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+      _placeWindow(f, _gamescopePid(f), uuid);
+      await _waitForQuiescent(f);
+      expect(_readPhase(f), 'placed $live1');
+      f.log.writeAsStringSync('');
+      r = await f.script(['up', '1920', '1080'],
+          extraEnv: {'TSUMIGE_SUNSHINE_UNIT': 'sunshine.service'});
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      final live2 = _readLive(f);
+      expect(live2, isNotNull);
+      expect(live2, isNot(live1));
+      await _waitForPhase(f, 'placed $live2');
+      expect(await _isAlive(run), isTrue);
+      expect(_pidAlive(_gamescopePid(f)), isTrue);
+      expect(
+        f.callsTo('systemctl').where((a) => a.contains('sunshine')),
+        isEmpty,
+      );
+    });
+
+    test('a new token after release places the game again', () async {
+      final f = Phone();
+      f.put('kscreen.txt', kscreenAfter('1280x720'));
+      _writeLive(f, 'token-1');
+      _useExecGamescope(f);
+      final run = await _startRun(f, ['run', '1280', '720', '--', 'sleep', '30']);
+      addTearDown(() => _killRunAndGame(run, f));
+      await _waitForLog(f, 'CALL gamescope');
+      const uuid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+      _placeWindow(f, _gamescopePid(f), uuid);
+      await _waitForQuiescent(f);
+      expect(_readPhase(f), 'placed token-1');
+      File(p.join(f.stateDir, 'live')).deleteSync();
+      await _waitForPhase(f, 'released');
+      _writeLive(f, 'token-2');
+      await _waitForPhase(f, 'placed token-2');
+      expect(await _isAlive(run), isTrue);
+      expect(_pidAlive(_gamescopePid(f)), isTrue);
+    });
+
+    test('a failed second placement releases without retrying the token',
+        () async {
+      final f = Phone();
+      f.put('kscreen.txt', kscreenAfter('1280x720'));
+      _writeLive(f, 'token-1');
+      _useExecGamescope(f);
+      final run = await _startRun(f, ['run', '1280', '720', '--', 'sleep', '30']);
+      addTearDown(() => _killRunAndGame(run, f));
+      await _waitForLog(f, 'CALL gamescope');
+      const uuid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+      _placeWindow(f, _gamescopePid(f), uuid);
+      await _waitForQuiescent(f);
+      expect(_readPhase(f), 'placed token-1');
+      File(p.join(f.stateDir, 'live')).deleteSync();
+      await _waitForPhase(f, 'released');
+      _placeWindow(f, _gamescopePid(f), uuid, position: '"x" i 0 "y" i 0');
+      _writeLive(f, 'token-2');
+      await Future<void>.delayed(const Duration(seconds: 2));
+      expect(_readPhase(f), 'released');
+      expect(await _isAlive(run), isTrue);
+      expect(_pidAlive(_gamescopePid(f)), isTrue);
+      final loads = f
+          .callsTo('busctl')
+          .where((a) => a.join(' ').contains('org.kde.kwin.Script run'))
+          .length;
+      await Future<void>.delayed(const Duration(seconds: 1));
+      expect(
+        f
+            .callsTo('busctl')
+            .where((a) => a.join(' ').contains('org.kde.kwin.Script run'))
+            .length,
+        loads,
+      );
+      _placeWindow(f, _gamescopePid(f), uuid);
+      _writeLive(f, 'token-3');
+      await _waitForPhase(f, 'placed token-3');
+      expect(await _isAlive(run), isTrue);
+    });
+
+    test('close before placement ends the child with 125', () async {
+      final f = Phone();
+      f.put('kscreen.txt', kscreenAfter('1280x720'));
+      _writeLive(f, 'token-1');
+      _useExecGamescope(f);
+      final run = await _startRun(f, ['run', '1280', '720', '--', 'sleep', '30']);
+      addTearDown(() => _killRunAndGame(run, f));
+      await _waitForLog(f, 'CALL gamescope');
+      final pid = _gamescopePid(f);
+      expect(_readPhase(f), 'starting');
+      final close = await f.script(['close']);
+      expect(close.exitCode, 0, reason: '${close.stderr}');
+      expect(await run.exitCode.timeout(const Duration(seconds: 10)), 125);
+      await _waitPidGone(pid);
+    });
+
+    test('close after placement ends the child with its exit code', () async {
+      final f = Phone();
+      f.put('kscreen.txt', kscreenAfter('1280x720'));
+      _writeLive(f, 'token-1');
+      _useExecGamescope(f);
+      final run = await _startRun(f, ['run', '1280', '720', '--', 'sleep', '30']);
+      addTearDown(() => _killRunAndGame(run, f));
+      await _waitForLog(f, 'CALL gamescope');
+      const uuid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+      _placeWindow(f, _gamescopePid(f), uuid);
+      await _waitForQuiescent(f);
+      expect(_readPhase(f), 'placed token-1');
+      final pid = _gamescopePid(f);
+      final close = await f.script(['close']);
+      expect(close.exitCode, 0, reason: '${close.stderr}');
+      expect(await run.exitCode.timeout(const Duration(seconds: 10)), 143);
+      await _waitPidGone(pid);
+    });
+
+    test('close while released ends the child', () async {
+      final f = Phone();
+      f.put('kscreen.txt', kscreenAfter('1280x720'));
+      _writeLive(f, 'token-1');
+      _useExecGamescope(f);
+      final run = await _startRun(f, ['run', '1280', '720', '--', 'sleep', '30']);
+      addTearDown(() => _killRunAndGame(run, f));
+      await _waitForLog(f, 'CALL gamescope');
+      const uuid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+      _placeWindow(f, _gamescopePid(f), uuid);
+      await _waitForQuiescent(f);
+      File(p.join(f.stateDir, 'live')).deleteSync();
+      await _waitForPhase(f, 'released');
+      final pid = _gamescopePid(f);
+      final close = await f.script(['close']);
+      expect(close.exitCode, 0, reason: '${close.stderr}');
+      expect(await run.exitCode.timeout(const Duration(seconds: 10)), 143);
+      await _waitPidGone(pid);
+    });
+
+    test('close with no game running exits 0', () async {
+      final f = Phone();
+      final r = await f.script(['close']);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+    });
+
+    test('the child exit code after a release passes through', () async {
+      final f = Phone();
+      f.put('kscreen.txt', kscreenAfter('1280x720'));
+      _writeLive(f, 'token-1');
+      _useExecGamescope(f);
+      final prog = File(p.join(f.root.path, 'game.sh'))
+        ..writeAsStringSync('#!/bin/bash\nsleep 2\nexit 42\n');
+      Process.runSync('chmod', ['755', prog.path]);
+      final run = await _startRun(f, ['run', '1280', '720', '--', prog.path]);
+      addTearDown(() => _killRunAndGame(run, f));
+      await _waitForLog(f, 'CALL gamescope');
+      const uuid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+      _placeWindow(f, _gamescopePid(f), uuid);
+      await _waitForQuiescent(f);
+      expect(_readPhase(f), 'placed token-1');
+      File(p.join(f.stateDir, 'live')).deleteSync();
+      await _waitForPhase(f, 'released');
+      expect(await run.exitCode.timeout(const Duration(seconds: 20)), 42);
+    });
+
+    test('finish after placement returns quickly and closes nothing',
+        () async {
+      final f = Phone();
+      f.put('kscreen.txt', kscreenAfter('1280x720'));
+      _writeLive(f, 'token-1');
+      _useExecGamescope(f);
+      final run = await _startRun(f, ['run', '1280', '720', '--', 'sleep', '30']);
+      addTearDown(() => _killRunAndGame(run, f));
+      await _waitForLog(f, 'CALL gamescope');
+      const uuid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+      _placeWindow(f, _gamescopePid(f), uuid);
+      await _waitForQuiescent(f);
+      final watch = Stopwatch()..start();
+      final finish = await f.script(['finish']);
+      watch.stop();
+      expect(finish.exitCode, 0, reason: '${finish.stderr}');
+      expect(watch.elapsed, lessThan(const Duration(seconds: 10)));
+      expect(_readLive(f), isNull);
+      await _waitForPhase(f, 'released');
+      expect(await _isAlive(run), isTrue);
+      expect(_pidAlive(_gamescopePid(f)), isTrue);
+      final sched = f.callsTo('systemd-run').single;
+      expect(sched, contains('--on-active=3'));
+    });
+
+    test('release removes live and waits for the game to settle', () async {
+      final f = Phone();
+      f.put('kscreen.txt', kscreenAfter('1280x720'));
+      _writeLive(f, 'token-1');
+      _useExecGamescope(f);
+      final run = await _startRun(f, ['run', '1280', '720', '--', 'sleep', '30']);
+      addTearDown(() => _killRunAndGame(run, f));
+      await _waitForLog(f, 'CALL gamescope');
+      const uuid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+      _placeWindow(f, _gamescopePid(f), uuid);
+      await _waitForQuiescent(f);
+      final release = await f.script(['release']);
+      expect(release.exitCode, 0, reason: '${release.stderr}');
+      expect(_readLive(f), isNull);
+      await _waitForPhase(f, 'released');
+      expect(await _isAlive(run), isTrue);
+      expect(_pidAlive(_gamescopePid(f)), isTrue);
+    });
+
+    test('attach needs a live session', () async {
+      final f = Phone();
+      final r = await f.script(['attach']);
+      expect(r.exitCode, 125);
+      expect(r.stderr, contains('live'));
+    });
+
+    test('attach needs a running game', () async {
+      final f = Phone();
+      _writeLive(f, 'token-1');
+      final r = await f.script(['attach']);
+      expect(r.exitCode, 125);
+      expect(r.stderr, contains('running'));
+    });
+
+    test('attach waits through starting then returns when the session ends',
+        () async {
+      final f = Phone();
+      f.put('kscreen.txt', kscreenAfter('1280x720'));
+      _writeLive(f, 'token-1');
+      _useExecGamescope(f);
+      final run = await _startRun(f, ['run', '1280', '720', '--', 'sleep', '30']);
+      addTearDown(() => _killRunAndGame(run, f));
+      await _waitForLog(f, 'CALL gamescope');
+      final attach = await _startRun(f, ['attach']);
+      addTearDown(() {
+        try {
+          attach.kill(ProcessSignal.sigkill);
+        } catch (_) {}
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(await _isAlive(attach), isTrue);
+      const uuid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+      _placeWindow(f, _gamescopePid(f), uuid);
+      await _waitForPhase(f, 'placed token-1');
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(await _isAlive(attach), isTrue);
+      File(p.join(f.stateDir, 'live')).deleteSync();
+      expect(await attach.exitCode.timeout(const Duration(seconds: 10)), 0);
+      expect(await _isAlive(run), isTrue);
+      expect(_pidAlive(_gamescopePid(f)), isTrue);
+    });
+
+    test('attach times out when the game never places', () async {
+      final f = Phone();
+      f.put('kscreen.txt', kscreenAfter('1280x720'));
+      _writeLive(f, 'token-1');
+      _useExecGamescope(f);
+      final run = await _startRun(f, ['run', '1280', '720', '--', 'sleep', '30']);
+      addTearDown(() => _killRunAndGame(run, f));
+      await _waitForLog(f, 'CALL gamescope');
+      const uuid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+      _placeWindow(f, _gamescopePid(f), uuid);
+      await _waitForQuiescent(f);
+      File(p.join(f.stateDir, 'live')).deleteSync();
+      await _waitForPhase(f, 'released');
+      _placeWindow(f, _gamescopePid(f), uuid, position: '"x" i 0 "y" i 0');
+      _writeLive(f, 'token-2');
+      await Future<void>.delayed(const Duration(seconds: 2));
+      expect(_readPhase(f), 'released');
+      final attach = await f.script(['attach']);
+      expect(attach.exitCode, 125);
+      expect(await _isAlive(run), isTrue);
+    });
+
+    test('two overlapping up calls leave Sunshine running', () async {
+      final f = Phone();
+      f.put('kscreen.txt', kscreenBefore());
+      f.put('kscreen-after.txt', kscreenAfter('1920x1080'));
+      f.put('kscreen-restored.txt', kscreenRestored());
+      File(p.join(f.bin.path, 'systemd-run')).writeAsStringSync(
+        '$_stubHeader'
+        'sleep 1\n'
+        '${_stubBodies['systemd-run']}',
+      );
+      final first = await _startRun(f, ['up', '1920', '1080'],
+          extraEnv: {'TSUMIGE_SUNSHINE_UNIT': 'sunshine.service'});
+      addTearDown(() {
+        try {
+          first.kill(ProcessSignal.sigkill);
+        } catch (_) {}
+      });
+      await _waitForLog(f, 'CALL systemd-run');
+      final second = await f.script(['up', '1920', '1080'],
+          extraEnv: {'TSUMIGE_SUNSHINE_UNIT': 'sunshine.service'});
+      expect(second.exitCode, 0, reason: '${second.stderr}');
+      expect(await first.exitCode.timeout(const Duration(seconds: 20)), 0);
+      expect(_readLive(f), isNotNull);
+      expect(
+        f.callsTo('systemctl').where((a) => a.contains('sunshine')),
+        isEmpty,
+      );
     });
 
     test('up waits for the old game before stopping the old screen', () async {
