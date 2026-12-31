@@ -183,7 +183,49 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     public static volatile boolean tsumigeQuitRequested;
     private boolean tsumigeEndReported;
     private android.view.View tsumigeConnectingView;
-    private TextView tsumigeStageView;
+    private TsumigeTheme tsumigeTheme;
+    private TsumigeMenu tsumigeMenu;
+    private String tsumigeQuitHost;
+    private int tsumigeQuitPort;
+    private int tsumigeQuitHttpsPort;
+    private String tsumigeQuitUniqueId;
+    private java.security.cert.X509Certificate tsumigeQuitCert;
+    private android.window.OnBackInvokedCallback tsumigeBackCallback;
+    private final TsumigeMenu.Host tsumigeMenuHost = new TsumigeMenu.Host() {
+        @Override
+        public void onMenuClosed() {
+            closeTsumigeMenu();
+        }
+        @Override
+        public void onShowKeyboard() {
+            closeTsumigeMenu();
+            toggleKeyboard();
+        }
+        @Override
+        public boolean isTouchpadOn() {
+            return tsumigeTouchpadOn;
+        }
+        @Override
+        public boolean isPanZoomOn() {
+            return tsumigeTouch != null && tsumigeTouch.isPanZoomEnabled();
+        }
+        @Override
+        public void onSetTouchpad(boolean on) {
+            setTsumigeTouchpad(on);
+        }
+        @Override
+        public void onSetPanZoom(boolean on) {
+            setTsumigePanZoom(on);
+        }
+        @Override
+        public void onDisconnect() {
+            finish();
+        }
+        @Override
+        public void onConfirmQuit() {
+            tsumigeQuitGame();
+        }
+    };
 
     private TsumigeTouch tsumigeTouch;
     private boolean tsumigeTouchpadOn;
@@ -257,6 +299,18 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
         // Enter landscape unless we're on a square screen
         setPreferredOrientationForCurrentDisplay();
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            tsumigeBackCallback = new android.window.OnBackInvokedCallback() {
+                @Override
+                public void onBackInvoked() {
+                    tsumigeHandleBack();
+                }
+            };
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                    tsumigeBackCallback);
+        }
 
         showTsumigeConnecting();
 
@@ -359,6 +413,11 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         } catch (CertificateException e) {
             e.printStackTrace();
         }
+        tsumigeQuitHost = host;
+        tsumigeQuitPort = port;
+        tsumigeQuitHttpsPort = httpsPort;
+        tsumigeQuitUniqueId = uniqueId;
+        tsumigeQuitCert = serverCert;
 
         if (appId == StreamConfiguration.INVALID_APP_ID) {
             finish();
@@ -554,52 +613,109 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         streamView.getHolder().addCallback(this);
     }
 
-    private void showTsumigeConnecting() {
-        android.widget.FrameLayout overlay = new android.widget.FrameLayout(this);
-        overlay.setBackgroundColor(0xFF000000);
-        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
-        box.setOrientation(android.widget.LinearLayout.VERTICAL);
-        box.setGravity(android.view.Gravity.CENTER);
-        android.widget.FrameLayout.LayoutParams boxParams = new android.widget.FrameLayout.LayoutParams(
-                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
-                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
-                android.view.Gravity.CENTER);
+    private String tsumigeGameTitle() {
         String title = getIntent().getStringExtra(EXTRA_TITLE);
         if (title == null || title.isEmpty()) {
             title = getIntent().getStringExtra(EXTRA_APP_NAME);
         }
-        if (title == null) {
-            title = "";
-        }
-        android.widget.TextView titleView = new android.widget.TextView(this);
-        titleView.setText(title);
-        titleView.setTextColor(0xFFFFFFFF);
-        titleView.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 20);
-        titleView.setGravity(android.view.Gravity.CENTER);
-        box.addView(titleView);
-        tsumigeStageView = new android.widget.TextView(this);
-        tsumigeStageView.setTextColor(0xFFBBBBBB);
-        tsumigeStageView.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16);
-        tsumigeStageView.setGravity(android.view.Gravity.CENTER);
+        return title != null ? title : "";
+    }
+
+    private String tsumigePcLabel() {
         String pc = getIntent().getStringExtra(EXTRA_PC_NAME);
-        if (pc == null || pc.isEmpty()) {
-            pc = "PC";
-        }
-        tsumigeStageView.setText("Connecting to " + pc + "…");
-        box.addView(tsumigeStageView);
-        overlay.addView(box, boxParams);
-        addContentView(overlay, new android.view.ViewGroup.LayoutParams(
+        return pc == null || pc.isEmpty() ? "PC" : pc;
+    }
+
+    private void showTsumigeConnecting() {
+        tsumigeTheme = new TsumigeTheme(this, getIntent());
+        final Game self = this;
+        tsumigeConnectingView = TsumigeConnecting.build(
+                this, tsumigeTheme, tsumigeGameTitle(), tsumigePcLabel(),
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        self.finish();
+                    }
+                });
+        addContentView(tsumigeConnectingView, new android.view.ViewGroup.LayoutParams(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT));
-        tsumigeConnectingView = overlay;
     }
 
     private void hideTsumigeConnecting() {
         if (tsumigeConnectingView != null) {
             tsumigeConnectingView.setVisibility(View.GONE);
             tsumigeConnectingView = null;
-            tsumigeStageView = null;
         }
+    }
+
+    private void openTsumigeMenu() {
+        if (tsumigeMenu == null) {
+            tsumigeMenu = new TsumigeMenu(
+                    this, tsumigeTheme, tsumigeGameTitle(), tsumigeMenuHost);
+            addContentView(tsumigeMenu.root(), new android.view.ViewGroup.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        // The menu never leaves a button pressed on the PC.
+        if (tsumigeTouch != null) {
+            applyTsumigeActions(tsumigeTouch.cancel());
+        }
+        tsumigeMenu.show();
+    }
+
+    private void closeTsumigeMenu() {
+        if (tsumigeMenu != null) {
+            tsumigeMenu.hide();
+        }
+    }
+
+    private void tsumigeHandleBack() {
+        if (tsumigeMenu != null && tsumigeMenu.isQuitShowing()) {
+            tsumigeMenu.hideQuit();
+        } else if (tsumigeMenu != null && tsumigeMenu.isShowing()) {
+            closeTsumigeMenu();
+        } else if (!connected) {
+            // While connecting, back does the same as Cancel.
+            finish();
+        } else {
+            openTsumigeMenu();
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        tsumigeHandleBack();
+    }
+
+    private void tsumigeQuitGame() {
+        tsumigeQuitRequested = true;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    ComputerDetails.AddressTuple tuple =
+                            new ComputerDetails.AddressTuple(tsumigeQuitHost, tsumigeQuitPort);
+                    NvHTTP http = new NvHTTP(tuple, tsumigeQuitHttpsPort,
+                            tsumigeQuitUniqueId, tsumigeQuitCert,
+                            PlatformBinding.getCryptoProvider(Game.this));
+                    http.quitApp();
+                } catch (Exception e) {
+                    // A failed quit must not turn a later lost connection into quit.
+                    tsumigeQuitRequested = false;
+                    final String message =
+                            getResources().getString(R.string.applist_quit_fail);
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (tsumigeMenu != null) {
+                                tsumigeMenu.setQuitFailed(message);
+                            }
+                        }
+                    });
+                }
+            }
+        }).start();
     }
 
     private void tsumigeStage(String text) {
@@ -1143,6 +1259,13 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         if (connectedToUsbDriverService) {
             // Unbind from the discovery service
             unbindService(usbDriverServiceConnection);
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && tsumigeBackCallback != null) {
+            getOnBackInvokedDispatcher()
+                    .unregisterOnBackInvokedCallback(tsumigeBackCallback);
+            tsumigeBackCallback = null;
         }
 
         // Destroy the capture provider

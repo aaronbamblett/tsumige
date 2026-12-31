@@ -14,6 +14,11 @@ data class PlayArgs(
     val app: String,
     val title: String,
     val pcName: String,
+    val coverPath: String?,
+    val backgroundPath: String?,
+    val colors: Map<String, Int>,
+    val fontRegular: String?,
+    val fontSemibold: String?,
 )
 
 data class QuitArgs(
@@ -55,6 +60,7 @@ fun parsePlayArgs(args: Map<String, Any?>): PlayArgs {
     val app = requiredText(args, "app")
     val title = optionalText(args, "title").ifEmpty { app }
     val pcName = optionalText(args, "pcName").ifEmpty { address }
+    val fonts = args["fontAsset"] as? Map<*, *>
     return PlayArgs(
         address = address,
         httpPort = requiredPort(args, "httpPort"),
@@ -63,7 +69,23 @@ fun parsePlayArgs(args: Map<String, Any?>): PlayArgs {
         app = app,
         title = title,
         pcName = pcName,
+        coverPath = (args["coverPath"] as? String)?.trim().takeUnless { it.isNullOrEmpty() },
+        backgroundPath = (args["backgroundPath"] as? String)?.trim().takeUnless { it.isNullOrEmpty() },
+        colors = parseColors(args["colors"]),
+        fontRegular = (fonts?.get("regular") as? String)?.trim().takeUnless { it.isNullOrEmpty() },
+        fontSemibold = (fonts?.get("semibold") as? String)?.trim().takeUnless { it.isNullOrEmpty() },
     )
+}
+
+private fun parseColors(value: Any?): Map<String, Int> {
+    val map = value as? Map<*, *> ?: return emptyMap()
+    val out = mutableMapOf<String, Int>()
+    for ((key, number) in map) {
+        val name = key as? String ?: continue
+        val color = (number as? Number)?.toInt() ?: continue
+        out[name] = color
+    }
+    return out
 }
 
 fun parseQuitArgs(args: Map<String, Any?>): QuitArgs =

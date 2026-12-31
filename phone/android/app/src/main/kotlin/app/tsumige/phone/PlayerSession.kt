@@ -13,6 +13,8 @@ import android.os.Looper
 import android.preference.PreferenceManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
+import com.limelight.TsumigeTheme
+import java.io.File
 import com.limelight.Game
 import com.limelight.TsumigePlayerListener
 import com.limelight.binding.PlatformBinding
@@ -134,6 +136,14 @@ class PlayerSession(
             failPlay("App not found: ${args.app}", null)
             return
         }
+        val coverPath = confinedCachePath(args.coverPath)
+        val backgroundPath = confinedCachePath(args.backgroundPath)
+        if ((args.coverPath != null && coverPath == null) ||
+            (args.backgroundPath != null && backgroundPath == null)
+        ) {
+            failPlay("coverPath and backgroundPath must live in the app cache folder", null)
+            return
+        }
         val activity = activityProvider()
         if (activity == null || activity.isFinishing || activity.isDestroyed) {
             failPlay("Activity is not available", null)
@@ -159,6 +169,19 @@ class PlayerSession(
             putExtra(Game.EXTRA_PC_NAME, args.pcName)
             putExtra(Game.EXTRA_SERVER_CERT, cert.encoded)
             putExtra(Game.EXTRA_TITLE, args.title)
+            putExtra(TsumigeTheme.EXTRA_COVER_PATH, coverPath)
+            putExtra(TsumigeTheme.EXTRA_BACKGROUND_PATH, backgroundPath)
+            putExtra(TsumigeTheme.EXTRA_COLOR_SURFACE, args.colors["surface"] ?: TsumigeTheme.DEFAULT_SURFACE)
+            putExtra(TsumigeTheme.EXTRA_COLOR_TEXT, args.colors["text"] ?: TsumigeTheme.DEFAULT_TEXT)
+            putExtra(TsumigeTheme.EXTRA_COLOR_MUTED_TEXT, args.colors["mutedText"] ?: TsumigeTheme.DEFAULT_MUTED_TEXT)
+            putExtra(TsumigeTheme.EXTRA_COLOR_ACCENT, args.colors["accent"] ?: TsumigeTheme.DEFAULT_ACCENT)
+            putExtra(TsumigeTheme.EXTRA_COLOR_DANGER, args.colors["danger"] ?: TsumigeTheme.DEFAULT_DANGER)
+            putExtra(TsumigeTheme.EXTRA_COLOR_BORDER, args.colors["border"] ?: TsumigeTheme.DEFAULT_BORDER)
+            putExtra(TsumigeTheme.EXTRA_COLOR_GRADIENT_START, args.colors["gradientStart"] ?: TsumigeTheme.DEFAULT_GRADIENT_START)
+            putExtra(TsumigeTheme.EXTRA_COLOR_GRADIENT_END, args.colors["gradientEnd"] ?: TsumigeTheme.DEFAULT_GRADIENT_END)
+            putExtra(TsumigeTheme.EXTRA_COLOR_ON_GRADIENT, args.colors["onGradient"] ?: TsumigeTheme.DEFAULT_ON_GRADIENT)
+            putExtra(TsumigeTheme.EXTRA_FONT_REGULAR, args.fontRegular)
+            putExtra(TsumigeTheme.EXTRA_FONT_SEMIBOLD, args.fontSemibold)
         }
         Game.tsumigeListener = listener
         mainHandler.post {
@@ -196,6 +219,18 @@ class PlayerSession(
             cachedUniqueId = created
             return created
         }
+    }
+
+    private fun confinedCachePath(path: String?): String? {
+        if (path == null) {
+            return null
+        }
+        val cache = context.cacheDir.canonicalPath
+        val file = File(path).canonicalPath
+        if (file != cache && !file.startsWith("$cache/")) {
+            return null
+        }
+        return file
     }
 
     private fun parseCert(der: ByteArray): X509Certificate {
