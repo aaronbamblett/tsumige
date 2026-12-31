@@ -37,3 +37,30 @@ jobs:
         working-directory: packages/tsumige_shared
       - run: flutter test
         working-directory: packages/tsumige_shared
+  phone:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version-file: .fvmrc
+          channel: stable
+      - name: Accept Android SDK licences
+        run: yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses
+      - run: flutter pub get
+        working-directory: phone
+      - run: flutter analyze
+        working-directory: phone
+      - run: flutter test
+        working-directory: phone
+      - run: flutter build apk --debug
+        working-directory: phone
+      - run: ./gradlew :app:testDebugUnitTest
+        working-directory: phone/android
