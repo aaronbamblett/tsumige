@@ -82,8 +82,9 @@ class PlayerSession(
     fun play(args: PlayArgs, result: MethodChannel.Result) {
         pendingResult = result
         replied.set(false)
-        quitDecision = QuitDecision()
-        Game.tsumigeQuitRequested = false
+        val fresh = QuitDecision()
+        quitDecision = fresh
+        Game.tsumigeQuitRequested = fresh.quitRequested
         executor.execute {
             try {
                 openStream(args)
@@ -111,15 +112,19 @@ class PlayerSession(
         val decision = quitDecision
         if (call == null || decision == null) {
             showQuitFailed()
-            decision?.onPlayEnded()
             return
         }
-        Game.tsumigeQuitRequested = true
-        decision.onQuitConfirmed()
+        quitAnswerTimeout?.let { mainHandler.removeCallbacks(it) }
+        if (!decision.onQuitConfirmed()) {
+            return
+        }
+        val attempt = decision.attempt
+        Game.tsumigeQuitRequested = decision.quitRequested
         val timeout = Runnable {
-            if (decision !== quitDecision || !decision.onAnswerTimeout()) {
+            if (decision !== quitDecision || !decision.onAnswerTimeout(attempt)) {
                 return@Runnable
             }
+            Game.tsumigeQuitRequested = decision.quitRequested
             showQuitFailed()
         }
         quitAnswerTimeout = timeout
@@ -127,65 +132,63 @@ class PlayerSession(
         val callback = object : MethodChannel.Result {
             override fun success(result: Any?) {
                 mainHandler.post {
-                    if (decision !== quitDecision || !decision.onAnswer(result == true)) {
+                    if (result != true) {
+                        onQuitDeclined(decision, attempt, timeout)
+                        return@post
+                    }
+                    if (decision !== quitDecision || !decision.onAnswer(true, attempt)) {
                         return@post
                     }
                     mainHandler.removeCallbacks(timeout)
-                    if (result == true) {
-                        Game.tsumigeQuitRequested = true
-                        val game = Game.tsumigeCurrent
-                        val close = Runnable {
-                            if (decision !== quitDecision || !decision.onCloseTimeout()) {
-                                return@Runnable
-                            }
-                            if (!replied.get()) {
-                                finishPlay(endResult("quit", null, null))
-                                val current = Game.tsumigeCurrent
-                                if (current != null && current === game) {
-                                    current.finish()
-                                }
+                    Game.tsumigeQuitRequested = decision.quitRequested
+                    val game = Game.tsumigeCurrent
+                    val close = Runnable {
+                        if (decision !== quitDecision || !decision.onCloseTimeout(attempt)) {
+                            return@Runnable
+                        }
+                        Game.tsumigeQuitRequested = decision.quitRequested
+                        if (!replied.get()) {
+                            finishPlay(endResult("quit", null, null))
+                            val current = Game.tsumigeCurrent
+                            if (current != null && current === game) {
+                                current.finish()
                             }
                         }
-                        quitCloseTimeout = close
-                        mainHandler.postDelayed(close, QUIT_CLOSE_TIMEOUT_MS)
-                    } else {
-                        showQuitFailed()
                     }
+                    quitCloseTimeout = close
+                    mainHandler.postDelayed(close, QUIT_CLOSE_TIMEOUT_MS)
                 }
             }
 
             override fun error(code: String, message: String?, details: Any?) {
                 mainHandler.post {
-                    if (decision !== quitDecision || !decision.onAnswer(false)) {
-                        return@post
-                    }
-                    mainHandler.removeCallbacks(timeout)
-                    showQuitFailed()
+                    onQuitDeclined(decision, attempt, timeout)
                 }
             }
 
             override fun notImplemented() {
                 mainHandler.post {
-                    if (decision !== quitDecision || !decision.onAnswer(false)) {
-                        return@post
-                    }
-                    mainHandler.removeCallbacks(timeout)
-                    showQuitFailed()
+                    onQuitDeclined(decision, attempt, timeout)
                 }
             }
         }
         try {
             call(callback)
         } catch (_: Exception) {
-            if (decision === quitDecision && decision.onAnswer(false)) {
-                mainHandler.removeCallbacks(timeout)
-                showQuitFailed()
-            }
+            onQuitDeclined(decision, attempt, timeout)
         }
     }
 
+    private fun onQuitDeclined(decision: QuitDecision, attempt: Int, timeout: Runnable) {
+        if (decision !== quitDecision || !decision.onAnswer(false, attempt)) {
+            return
+        }
+        mainHandler.removeCallbacks(timeout)
+        Game.tsumigeQuitRequested = decision.quitRequested
+        showQuitFailed()
+    }
+
     private fun showQuitFailed() {
-        Game.tsumigeQuitRequested = false
         Game.tsumigeCurrent?.tsumigeShowQuitFailed("Failed to quit")
     }
 
@@ -274,7 +277,11 @@ class PlayerSession(
         if (!replied.compareAndSet(false, true)) {
             return
         }
-        quitDecision?.onPlayEnded()
+        val decision = quitDecision
+        decision?.onPlayEnded()
+        if (decision != null) {
+            Game.tsumigeQuitRequested = decision.quitRequested
+        }
         quitAnswerTimeout?.let { mainHandler.removeCallbacks(it) }
         quitCloseTimeout?.let { mainHandler.removeCallbacks(it) }
         quitAnswerTimeout = null

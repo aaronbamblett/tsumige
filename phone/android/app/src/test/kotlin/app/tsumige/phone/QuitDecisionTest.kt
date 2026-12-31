@@ -58,6 +58,37 @@ class QuitDecisionTest {
     }
 
     @Test
+    fun retryAfterFalseAnsweredTrue() {
+        val decision = QuitDecision()
+        assertTrue(decision.onQuitConfirmed())
+        assertTrue(decision.onAnswer(false))
+        assertTrue(
+            decision.onQuitConfirmed(),
+            "pressing Quit again after a false answer must ask again",
+        )
+        assertTrue(decision.onAnswer(true))
+        assertTrue(decision.quitRequested)
+    }
+
+    @Test
+    fun lateAnswerFromFirstAttemptChangesNothing() {
+        val decision = QuitDecision()
+        assertTrue(decision.onQuitConfirmed())
+        val first = decision.attempt
+        assertTrue(decision.onAnswerTimeout())
+        assertTrue(decision.onQuitConfirmed())
+        val second = decision.attempt
+        assertTrue(first != second)
+        assertFalse(
+            decision.onAnswer(true, first),
+            "a late answer from the first attempt must change nothing",
+        )
+        assertTrue(decision.quitRequested)
+        assertTrue(decision.onAnswer(true, second))
+        assertTrue(decision.quitRequested)
+    }
+
+    @Test
     fun oldTimerDoesNotTouchNewPlay() {
         val old = QuitDecision()
         assertTrue(old.onQuitConfirmed())

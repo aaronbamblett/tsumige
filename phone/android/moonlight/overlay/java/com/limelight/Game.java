@@ -677,9 +677,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     }
 
     private void tsumigeQuitGame() {
-        // The PC closes the game first and answers afterwards, so the flag
-        // goes up before asking, not after a true answer.
-        tsumigeQuitRequested = true;
+        // PlayerSession raises the quit flag while asking: the PC ends the stream before Dart answers.
         if (tsumigeListener != null) {
             tsumigeListener.onQuit();
         }

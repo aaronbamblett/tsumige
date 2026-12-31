@@ -4,61 +4,65 @@
 
 package app.tsumige.phone
 
-/**
- * Quit state for one `play` call. Pure logic, no Android types.
- *
- * The flag goes up when the user confirms Quit and stays up while the
- * answer is pending or true, so any end of this stream in between counts
- * as `quit`. Once this play has ended every later answer and timer is
- * stale and changes nothing, so an old quit can never touch a new game.
- */
+// One press, one attempt: only the latest attempt can change the outcome.
 class QuitDecision {
-    private enum class Phase { IDLE, WAITING, CONFIRMED, DONE }
-
-    private var phase = Phase.IDLE
+    private var ended = false
+    private var currentAttempt = 0
+    private var waiting = false
+    private var confirmed = false
 
     @get:Synchronized
     val quitRequested: Boolean
-        get() = phase == Phase.WAITING || phase == Phase.CONFIRMED
+        get() = !ended && (waiting || confirmed)
+
+    @get:Synchronized
+    val attempt: Int
+        get() = currentAttempt
 
     @Synchronized
     fun onQuitConfirmed(): Boolean {
-        if (phase != Phase.IDLE) {
+        if (ended) {
             return false
         }
-        phase = Phase.WAITING
+        currentAttempt += 1
+        waiting = true
+        confirmed = false
         return true
     }
 
     @Synchronized
-    fun onAnswer(confirmed: Boolean): Boolean {
-        if (phase != Phase.WAITING) {
+    fun onAnswer(answer: Boolean, attemptId: Int = currentAttempt): Boolean {
+        if (ended || attemptId != currentAttempt || !waiting) {
             return false
         }
-        phase = if (confirmed) Phase.CONFIRMED else Phase.DONE
+        waiting = false
+        confirmed = answer
         return true
     }
 
     @Synchronized
-    fun onAnswerTimeout(): Boolean {
-        if (phase != Phase.WAITING) {
+    fun onAnswerTimeout(attemptId: Int = currentAttempt): Boolean {
+        if (ended || attemptId != currentAttempt || !waiting) {
             return false
         }
-        phase = Phase.DONE
+        waiting = false
+        confirmed = false
         return true
     }
 
     @Synchronized
-    fun onCloseTimeout(): Boolean {
-        if (phase != Phase.CONFIRMED) {
+    fun onCloseTimeout(attemptId: Int = currentAttempt): Boolean {
+        if (ended || attemptId != currentAttempt || !confirmed) {
             return false
         }
-        phase = Phase.DONE
+        confirmed = false
         return true
     }
 
     @Synchronized
     fun onPlayEnded() {
-        phase = Phase.DONE
+        ended = true
+        waiting = false
+        confirmed = false
     }
 }
