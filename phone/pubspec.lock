@@ -466,6 +466,13 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.7.14"
+  tsumige_shared:
+    dependency: "direct main"
+    description:
+      path: "../packages/tsumige_shared"
+      relative: true
+    source: path
+    version: "0.1.0"
   uuid:
     dependency: transitive
     description:

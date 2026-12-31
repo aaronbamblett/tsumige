@@ -18,6 +18,8 @@ dependencies:
   material_ui: ^1.8.0
   path: ^1.9.0
   path_provider: ^2.1.0
+  tsumige_shared:
+    path: ../packages/tsumige_shared
 
 dev_dependencies:
   flutter_test:
@@ -26,3 +28,14 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: packages/tsumige_shared/fonts/Inter-Regular.ttf
+          weight: 400
+        - asset: packages/tsumige_shared/fonts/Inter-Medium.ttf
+          weight: 500
+        - asset: packages/tsumige_shared/fonts/Inter-SemiBold.ttf
+          weight: 600
+        - asset: packages/tsumige_shared/fonts/Inter-Bold.ttf
+          weight: 700
