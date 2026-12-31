@@ -7,7 +7,6 @@ import com.limelight.binding.input.ControllerHandler;
 import com.limelight.binding.input.KeyboardTranslator;
 import com.limelight.binding.input.capture.InputCaptureManager;
 import com.limelight.binding.input.capture.InputCaptureProvider;
-import com.limelight.binding.input.touch.AbsoluteTouchContext;
 import com.limelight.binding.input.touch.RelativeTouchContext;
 import com.limelight.binding.input.driver.UsbDriverService;
 import com.limelight.binding.input.evdev.EvdevListener;
@@ -46,6 +45,7 @@ import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.preference.PreferenceManager;
 import android.graphics.Point;
 import android.graphics.Rect;
 import android.hardware.input.InputManager;
@@ -56,12 +56,15 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Rational;
 import android.view.Display;
 import android.view.InputDevice;
 import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.ViewConfiguration;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.View;
@@ -182,6 +185,22 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     private android.view.View tsumigeConnectingView;
     private TextView tsumigeStageView;
 
+    private TsumigeTouch tsumigeTouch;
+    private boolean tsumigeTouchpadOn;
+    private float tsumigeScale = 1.0f;
+    private float tsumigeTx;
+    private float tsumigeTy;
+    private Handler tsumigeTouchHandler;
+    private final Runnable tsumigeTouchPump = new Runnable() {
+        @Override
+        public void run() {
+            if (tsumigeTouch != null) {
+                applyTsumigeActions(tsumigeTouch.advanceTime(SystemClock.uptimeMillis()));
+                pumpTsumigeTouch();
+            }
+        }
+    };
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -227,6 +246,15 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         prefConfig = PreferenceConfiguration.readPreferences(this);
         tombstonePrefs = Game.this.getSharedPreferences("DecoderTombstone", 0);
 
+        // Our own remembered switches: touchpad off and pan-and-zoom on.
+        android.content.SharedPreferences tsumigePrefs =
+                PreferenceManager.getDefaultSharedPreferences(this);
+        tsumigeTouchpadOn = tsumigePrefs.getBoolean("tsumige_touchpad", false);
+        tsumigeTouch = new TsumigeTouch();
+        tsumigeTouch.setPanZoomEnabled(tsumigePrefs.getBoolean("tsumige_pan_zoom", true));
+        tsumigeTouch.setTouchSlop(ViewConfiguration.get(this).getScaledTouchSlop());
+        tsumigeTouchHandler = new Handler(Looper.getMainLooper());
+
         // Enter landscape unless we're on a square screen
         setPreferredOrientationForCurrentDisplay();
 
@@ -237,6 +265,11 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         streamView.setOnGenericMotionListener(this);
         streamView.setOnKeyListener(this);
         streamView.setInputCallbacks(this);
+        // Pinch zoom scales this view around its top-left corner, so finger
+        // touches arrive already mapped back onto the stream picture.
+        streamView.setPivotX(0);
+        streamView.setPivotY(0);
+        streamView.setOnTouchListener(this);
 
         // Listen for touch events on the background touch view to enable trackpad mode
         // to work on areas outside of the StreamView itself. We use a separate View
@@ -491,14 +524,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
         // Initialize touch contexts
         for (int i = 0; i < touchContextMap.length; i++) {
-            if (!prefConfig.touchscreenTrackpad) {
-                touchContextMap[i] = new AbsoluteTouchContext(conn, i, streamView);
-            }
-            else {
-                touchContextMap[i] = new RelativeTouchContext(conn, i,
-                        REFERENCE_HORIZ_RES, REFERENCE_VERT_RES,
-                        streamView, prefConfig);
-            }
+            touchContextMap[i] = tsumigeTouchContext(conn, i);
         }
 
         if (prefConfig.onscreenController) {
@@ -1110,6 +1136,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             highPerfWifiLock.release();
         }
 
+        if (tsumigeTouchHandler != null) {
+            tsumigeTouchHandler.removeCallbacks(tsumigeTouchPump);
+        }
+
         if (connectedToUsbDriverService) {
             // Unbind from the discovery service
             unbindService(usbDriverServiceConnection);
@@ -1137,6 +1167,11 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     @Override
     protected void onStop() {
         super.onStop();
+
+        // Leaving never leaves a button pressed on the PC.
+        if (tsumigeTouch != null) {
+            applyTsumigeActions(tsumigeTouch.releaseAll());
+        }
 
         if (virtualController != null) {
             virtualController.hide();
@@ -1513,6 +1548,149 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         }
         else {
             return null;
+        }
+    }
+
+    private TouchContext tsumigeTouchContext(NvConnection connection, int actionIndex) {
+        // Our own gesture class owns finger touches unless the touchpad is on.
+        return new RelativeTouchContext(connection, actionIndex,
+                REFERENCE_HORIZ_RES, REFERENCE_VERT_RES,
+                streamView, prefConfig);
+    }
+
+    boolean isTsumigeTouchpadOn() {
+        return tsumigeTouchpadOn;
+    }
+
+    boolean isTsumigePanZoomOn() {
+        return tsumigeTouch != null && tsumigeTouch.isPanZoomEnabled();
+    }
+
+    void setTsumigeTouchpad(boolean on) {
+        if (tsumigeTouch != null) {
+            applyTsumigeActions(tsumigeTouch.cancel());
+        }
+        tsumigeTouchpadOn = on;
+        PreferenceManager.getDefaultSharedPreferences(this)
+                .edit().putBoolean("tsumige_touchpad", on).apply();
+        if (on && tsumigeTouch != null) {
+            applyTsumigeActions(tsumigeTouch.resetView());
+        }
+        for (int i = 0; i < touchContextMap.length; i++) {
+            touchContextMap[i] = tsumigeTouchContext(conn, i);
+        }
+    }
+
+    void setTsumigePanZoom(boolean on) {
+        PreferenceManager.getDefaultSharedPreferences(this)
+                .edit().putBoolean("tsumige_pan_zoom", on).apply();
+        if (tsumigeTouch != null) {
+            applyTsumigeActions(tsumigeTouch.setPanZoomEnabled(on));
+        }
+    }
+
+    private boolean handleTsumigeTouch(View view, MotionEvent event) {
+        // Three fingers still bring up the keyboard.
+        if (event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN
+                && event.getPointerCount() == 3) {
+            applyTsumigeActions(tsumigeTouch.cancel());
+            toggleKeyboard();
+            return true;
+        }
+        if (streamView == null || streamView.getWidth() <= 0 || streamView.getHeight() <= 0) {
+            return true;
+        }
+        tsumigeTouch.setViewSize(streamView.getWidth(), streamView.getHeight());
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+            case MotionEvent.ACTION_POINTER_DOWN: {
+                int i = event.getActionIndex();
+                applyTsumigeActions(tsumigeTouch.down(event.getPointerId(i),
+                        tsumigeScreenX(view, event, i), tsumigeScreenY(view, event, i),
+                        event.getEventTime()));
+                break;
+            }
+            case MotionEvent.ACTION_MOVE:
+                for (int i = 0; i < event.getPointerCount(); i++) {
+                    applyTsumigeActions(tsumigeTouch.move(event.getPointerId(i),
+                            tsumigeScreenX(view, event, i), tsumigeScreenY(view, event, i),
+                            event.getEventTime()));
+                }
+                break;
+            case MotionEvent.ACTION_POINTER_UP:
+            case MotionEvent.ACTION_UP: {
+                int i = event.getActionIndex();
+                applyTsumigeActions(tsumigeTouch.up(event.getPointerId(i),
+                        tsumigeScreenX(view, event, i), tsumigeScreenY(view, event, i),
+                        event.getEventTime()));
+                break;
+            }
+            case MotionEvent.ACTION_CANCEL:
+                applyTsumigeActions(tsumigeTouch.cancel());
+                break;
+            default:
+                return false;
+        }
+        pumpTsumigeTouch();
+        return true;
+    }
+
+    private float tsumigeScreenX(View view, MotionEvent event, int pointerIndex) {
+        if (view == streamView) {
+            return event.getX(pointerIndex) * tsumigeScale + tsumigeTx;
+        }
+        return event.getX(pointerIndex) - streamView.getX();
+    }
+
+    private float tsumigeScreenY(View view, MotionEvent event, int pointerIndex) {
+        if (view == streamView) {
+            return event.getY(pointerIndex) * tsumigeScale + tsumigeTy;
+        }
+        return event.getY(pointerIndex) - streamView.getY();
+    }
+
+    private void applyTsumigeActions(java.util.List<TsumigeTouch.Action> actions) {
+        if (conn == null) {
+            return;
+        }
+        for (TsumigeTouch.Action action : actions) {
+            if (action instanceof TsumigeTouch.Move) {
+                TsumigeTouch.Move move = (TsumigeTouch.Move) action;
+                conn.sendMousePosition((short) move.x, (short) move.y,
+                        (short) streamView.getWidth(), (short) streamView.getHeight());
+            } else if (action instanceof TsumigeTouch.Button) {
+                TsumigeTouch.Button button = (TsumigeTouch.Button) action;
+                byte index = button.button == TsumigeTouch.BUTTON_RIGHT
+                        ? MouseButtonPacket.BUTTON_RIGHT : MouseButtonPacket.BUTTON_LEFT;
+                if (button.down) {
+                    conn.sendMouseButtonDown(index);
+                } else {
+                    conn.sendMouseButtonUp(index);
+                }
+            } else if (action instanceof TsumigeTouch.Scroll) {
+                conn.sendMouseHighResScroll((short) ((TsumigeTouch.Scroll) action).amount);
+            } else if (action instanceof TsumigeTouch.Transform) {
+                TsumigeTouch.Transform transform = (TsumigeTouch.Transform) action;
+                tsumigeScale = transform.scale;
+                tsumigeTx = transform.tx;
+                tsumigeTy = transform.ty;
+                streamView.setScaleX(transform.scale);
+                streamView.setScaleY(transform.scale);
+                streamView.setTranslationX(transform.tx);
+                streamView.setTranslationY(transform.ty);
+            }
+        }
+    }
+
+    private void pumpTsumigeTouch() {
+        if (tsumigeTouchHandler == null || tsumigeTouch == null) {
+            return;
+        }
+        tsumigeTouchHandler.removeCallbacks(tsumigeTouchPump);
+        long next = tsumigeTouch.nextDeadline();
+        if (next >= 0) {
+            tsumigeTouchHandler.postDelayed(tsumigeTouchPump,
+                    Math.max(0, next - SystemClock.uptimeMillis()));
         }
     }
 
@@ -2012,6 +2190,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             // This case is for fingers
             else
             {
+                if (!tsumigeTouchpadOn) {
+                    return handleTsumigeTouch(view, event);
+                }
                 if (virtualController != null &&
                         (virtualController.getControllerMode() == VirtualController.ControllerMode.MoveButtons ||
                          virtualController.getControllerMode() == VirtualController.ControllerMode.ResizeButtons)) {

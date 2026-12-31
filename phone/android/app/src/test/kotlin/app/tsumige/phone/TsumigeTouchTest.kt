@@ -1,0 +1,215 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+package app.tsumige.phone
+
+import com.limelight.TsumigeTouch
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class TsumigeTouchTest {
+    private fun touches(): TsumigeTouch =
+        TsumigeTouch().apply {
+            setViewSize(800, 450)
+            setTouchSlop(8)
+        }
+
+    private fun downs(actions: List<TsumigeTouch.Action>): List<TsumigeTouch.Button> =
+        actions.filterIsInstance<TsumigeTouch.Button>().filter { it.down }
+
+    private fun ups(actions: List<TsumigeTouch.Action>): List<TsumigeTouch.Button> =
+        actions.filterIsInstance<TsumigeTouch.Button>().filter { !it.down }
+
+    @Test
+    fun tapSendsNudgeThenClickAndUpFollowsOnTimer() {
+        val t = touches()
+        assertTrue(t.down(1, 100f, 100f, 1000).isEmpty())
+        val lifted = t.up(1, 102f, 101f, 1050)
+        val moves = lifted.filterIsInstance<TsumigeTouch.Move>()
+        assertEquals(listOf(101, 100), listOf(moves[0].x, moves[0].y))
+        assertEquals(listOf(100, 100), listOf(moves[1].x, moves[1].y))
+        assertEquals(listOf(TsumigeTouch.BUTTON_LEFT), downs(lifted).map { it.button })
+        assertTrue(ups(lifted).isEmpty())
+        assertEquals(1150, t.nextDeadline())
+        val later = t.advanceTime(1150)
+        assertEquals(listOf(TsumigeTouch.BUTTON_LEFT), ups(later).map { it.button })
+        assertEquals(-1, t.nextDeadline())
+    }
+
+    @Test
+    fun heldTapSendsRightClick() {
+        val t = touches()
+        t.down(1, 200f, 150f, 1000)
+        // The 100 ms tap timer holds left first, then the 650 ms hold
+        // switches to right, exactly like Moonlight's absolute touch.
+        val fired = t.advanceTime(1650)
+        val moves = fired.filterIsInstance<TsumigeTouch.Move>()
+        assertEquals(listOf(201, 150), listOf(moves[0].x, moves[0].y))
+        assertEquals(listOf(200, 150), listOf(moves[1].x, moves[1].y))
+        assertEquals(
+            listOf(TsumigeTouch.BUTTON_LEFT, TsumigeTouch.BUTTON_RIGHT),
+            downs(fired).map { it.button },
+        )
+        assertEquals(listOf(TsumigeTouch.BUTTON_LEFT), ups(fired).map { it.button })
+        val lifted = t.up(1, 200f, 150f, 1700)
+        assertEquals(listOf(TsumigeTouch.BUTTON_RIGHT), ups(lifted).map { it.button })
+    }
+
+    @Test
+    fun moveCancelsLongPress() {
+        val t = touches()
+        t.down(1, 100f, 100f, 1000)
+        t.move(1, 200f, 100f, 1100)
+        assertTrue(t.advanceTime(2000).none { it is TsumigeTouch.Button && it.down })
+    }
+
+    @Test
+    fun dragAt1xHoldsButtonAndMoves() {
+        val t = touches()
+        t.down(1, 100f, 100f, 1000)
+        val drag = t.move(1, 140f, 110f, 1050)
+        assertEquals(1, downs(drag).size)
+        assertEquals(TsumigeTouch.BUTTON_LEFT, downs(drag)[0].button)
+        assertTrue(drag.filterIsInstance<TsumigeTouch.Move>().isNotEmpty())
+        assertTrue(ups(drag).isEmpty())
+        val lifted = t.up(1, 140f, 110f, 1100)
+        assertEquals(listOf(TsumigeTouch.BUTTON_LEFT), ups(lifted).map { it.button })
+    }
+
+    @Test
+    fun pinchZoomsAroundMidpointAndClamps() {
+        val t = touches()
+        t.down(1, 300f, 200f, 1000)
+        assertTrue(t.down(2, 500f, 200f, 1010).isEmpty())
+        val zoomed = t.move(2, 560f, 200f, 1020)
+        val first = zoomed.filterIsInstance<TsumigeTouch.Transform>().last()
+        assertEquals(1.3f, first.scale, 0.001f)
+        assertEquals(-129f, first.tx, 1f)
+        assertEquals(-60f, first.ty, 1f)
+        val wide = t.move(2, 1500f, 200f, 1030)
+        assertEquals(4.0f, wide.filterIsInstance<TsumigeTouch.Transform>().last().scale, 0.001f)
+        val back = t.move(2, 500f, 205f, 1040)
+        val snapped = back.filterIsInstance<TsumigeTouch.Transform>().last()
+        assertEquals(1.0f, snapped.scale, 0.001f)
+        assertEquals(0f, snapped.tx, 0.001f)
+        assertEquals(0f, snapped.ty, 0.001f)
+    }
+
+    @Test
+    fun panLeavesNoGapAtEdges() {
+        val t = touches()
+        t.down(1, 350f, 200f, 1000)
+        t.down(2, 450f, 200f, 1010)
+        val zoomed = t.move(2, 550f, 200f, 1020)
+        val zoom = zoomed.filterIsInstance<TsumigeTouch.Transform>().last()
+        assertEquals(2.0f, zoom.scale, 0.001f)
+        assertEquals(-450f, zoom.tx, 1f)
+        assertEquals(-200f, zoom.ty, 1f)
+        val panned = t.move(2, 2000f, 2000f, 1030)
+        val end = panned.filterIsInstance<TsumigeTouch.Transform>().last()
+        assertTrue(end.tx >= 800 - end.scale * 800 - 0.01f)
+        assertTrue(end.ty >= 450 - end.scale * 450 - 0.01f)
+        assertTrue(end.tx <= 0f)
+        assertTrue(end.ty <= 0f)
+        t.up(1, 350f, 200f, 1040)
+        t.up(2, 2000f, 2000f, 1050)
+    }
+
+    private fun zoomToTwo(t: TsumigeTouch) {
+        t.down(1, 350f, 200f, 1000)
+        t.down(2, 450f, 200f, 1010)
+        t.move(2, 550f, 200f, 1020)
+        t.up(1, 350f, 200f, 1030)
+        t.up(2, 550f, 200f, 1040)
+    }
+
+    @Test
+    fun pinchLiftsSendNoClick() {
+        val t = touches()
+        t.down(1, 300f, 200f, 1000)
+        t.down(2, 500f, 200f, 1010)
+        val mid = t.move(2, 560f, 200f, 1020)
+        assertTrue(downs(mid).isEmpty())
+        assertTrue(t.up(1, 300f, 200f, 1030).none { it is TsumigeTouch.Button })
+        assertTrue(t.up(2, 560f, 200f, 1040).none { it is TsumigeTouch.Button })
+    }
+
+    @Test
+    fun tapWhileZoomedClicksOnceOnlyOnLifting() {
+        val t = touches()
+        zoomToTwo(t)
+        assertTrue(t.down(3, 100f, 100f, 2000).isEmpty())
+        assertTrue(t.advanceTime(2100).isEmpty())
+        val lifted = t.up(3, 101f, 100f, 2150)
+        assertEquals(1, downs(lifted).size)
+        assertEquals(1, ups(lifted).size)
+        val moves = lifted.filterIsInstance<TsumigeTouch.Move>()
+        assertTrue(moves.size >= 2)
+        assertEquals(TsumigeTouch.BUTTON_LEFT, downs(lifted)[0].button)
+    }
+
+    @Test
+    fun dragWhileZoomedSendsNoClick() {
+        val t = touches()
+        zoomToTwo(t)
+        val seen = mutableListOf<TsumigeTouch.Action>()
+        seen += t.down(3, 400f, 225f, 2000)
+        seen += t.move(3, 500f, 225f, 2050)
+        seen += t.move(3, 600f, 225f, 2100)
+        seen += t.up(3, 600f, 225f, 2150)
+        assertTrue(seen.none { it is TsumigeTouch.Button })
+        assertTrue(seen.any { it is TsumigeTouch.Transform })
+    }
+
+    @Test
+    fun secondFingerReleasesButton() {
+        val t = touches()
+        t.down(1, 100f, 100f, 1000)
+        t.advanceTime(1100)
+        val second = t.down(2, 300f, 300f, 1120)
+        assertEquals(listOf(TsumigeTouch.BUTTON_LEFT), ups(second).map { it.button })
+    }
+
+    @Test
+    fun twoFingerVerticalDragScrollsAt1x() {
+        val t = touches()
+        t.down(1, 400f, 200f, 1000)
+        t.down(2, 400f, 300f, 1010)
+        // Both fingers drift down together: the distance barely changes
+        // while the midpoint travels, so the gesture becomes a scroll.
+        assertTrue(t.move(1, 400f, 206f, 1020).isEmpty())
+        assertTrue(t.move(2, 400f, 308f, 1030).isEmpty())
+        assertTrue(t.move(1, 400f, 212f, 1040).isEmpty())
+        val scrolled = t.move(2, 400f, 328f, 1050)
+        val scrolls = scrolled.filterIsInstance<TsumigeTouch.Scroll>()
+        assertEquals(1, scrolls.size)
+        assertEquals(60, scrolls[0].amount)
+        assertTrue(t.move(1, 400f, 232f, 1060).none { it is TsumigeTouch.Scroll })
+    }
+
+    @Test
+    fun disablingPanZoomReturnsTo1xAndLocksZoom() {
+        val t = touches()
+        zoomToTwo(t)
+        val reset = t.setPanZoomEnabled(false)
+        assertEquals(1, reset.filterIsInstance<TsumigeTouch.Transform>().size)
+        assertEquals(1.0f, reset.filterIsInstance<TsumigeTouch.Transform>()[0].scale)
+        t.down(5, 300f, 200f, 3000)
+        t.down(6, 500f, 200f, 3010)
+        assertTrue(t.move(6, 600f, 200f, 3020).none { it is TsumigeTouch.Transform })
+        val back = t.setPanZoomEnabled(true)
+        assertTrue(back.isEmpty())
+    }
+
+    @Test
+    fun nudgeStaysInsideView() {
+        val t = touches()
+        t.down(1, 800f, 10f, 1000)
+        val lifted = t.up(1, 800f, 10f, 1050)
+        val moves = lifted.filterIsInstance<TsumigeTouch.Move>()
+        assertEquals(799, moves[0].x)
+        assertEquals(800, moves[1].x)
+    }
+}
