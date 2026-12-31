@@ -28,7 +28,6 @@ class _FakeHost implements PhoneHost {
   Object? failStart;
   int installCalls = 0;
   int startCalls = 0;
-  Duration? lastReadyTimeout;
   List<PhoneDevice> devices = [];
 
   @override
@@ -50,12 +49,8 @@ class _FakeHost implements PhoneHost {
   void cancelInstall() {}
 
   @override
-  Future<void> start(
-    String screenScript, {
-    Duration readyTimeout = PhoneHost.defaultReadyTimeout,
-  }) async {
+  Future<void> start(String screenScript) async {
     startCalls++;
-    lastReadyTimeout = readyTimeout;
     final gate = gateStart;
     if (gate != null) await gate.future;
     final failure = failStart;
@@ -232,32 +227,6 @@ void main() {
     expect(find.byKey(const Key('remote-play-note')), findsOneWidget);
     final switched = tester.widget<Switch>(find.byKey(const Key('remote-play-switch')));
     expect(switched.value, isFalse);
-  });
-
-  testWidgets('starting shows the KDE sentence only before the first start', (
-    tester,
-  ) async {
-    final host = _FakeHost();
-    final link = _FakeLink();
-    link.makeCode = (_) => _code('K7QX 3MPD');
-    addTearDown(link.dispose);
-    final container = await _pumpSection(tester, host: host, link: link);
-
-    host.gateStart = Completer<void>();
-    await tester.tap(find.byKey(const Key('remote-play-switch')));
-    await _pumpUntil(tester, find.byKey(const Key('remote-play-starting')));
-
-    expect(find.byKey(const Key('remote-play-kde')), findsOneWidget);
-    host.gateStart!.complete();
-    await _pumpUntil(tester, find.byKey(const Key('remote-play-qr')));
-
-    await container.read(remotePlayControllerProvider.notifier).disable();
-    await _settle(tester);
-    host.gateStart = Completer<void>();
-    await tester.tap(find.byKey(const Key('remote-play-switch')));
-    await _pumpUntil(tester, find.byKey(const Key('remote-play-starting')));
-
-    expect(find.byKey(const Key('remote-play-kde')), findsNothing);
   });
 
   testWidgets('on shows the code, expiry and QR', (tester) async {

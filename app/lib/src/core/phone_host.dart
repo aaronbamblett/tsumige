@@ -266,14 +266,9 @@ class PhoneHost {
 
   static const defaultReadyTimeout = Duration(seconds: 20);
 
-  Future<void> start(
-    String screenScript, {
-    Duration readyTimeout = defaultReadyTimeout,
-  }) {
+  Future<void> start(String screenScript) {
     final stops = _stops;
-    return _enqueue(
-      () => _start(screenScript, readyTimeout: readyTimeout, stops: stops),
-    );
+    return _enqueue(() => _start(screenScript, stops: stops));
   }
 
   Future<String?> lookupAddress() => _addressLookup();
@@ -566,7 +561,6 @@ class PhoneHost {
 
   Future<void> _start(
     String screenScript, {
-    required Duration readyTimeout,
     required int stops,
   }) async {
     if (!isSupported) {
@@ -591,14 +585,10 @@ class PhoneHost {
     await _writeWrappers();
     await _writeAppsFile();
     await _ensureLogin();
-    await _launch(address, readyTimeout: readyTimeout, stops: stops);
+    await _launch(address, stops: stops);
   }
 
-  Future<void> _launch(
-    String address, {
-    required Duration readyTimeout,
-    required int stops,
-  }) async {
+  Future<void> _launch(String address, {required int stops}) async {
     _throwIfStopped(stops);
     final launching = _launching = _runHost('systemd-run', [
       '--user',
@@ -619,7 +609,7 @@ class PhoneHost {
       throw const PhoneHostException('Could not start Sunshine.');
     }
     final uri = Uri.parse('http://$address:$phonePort/serverinfo');
-    final deadline = DateTime.now().add(readyTimeout);
+    final deadline = DateTime.now().add(defaultReadyTimeout);
     while (DateTime.now().isBefore(deadline)) {
       _throwIfStopped(stops);
       try {
@@ -653,7 +643,7 @@ class PhoneHost {
       'upnp = disabled',
       'system_tray = disabled',
       'sunshine_name = ${_localHostname()} (Tsumige)',
-      'capture = portal',
+      'capture = kwin',
       'output_name = Virtual-tsumige',
     ];
     await _settingsDir.create(recursive: true);
@@ -833,11 +823,7 @@ class PhoneHost {
           );
         }
         await _writeSettings(address);
-        await _launch(
-          address,
-          readyTimeout: defaultReadyTimeout,
-          stops: stops,
-        );
+        await _launch(address, stops: stops);
       } catch (_) {
         if (editError != null) {
           Error.throwWithStackTrace(editError, editStack!);

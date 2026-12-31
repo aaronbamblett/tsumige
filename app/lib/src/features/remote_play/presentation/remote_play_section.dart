@@ -129,7 +129,6 @@ class _RemotePlaySectionState extends ConsumerState<RemotePlaySection> {
   Widget build(BuildContext context) {
     final state = ref.watch(remotePlayControllerProvider);
     final enabled = ref.watch(remotePlayEnabledProvider);
-    final everStarted = ref.watch(remotePlayEverStartedProvider);
     ref.listen<RemotePlayState>(remotePlayControllerProvider, (_, next) {
       if (next.phase == RemotePlayPhase.on) _requestCode();
       if (next.phase != RemotePlayPhase.on && _code != null) {
@@ -157,23 +156,18 @@ class _RemotePlaySectionState extends ConsumerState<RemotePlaySection> {
             },
           ),
         ),
-        ..._body(context, state, everStarted: everStarted),
+        ..._body(context, state),
       ],
     );
   }
 
-  List<Widget> _body(
-    BuildContext context,
-    RemotePlayState state, {
-    required bool everStarted,
-  }) {
+  List<Widget> _body(BuildContext context, RemotePlayState state) {
     switch (state.phase) {
       case RemotePlayPhase.off:
         return const [
           Text(
             'Remote Play uses Sunshine, a separate free program. '
-            'Tsumige downloads its own copy (48 MB). KDE then asks once '
-            'for permission to share the screen.',
+            'Tsumige downloads its own copy (48 MB).',
             key: Key('remote-play-note'),
           ),
         ];
@@ -232,14 +226,6 @@ class _RemotePlaySectionState extends ConsumerState<RemotePlaySection> {
               ),
             ],
           ),
-          if (!everStarted) ...[
-            const SizedBox(height: 12),
-            const Text(
-              'KDE is asking for permission to share the screen. '
-              'Choose the screen named tsumige.',
-              key: Key('remote-play-kde'),
-            ),
-          ],
         ];
       case RemotePlayPhase.on:
         return [

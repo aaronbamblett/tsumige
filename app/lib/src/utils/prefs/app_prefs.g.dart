@@ -1132,65 +1132,6 @@ abstract class _$RemotePlayEnabled extends $Notifier<bool> {
   }
 }
 
-/// Whether Remote Play has started at least once, so KDE's question is behind.
-
-@ProviderFor(RemotePlayEverStarted)
-final remotePlayEverStartedProvider = RemotePlayEverStartedProvider._();
-
-/// Whether Remote Play has started at least once, so KDE's question is behind.
-final class RemotePlayEverStartedProvider
-    extends $NotifierProvider<RemotePlayEverStarted, bool> {
-  /// Whether Remote Play has started at least once, so KDE's question is behind.
-  RemotePlayEverStartedProvider._()
-    : super(
-        from: null,
-        argument: null,
-        retry: null,
-        name: r'remotePlayEverStartedProvider',
-        isAutoDispose: true,
-        dependencies: null,
-        $allTransitiveDependencies: null,
-      );
-
-  @override
-  String debugGetCreateSourceHash() => _$remotePlayEverStartedHash();
-
-  @$internal
-  @override
-  RemotePlayEverStarted create() => RemotePlayEverStarted();
-
-  /// {@macro riverpod.override_with_value}
-  Override overrideWithValue(bool value) {
-    return $ProviderOverride(
-      origin: this,
-      providerOverride: $SyncValueProvider<bool>(value),
-    );
-  }
-}
-
-String _$remotePlayEverStartedHash() =>
-    r'5255334f5359a14bfe933a17dc3305aa0330c393';
-
-/// Whether Remote Play has started at least once, so KDE's question is behind.
-
-abstract class _$RemotePlayEverStarted extends $Notifier<bool> {
-  bool build();
-  @$mustCallSuper
-  @override
-  WhenComplete runBuild() {
-    final ref = this.ref as $Ref<bool, bool>;
-    final element =
-        ref.element
-            as $ClassProviderElement<
-              AnyNotifier<bool, bool>,
-              bool,
-              Object?,
-              Object?
-            >;
-    return element.handleCreate(ref, build);
-  }
-}
-
 /// Version string the user chose to skip from launch update prompts.
 
 @ProviderFor(DismissedUpdateVersion)

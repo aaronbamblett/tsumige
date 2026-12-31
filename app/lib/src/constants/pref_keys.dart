@@ -68,8 +68,7 @@ enum PrefKey {
   steamGridDbKey('artSources.steamGridDbKey', ''),
   checkForUpdatesOnLaunch('updates.checkOnLaunch', true),
   dismissedUpdateVersion('updates.dismissedVersion', null),
-  remotePlayEnabled('remotePlay.enabled', false),
-  remotePlayEverStarted('remotePlay.everStarted', false);
+  remotePlayEnabled('remotePlay.enabled', false);
 
   const PrefKey(this.key, this.defaultValue);
 

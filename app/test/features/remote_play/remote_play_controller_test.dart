@@ -35,7 +35,6 @@ class _FakeHost implements PhoneHost {
   Completer<void>? _waitingStart;
   int installCalls = 0;
   int startCalls = 0;
-  Duration? lastReadyTimeout;
   String? lastScript;
   List<PhoneDevice> devices = [];
   bool hangStopSoon = false;
@@ -66,14 +65,10 @@ class _FakeHost implements PhoneHost {
   }
 
   @override
-  Future<void> start(
-    String screenScript, {
-    Duration readyTimeout = PhoneHost.defaultReadyTimeout,
-  }) async {
+  Future<void> start(String screenScript) async {
     events.add('host-start');
     startCalls++;
     lastScript = screenScript;
-    lastReadyTimeout = readyTimeout;
     onStart?.call();
     if (address == null) {
       throw const PhoneHostException('This PC is not connected to a network.');
@@ -245,7 +240,6 @@ void main() {
     expect(host.lastScript, '#!/bin/sh');
     expect(link.boundAddress, '192.168.1.20');
     expect(container.read(remotePlayEnabledProvider), isTrue);
-    expect(container.read(remotePlayEverStartedProvider), isTrue);
   });
 
   test('switch on skips the download when Sunshine is installed', () async {
@@ -263,20 +257,6 @@ void main() {
     expect(host.installCalls, 0);
     expect(host.startCalls, 1);
     expect(link.boundAddress, '192.168.1.20');
-  });
-
-  test('first start waits two minutes, later starts do not', () async {
-    final events = <String>[];
-    final host = _FakeHost(events);
-    final link = _FakeLink(events);
-    final container = await _container(host: host, link: link);
-    final controller = _controller(container);
-
-    await controller.enable();
-    expect(host.lastReadyTimeout, const Duration(minutes: 2));
-    await controller.disable();
-    await controller.enable();
-    expect(host.lastReadyTimeout, PhoneHost.defaultReadyTimeout);
   });
 
   test('switch off stops the link before Sunshine', () async {
@@ -732,23 +712,6 @@ void main() {
     host.running = false;
     host.failStart = const PhoneHostException('Could not start Sunshine.');
     expect(await attempts(), 3);
-  });
-
-  test('a failed first switch-on waits for Retry', () async {
-    final events = <String>[];
-    final host = _FakeHost(events);
-    final link = _FakeLink(events);
-    final container = await _container(host: host, link: link);
-    final controller = _controller(container);
-    RemotePlayState state() => container.read(remotePlayControllerProvider);
-
-    host.failStart = const PhoneHostException('Could not start Sunshine.');
-    await controller.enable();
-    host.failStart = null;
-    await controller.recheckAddress();
-
-    expect(state().phase, RemotePlayPhase.failed);
-    expect(host.startCalls, 1);
   });
 
   test('Sunshine that died is started again, also during a phone game', () async {

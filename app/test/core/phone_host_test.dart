@@ -357,7 +357,7 @@ void main() {
         'upnp = disabled\n'
         'system_tray = disabled\n'
         'sunshine_name = testpc (Tsumige)\n'
-        'capture = portal\n'
+        'capture = kwin\n'
         'output_name = Virtual-tsumige\n',
       );
       final apps =
@@ -447,7 +447,7 @@ void main() {
         }),
       );
       final starting = expectLater(
-        host.start(_screenScript, readyTimeout: const Duration(minutes: 2)),
+        host.start(_screenScript),
         throwsA(isA<PhoneHostException>()),
       );
       await asked.future;

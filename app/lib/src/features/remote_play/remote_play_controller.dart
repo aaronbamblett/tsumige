@@ -155,10 +155,6 @@ class RemotePlayController extends Notifier<RemotePlayState> {
   /// Runs every minute and when the window gets the focus.
   Future<void> recheckAddress() async {
     if (_session == null || _work != null) return;
-    if (state.phase == RemotePlayPhase.failed &&
-        !ref.read(remotePlayEverStartedProvider)) {
-      return;
-    }
     await _run(_check);
     _failedChecks = state.phase == RemotePlayPhase.failed
         ? _failedChecks + 1
@@ -269,18 +265,12 @@ class RemotePlayController extends Notifier<RemotePlayState> {
     }
     final script = await ref.read(phoneScriptLoaderProvider)();
     if (!current()) return;
-    await _host.start(
-      script,
-      readyTimeout: ref.read(remotePlayEverStartedProvider)
-          ? PhoneHost.defaultReadyTimeout
-          : const Duration(minutes: 2),
-    );
+    await _host.start(script);
     if (!current()) return;
     await _link.start(address);
     if (!current()) return _link.stop();
     _address = address;
     state = RemotePlayState(phase: RemotePlayPhase.on, phones: state.phones);
-    ref.read(remotePlayEverStartedProvider.notifier).set(true);
     unawaited(refreshPhones());
   }
 
