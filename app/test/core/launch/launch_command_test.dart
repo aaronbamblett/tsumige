@@ -444,7 +444,11 @@ void main() {
   });
 
   group('phone play', () {
-    const phone = PhoneScreen(width: 2856, height: 1280, runTag: 'phone-1');
+    const phone = PhoneScreen(
+      width: 2856,
+      height: 1280,
+      scriptPath: '/phone/phone-screen.sh',
+    );
 
     LaunchCommand buildPhone(Game game,
             {Map<String, String> hostEnv = const {},
@@ -501,7 +505,7 @@ void main() {
       );
     });
 
-    test('native is wrapped in gamescope', () {
+    test('native runs through the script', () {
       final game = gameWith(LaunchOverrides(
         mode: LaunchMode.native,
         executable: '/games/suba/start.sh',
@@ -511,24 +515,22 @@ void main() {
       expect(
         buildPhone(game),
         const LaunchCommand(
-          executable: 'gamescope',
+          executable: '/phone/phone-screen.sh',
           args: [
-            '-W',
+            'run',
             '2856',
-            '-H',
             '1280',
-            '-f',
             '--',
             '/games/suba/start.sh',
             '--fullscreen',
           ],
-          env: {'EXTRA': 'yes', 'TSUMIGE_RUN': 'phone-1'},
+          env: {'EXTRA': 'yes'},
           workingDirectory: '/games/suba',
         ),
       );
     });
 
-    test('wine is wrapped in gamescope', () {
+    test('wine runs through the script', () {
       final game = gameWith(LaunchOverrides(
         mode: LaunchMode.wine,
         executable: '/games/suba/game.exe',
@@ -538,13 +540,11 @@ void main() {
       expect(
         buildPhone(game),
         const LaunchCommand(
-          executable: 'gamescope',
+          executable: '/phone/phone-screen.sh',
           args: [
-            '-W',
+            'run',
             '2856',
-            '-H',
             '1280',
-            '-f',
             '--',
             '/opt/wine-ge/bin/wine',
             '/games/suba/game.exe',
@@ -555,14 +555,13 @@ void main() {
             'WINEPREFIX': '/defaults/prefix',
             'LANG': 'ja_JP.UTF-8',
             'LC_ALL': 'ja_JP.UTF-8',
-            'TSUMIGE_RUN': 'phone-1',
           },
           workingDirectory: '/games/suba',
         ),
       );
     });
 
-    test('proton outside flatpak is wrapped in gamescope', () {
+    test('proton outside flatpak runs through the script', () {
       final game = gameWith(LaunchOverrides(
         mode: LaunchMode.proton,
         executable: '/games/suba/game.exe',
@@ -571,13 +570,11 @@ void main() {
       expect(
         buildPhone(game),
         const LaunchCommand(
-          executable: 'gamescope',
+          executable: '/phone/phone-screen.sh',
           args: [
-            '-W',
+            'run',
             '2856',
-            '-H',
             '1280',
-            '-f',
             '--',
             '/usr/bin/umu-run',
             '/games/suba/game.exe',
@@ -589,14 +586,13 @@ void main() {
             'PROTONPATH': '/defaults/proton',
             'LANG': 'ja_JP.UTF-8',
             'LC_ALL': 'ja_JP.UTF-8',
-            'TSUMIGE_RUN': 'phone-1',
           },
           workingDirectory: '/games/suba',
         ),
       );
     });
 
-    test('proton inside flatpak wraps gamescope with the tag in the env', () {
+    test('proton inside flatpak runs through the script on the host', () {
       final game = gameWith(LaunchOverrides(
         executable: '/games/suba/game.exe',
       ));
@@ -616,14 +612,11 @@ void main() {
             '--env=PROTONPATH=/defaults/proton',
             '--env=LANG=ja_JP.UTF-8',
             '--env=LC_ALL=ja_JP.UTF-8',
-            '--env=TSUMIGE_RUN=phone-1',
             '--',
-            'gamescope',
-            '-W',
+            '/phone/phone-screen.sh',
+            'run',
             '2856',
-            '-H',
             '1280',
-            '-f',
             '--',
             'umu-run',
             '/games/suba/game.exe',
@@ -641,15 +634,13 @@ void main() {
         arguments: '--fullscreen "data dir"',
       ));
       final command = buildPhone(game);
-      expect(command.executable, 'gamescope');
+      expect(command.executable, '/phone/phone-screen.sh');
       expect(
         command.args,
         [
-          '-W',
+          'run',
           '2856',
-          '-H',
           '1280',
-          '-f',
           '--',
           '/usr/bin/umu-run',
           '/games/suba/game.exe',
@@ -658,16 +649,6 @@ void main() {
         ],
       );
       expect(command.workingDirectory, '/games/suba');
-    });
-
-    test('the tag wins over the game TSUMIGE_RUN', () {
-      final game = gameWith(LaunchOverrides(
-        mode: LaunchMode.native,
-        executable: '/games/suba/start.sh',
-        environment: 'TSUMIGE_RUN=game-value',
-      ));
-      final command = buildPhone(game);
-      expect(command.env['TSUMIGE_RUN'], 'phone-1');
     });
 
     test('steam refuses phone play', () {

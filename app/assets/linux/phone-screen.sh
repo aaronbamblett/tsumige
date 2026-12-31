@@ -11,7 +11,6 @@ VIRTUAL=Virtual-tsumige
 UNIT=tsumige-screen.service
 STOP_TIMER=tsumige-screen-stop.timer
 STOP_UNIT=tsumige-screen-stop
-PROC=${TSUMIGE_PROC_ROOT:-/proc}
 
 die() {
   printf '%s\n' "$1" >&2
@@ -19,7 +18,7 @@ die() {
 }
 
 usage() {
-  die "Usage: phone-screen.sh check | up W H | down [--now] | place TAG | close TAG | finish TAG" 2
+  die "Usage: phone-screen.sh check | up W H | down [--now] | run W H -- CMD... | finish" 2
 }
 
 tick() {
@@ -44,10 +43,6 @@ state_dir() {
   esac
   mkdir -p "$STATE" || die "Could not create the state folder $STATE."
   chmod 700 "$STATE"
-}
-
-set_stopping() {
-  printf '%s\n' "$1" > "$STATE/stopping"
 }
 
 outputs() {
@@ -82,25 +77,10 @@ valid_dim() {
   [[ $1 =~ ^(0|[1-9][0-9]{0,3})$ ]] && [ "$1" -ge 320 ] && [ "$1" -le 7680 ]
 }
 
-valid_tag() {
-  [[ $1 =~ ^[A-Za-z0-9-]{1,64}$ ]]
-}
-
 fail_up() {
-  set_stopping yes
+  rm -f "$STATE/live"
   systemctl --user stop "$UNIT" >/dev/null 2>&1
   die "$1"
-}
-
-gamescope_pids() {
-  grep -lszxF -- "TSUMIGE_RUN=$1" "$PROC"/[0-9]*/environ 2>/dev/null | while IFS= read -r f; do
-    local pid=${f#"$PROC"/}
-    pid=${pid%%/*}
-    [ "$(cat "$PROC/$pid/comm" 2>/dev/null)" = gamescopereaper ] || continue
-    local ppid
-    ppid=$(awk '/^PPid:/ { print $2 }' "$PROC/$pid/status" 2>/dev/null)
-    [ -n "$ppid" ] && printf '%s\n' "$ppid"
-  done
 }
 
 window_uuids() {
@@ -141,7 +121,7 @@ placed() {
   local pids=$1 origin=$2 uuid info pid x y fs
   local ox=${origin%,*} oy=${origin#*,}
   for uuid in $(window_uuids); do
-    info=$(busctl --user call org.kde.KWin /KWin org.kde.KWin getWindowInfo s "$uuid" 2>/dev/null) || continue
+    info=$(busctl --user call org.kde.KWin /KWin org.kde.kwin getWindowInfo s "$uuid" 2>/dev/null) || continue
     pid=$(printf '%s\n' "$info" | field pid)
     x=$(printf '%s\n' "$info" | field x)
     y=$(printf '%s\n' "$info" | field y)
@@ -150,15 +130,36 @@ placed() {
       *" $pid "*) ;;
       *) continue ;;
     esac
-    [ "$fs" = true ] && num_eq "$x" "$ox" && num_eq "$y" "$oy" && return 0
+    [ "$fs" = true ] && num_eq "$ox" "$x" && num_eq "$oy" "$y" && return 0
   done
+  return 1
+}
+
+pid_gone() {
+  kill -0 "$1" 2>/dev/null || return 0
+  [ "$(awk '{ print $3 }' "/proc/$1/stat" 2>/dev/null)" = Z ]
+}
+
+CLOSE_CODE=0
+
+close_child() {
+  kill -TERM "$1" 2>/dev/null || true
+  if poll 50 0.2 pid_gone "$1"; then
+    wait "$1" 2>/dev/null
+    CLOSE_CODE=$?
+    return 0
+  fi
+  kill -KILL "$1" 2>/dev/null || true
+  poll 50 0.1 pid_gone "$1" || true
+  wait "$1" 2>/dev/null
+  CLOSE_CODE=$?
   return 1
 }
 
 cmd_check() {
   [ $# -eq 0 ] || usage
   local t
-  for t in krfb-virtualmonitor gamescope kscreen-doctor busctl systemd-run bwrap; do
+  for t in krfb-virtualmonitor gamescope kscreen-doctor busctl systemd-run bwrap flock; do
     command -v "$t" >/dev/null 2>&1 || die "$t is not on PATH."
   done
   busctl --user list 2>/dev/null | awk '$1 == "org.kde.KWin" { f = 1 } END { exit !f }' ||
@@ -187,16 +188,15 @@ cmd_up() {
     unit_arg=$TSUMIGE_SUNSHINE_UNIT
     extra+=(-p "BindsTo=$TSUMIGE_SUNSHINE_UNIT" -p "After=$TSUMIGE_SUNSHINE_UNIT")
   fi
-  extra+=(-p "ExecStopPost=/bin/sh -c 'grep -qx yes \"\$0/stopping\" || { [ -z \"\$1\" ] || systemctl --user stop --no-block \"\$1\"; /bin/bash \"\$2\" close phone; }' $STATE $unit_arg $SELF")
+  extra+=(-p "ExecStopPost=/bin/sh -c 'if [ -e \"\$0/live\" ]; then rm -f \"\$0/live\"; if [ -n \"\$1\" ]; then systemctl --user stop --no-block \"\$1\"; fi; fi' $STATE $unit_arg")
 
-  set_stopping yes
+  rm -f "$STATE/live"
   systemctl --user stop "$STOP_TIMER" >/dev/null 2>&1
   systemctl --user stop "$UNIT" >/dev/null 2>&1
   saved=$(primary_name)
   [ "$saved" = "$VIRTUAL" ] && saved=
 
   pw=$(head -c 24 /dev/urandom | base64 | tr -d '/+=\n' | head -c 20)
-  set_stopping no
   systemd-run --user --quiet --collect --unit=tsumige-screen ${extra[@]+"${extra[@]}"} \
     -E WAYLAND_DISPLAY="$WL" -E QT_QPA_PLATFORM=wayland \
     bwrap --dev-bind / / --unshare-net --die-with-parent krfb-virtualmonitor \
@@ -208,6 +208,9 @@ cmd_up() {
     kscreen-doctor "output.$saved.priority.1" "output.$VIRTUAL.priority.2" >/dev/null 2>&1
     poll 50 0.1 primary_is "$saved" || fail_up "The real monitor $saved could not be restored as primary."
   fi
+  pw=$(head -c 24 /dev/urandom | base64 | tr -d '/+=\n' | head -c 20)
+  printf '%s\n' "$pw" > "$STATE/live.tmp.$$"
+  mv "$STATE/live.tmp.$$" "$STATE/live"
   exit 0
 }
 
@@ -220,7 +223,7 @@ cmd_down() {
   esac
   [ $# -le 1 ] || usage
   state_dir
-  set_stopping yes
+  rm -f "$STATE/live"
   systemctl --user stop "$STOP_TIMER" >/dev/null 2>&1
   if [ "$now" -eq 1 ]; then
     systemctl --user stop "$UNIT" >/dev/null 2>&1
@@ -232,56 +235,67 @@ cmd_down() {
   exit 0
 }
 
-cmd_place() {
-  [ $# -eq 1 ] || usage
-  valid_tag "$1" || die "The tag must be 1 to 64 letters, digits or hyphens." 2
+cmd_run() {
+  [ $# -ge 3 ] || usage
+  local W=$1 H=$2
+  { valid_dim "$W" && valid_dim "$H"; } || die "Width and height must be whole numbers from 320 to 7680." 2
+  shift 2
+  [ "${1:-}" = "--" ] || usage
+  shift
+  [ $# -ge 1 ] || usage
   state_dir
-  local TAG=$1 origin pids i
+  exec 9>"$STATE/run.lock" || die "Could not open the run lock $STATE/run.lock."
+  flock -n 9 || die "A phone game is already running."
+  local want origin child
+  want=$(cat "$STATE/live" 2>/dev/null || true)
+  [ -n "$want" ] || die "No phone session is live, so nothing was started."
   origin=$(virtual_origin)
   [ -n "$origin" ] || die "The virtual screen $VIRTUAL is not present."
-  for ((i = 0; i < 60; i++)); do
-    pids=$(gamescope_pids "$TAG" | tr '\n' ' ')
-    if [ -n "$pids" ]; then
-      move_windows "$pids"
-      placed "$pids" "$origin" && exit 0
+  gamescope -W "$W" -H "$H" -f -- "$@" 9>&- &
+  child=$!
+  trap 'close_child "$child"; exit 143' TERM
+  trap 'close_child "$child"; exit 130' INT
+  trap 'close_child "$child"; exit 129' HUP
+  local i=0 placed_ok=0 cur
+  while true; do
+    sleep "$(tick 0.2)"
+    i=$((i + 1))
+    if pid_gone "$child"; then
+      wait "$child"
+      exit "$?"
     fi
-    sleep "$(tick 0.5)"
+    cur=$(cat "$STATE/live" 2>/dev/null || true)
+    if [ "$cur" != "$want" ]; then
+      if close_child "$child"; then
+        exit "$CLOSE_CODE"
+      fi
+      exit 1
+    fi
+    if [ "$placed_ok" -eq 0 ] && [ $((i % 3)) -eq 0 ]; then
+      move_windows "$child" >/dev/null 2>&1 || true
+      if placed "$child" "$origin" 2>/dev/null; then
+        placed_ok=1
+      elif [ "$i" -ge 150 ]; then
+        printf '%s\n' "The game window was not confirmed on $VIRTUAL." >&2
+        close_child "$child" >/dev/null 2>&1 || true
+        exit 1
+      fi
+    fi
   done
-  die "The game window for $TAG was not confirmed on $VIRTUAL."
-}
-
-pid_gone() {
-  kill -0 "$1" 2>/dev/null || return 0
-  [ "$(awk '{ print $3 }' "/proc/$1/stat" 2>/dev/null)" = Z ]
-}
-
-cmd_close() {
-  [ $# -eq 1 ] || usage
-  valid_tag "$1" || die "The tag must be 1 to 64 letters, digits or hyphens." 2
-  state_dir
-  local pids pid comm
-  pids=$(gamescope_pids "$1" | tr '\n' ' ')
-  for pid in $pids; do
-    comm=$(cat "/proc/$pid/comm" 2>/dev/null)
-    case $comm in
-      gamescope*) ;;
-      *) continue ;;
-    esac
-    kill -TERM "$pid" 2>/dev/null
-    poll 100 0.1 pid_gone "$pid" || die "gamescope $pid did not exit after SIGTERM."
-  done
-  exit 0
 }
 
 cmd_finish() {
-  [ $# -eq 1 ] || usage
-  valid_tag "$1" || die "The tag must be 1 to 64 letters, digits or hyphens." 2
-  local tag=$1 close_rc=0 down_rc=0
-  ( cmd_close "$tag" ) || close_rc=$?
-  ( cmd_down ) || down_rc=$?
-  [ "$close_rc" -ne 0 ] && exit 1
-  [ "$down_rc" -ne 0 ] && exit "$down_rc"
-  exit 0
+  [ $# -eq 0 ] || usage
+  state_dir
+  rm -f "$STATE/live"
+  exec 9>"$STATE/run.lock" || die "Could not open the run lock $STATE/run.lock."
+  local i=0
+  while ! flock -n 9 2>/dev/null; do
+    [ "$i" -ge 150 ] && die "A phone game is still running, so the screen stays up."
+    sleep "$(tick 0.1)"
+    i=$((i + 1))
+  done
+  cmd_down
 }
 
 cmd=${1:-}
@@ -290,8 +304,7 @@ case $cmd in
   check) cmd_check "$@" ;;
   up) cmd_up "$@" ;;
   down) cmd_down "$@" ;;
-  place) cmd_place "$@" ;;
-  close) cmd_close "$@" ;;
+  run) cmd_run "$@" ;;
   finish) cmd_finish "$@" ;;
   *) usage ;;
 esac

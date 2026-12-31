@@ -145,46 +145,17 @@ class FakePhoneSelection extends PhoneSelection {
 }
 
 class FakePhoneHost extends PhoneScreenHost {
-  FakePhoneHost()
-    : super(
-        dir: core.DataDir('fake'),
-        platform: HostPlatform.fromEnvironment(const {}),
-      );
+  FakePhoneHost() : super(dir: core.DataDir('fake'));
 
   Object? installError;
-  PhoneScreenResult placeResult = const PhoneScreenResult(
-    success: true,
-    stderr: '',
-  );
-  Completer<PhoneScreenResult>? placeGate;
-  PhoneScreenResult closeResult = const PhoneScreenResult(
-    success: true,
-    stderr: '',
-  );
   var installs = 0;
-  var places = 0;
-  var closes = 0;
 
   @override
   Future<String> install(String scriptText) async {
     installs++;
     final error = installError;
     if (error != null) throw error;
-    return '/fake/phone-screen.sh';
-  }
-
-  @override
-  Future<PhoneScreenResult> place() async {
-    places++;
-    final gate = placeGate;
-    if (gate != null) return gate.future;
-    return placeResult;
-  }
-
-  @override
-  Future<PhoneScreenResult> close() async {
-    closes++;
-    return closeResult;
+    return scriptPath;
   }
 }
 
@@ -941,108 +912,10 @@ void main() {
     expect(runner.calls, hasLength(1));
   });
 
-  test(
-    'playOnPhone runs the chosen game at the phone size and places it once',
-    () async {
-      final runner = FakeRunner();
-      final selection = FakePhoneSelection()..next = 'g1';
-      final host = FakePhoneHost();
-      final logs = <String>[];
-      final container = await launchContainer(
-        runner,
-        games: [protonGame('g1', 'Alpha')],
-        selection: selection,
-        phoneHost: host,
-      );
-      final code = await container
-          .read(launchActionsProvider)
-          .playOnPhone(1280, 800, log: logs.add);
-      expect(code, 0);
-      expect(runner.calls.single.game.id, 'g1');
-      expect(
-        runner.calls.single.phoneScreen,
-        const PhoneScreen(width: 1280, height: 800, runTag: phoneRunTag),
-      );
-      expect(host.installs, 1);
-      expect(host.places, 1);
-      expect(host.closes, 0);
-      expect(logs, isEmpty);
-    },
-  );
-
-  test(
-    'playOnPhone closes the game when placing fails while it runs',
-    () async {
-      final runner = FakeRunner()..gate = Completer<void>();
-      final selection = FakePhoneSelection()..next = 'g1';
-      final host = FakePhoneHost()
-        ..placeResult = const PhoneScreenResult(
-          success: false,
-          stderr: 'no screen',
-        );
-      final logs = <String>[];
-      final container = await launchContainer(
-        runner,
-        games: [protonGame('g1', 'Alpha')],
-        selection: selection,
-        phoneHost: host,
-      );
-      final future = container
-          .read(launchActionsProvider)
-          .playOnPhone(1280, 800, log: logs.add);
-      while (host.closes == 0) {
-        await Future<void>.delayed(Duration.zero);
-      }
-      runner.gate!.complete();
-      expect(await future, 1);
-      expect(host.places, 1);
-      expect(host.closes, 1);
-      expect(logs, [
-        'tsumige: could not move Alpha to the phone screen: no screen',
-      ]);
-    },
-  );
-
-  test(
-    'playOnPhone logs a failed close after a failed place and returns 1',
-    () async {
-      final runner = FakeRunner()..gate = Completer<void>();
-      final selection = FakePhoneSelection()..next = 'g1';
-      final host = FakePhoneHost()
-        ..placeResult = const PhoneScreenResult(
-          success: false,
-          stderr: 'no screen',
-        )
-        ..closeResult = const PhoneScreenResult(
-          success: false,
-          stderr: 'stuck',
-        );
-      final logs = <String>[];
-      final container = await launchContainer(
-        runner,
-        games: [protonGame('g1', 'Alpha')],
-        selection: selection,
-        phoneHost: host,
-      );
-      final future = container
-          .read(launchActionsProvider)
-          .playOnPhone(1280, 800, log: logs.add);
-      while (host.closes == 0) {
-        await Future<void>.delayed(Duration.zero);
-      }
-      runner.gate!.complete();
-      expect(await future, 1);
-      expect(logs, [
-        'tsumige: could not move Alpha to the phone screen: no screen',
-        'tsumige: could not close Alpha: stuck',
-      ]);
-    },
-  );
-
-  test('a game that ends before placing finishes keeps its result and is never closed', () async {
+  test('playOnPhone runs the chosen game at the phone size', () async {
     final runner = FakeRunner();
     final selection = FakePhoneSelection()..next = 'g1';
-    final host = FakePhoneHost()..placeGate = Completer<PhoneScreenResult>();
+    final host = FakePhoneHost();
     final logs = <String>[];
     final container = await launchContainer(
       runner,
@@ -1054,13 +927,41 @@ void main() {
         .read(launchActionsProvider)
         .playOnPhone(1280, 800, log: logs.add);
     expect(code, 0);
-    host.placeGate!.complete(
-      const PhoneScreenResult(success: false, stderr: 'late failure'),
+    expect(runner.calls.single.game.id, 'g1');
+    expect(
+      runner.calls.single.phoneScreen,
+      PhoneScreen(
+        width: 1280,
+        height: 800,
+        scriptPath: host.scriptPath,
+      ),
     );
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-    expect(host.places, 1);
-    expect(host.closes, 0);
+    expect(host.installs, 1);
     expect(logs, isEmpty);
+  });
+
+  test('playOnPhone reports failure when the run exits at once', () async {
+    final runner = FakeRunner()
+      ..nextResult = LaunchResult(
+        logFile: File('fake.log'),
+        exitCode: 1,
+        quickFailure: true,
+      );
+    final selection = FakePhoneSelection()..next = 'g1';
+    final host = FakePhoneHost();
+    final logs = <String>[];
+    final container = await launchContainer(
+      runner,
+      games: [protonGame('g1', 'Alpha')],
+      selection: selection,
+      phoneHost: host,
+    );
+    final code = await container
+        .read(launchActionsProvider)
+        .playOnPhone(1280, 800, log: logs.add);
+    expect(code, 1);
+    expect(runner.calls.single.game.id, 'g1');
+    expect(logs, ['tsumige: Alpha exited right away. Log: fake.log']);
   });
 
   test(
@@ -1089,7 +990,6 @@ void main() {
       runner.gate!.complete();
       expect(await first, 0);
       expect(runner.calls, hasLength(1));
-      expect(host.places, 1);
     },
   );
 
@@ -1138,7 +1038,6 @@ void main() {
     expect(await actions.playOnPhone(1280, 800, log: logs.add), 1);
     expect(logs, ['tsumige: Alpha is already running on this PC']);
     expect(host.installs, 0);
-    expect(host.places, 0);
     expect(runner.calls, hasLength(1));
     runner.gate!.complete();
     expect(await desktop, 0);
@@ -1206,7 +1105,6 @@ void main() {
       startsWith('tsumige: could not install the phone screen script:'),
     );
     expect(runner.calls, isEmpty);
-    expect(host.places, 0);
   });
 
   test('a Steam game is refused for the phone and never placed', () async {
@@ -1238,8 +1136,6 @@ void main() {
     expect(logs, [
       "tsumige: could not launch Alpha: Steam games can't be played from your phone yet",
     ]);
-    expect(host.places, 0);
-    expect(host.closes, 0);
   });
 
   test('desktop launches and playById never touch the phone', () async {
@@ -1256,7 +1152,5 @@ void main() {
     expect(runner.calls.single.phoneScreen, isNull);
     expect(selection.takes, 0);
     expect(host.installs, 0);
-    expect(host.places, 0);
-    expect(host.closes, 0);
   });
 }

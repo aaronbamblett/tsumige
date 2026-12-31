@@ -21,7 +21,7 @@ abstract class SessionStore {
   Future<void> save(LoadedLibrary loaded);
 }
 
-Game? _findGame(Library library, String gameId) {
+Game? findGame(Library library, String gameId) {
   for (final game in library.games) {
     if (game.id == gameId) return game;
   }
@@ -48,7 +48,7 @@ Future<void> recordSession(
   void Function(String message)? log,
 }) async {
   var loaded = await store.load();
-  var game = _findGame(loaded.library, gameId);
+  var game = findGame(loaded.library, gameId);
   if (game == null) {
     _report(log, 'tsumige: dropping play session for missing game $gameId');
     return;
@@ -60,7 +60,7 @@ Future<void> recordSession(
     await store.save(loaded);
   } on ChangedOnDisk {
     loaded = await store.load();
-    game = _findGame(loaded.library, gameId);
+    game = findGame(loaded.library, gameId);
     if (game == null) {
       _report(
           log, 'tsumige: dropping play session for missing game $gameId');

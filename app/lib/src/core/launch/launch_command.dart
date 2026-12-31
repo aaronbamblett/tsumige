@@ -37,32 +37,30 @@ class LaunchDefaults {
   });
 }
 
-/// The phone screen a game fills during a phone session. The game runs
-/// inside gamescope at exactly this size so it fills a hidden screen that
-/// gets streamed.
+/// The phone screen size and the supervisor script that runs the game.
 class PhoneScreen {
   const PhoneScreen({
     required this.width,
     required this.height,
-    required this.runTag,
+    required this.scriptPath,
   });
 
   final int width;
   final int height;
-  final String runTag;
+  final String scriptPath;
 
   @override
   bool operator ==(Object other) =>
       other is PhoneScreen &&
       other.width == width &&
       other.height == height &&
-      other.runTag == runTag;
+      other.scriptPath == scriptPath;
 
   @override
-  int get hashCode => Object.hash(width, height, runTag);
+  int get hashCode => Object.hash(width, height, scriptPath);
 
   @override
-  String toString() => 'PhoneScreen(${width}x$height, runTag: $runTag)';
+  String toString() => 'PhoneScreen(${width}x$height, script: $scriptPath)';
 }
 
 class LaunchCommand {
@@ -341,18 +339,16 @@ LaunchCommand buildLaunchCommand(
   }
   if (phoneScreen != null) {
     command = LaunchCommand(
-      executable: 'gamescope',
+      executable: phoneScreen.scriptPath,
       args: [
-        '-W',
+        'run',
         '${phoneScreen.width}',
-        '-H',
         '${phoneScreen.height}',
-        '-f',
         '--',
         command.executable,
         ...command.args,
       ],
-      env: {...command.env, 'TSUMIGE_RUN': phoneScreen.runTag},
+      env: {...command.env},
       workingDirectory: command.workingDirectory,
     );
   }

@@ -60,10 +60,7 @@ final phoneSelectionProvider = Provider<PhoneSelection>(
 );
 
 final phoneScreenHostProvider = Provider<PhoneScreenHost>(
-  (ref) => PhoneScreenHost(
-    dir: ref.watch(dataDirProvider),
-    platform: ref.watch(hostPlatformProvider),
-  ),
+  (ref) => PhoneScreenHost(dir: ref.watch(dataDirProvider)),
 );
 
 final phoneScriptLoaderProvider = Provider<Future<String> Function()>(
@@ -193,7 +190,7 @@ class LaunchActions {
         log ?? (message) => stderr.writeln(message);
     final loaded = await _loadLibrary(writeErr);
     if (loaded == null) return 3;
-    final game = _findGame(loaded, gameId);
+    final game = findGame(loaded.library, gameId);
     if (game == null) {
       writeErr('tsumige: no game with id $gameId');
       return 3;
@@ -208,8 +205,7 @@ class LaunchActions {
     return _reportOutcome(game, await run.outcome, writeErr);
   }
 
-  /// Runs the game the phone chose at [width]x[height] and moves it onto the
-  /// hidden phone screen. Same contract as [playById]. Never throws.
+  /// Runs the game the phone chose at [width]x[height]. Never throws.
   Future<int> playOnPhone(
     int width,
     int height, {
@@ -241,7 +237,7 @@ class LaunchActions {
     }
     final loaded = await _loadLibrary(writeErr);
     if (loaded == null) return 3;
-    final game = _findGame(loaded, gameId);
+    final game = findGame(loaded.library, gameId);
     if (game == null) {
       writeErr('tsumige: no game with id $gameId');
       return 3;
@@ -257,47 +253,19 @@ class LaunchActions {
       writeErr('tsumige: could not install the phone screen script: $e');
       return 1;
     }
-    var ended = false;
-    var placeFailed = false;
-    Future<void>? placing;
-    Future<void>? closing;
-    Future<void> place() async {
-      final placed = await host.place();
-      if (ended || placed.success) return;
-      placeFailed = true;
-      writeErr(
-        'tsumige: could not move ${game.title} to the phone screen: '
-        '${placed.stderr}',
-      );
-      closing = host.close().then((closed) {
-        if (!closed.success) {
-          writeErr('tsumige: could not close ${game.title}: ${closed.stderr}');
-        }
-      });
-    }
-
     final run = _start(
       game,
       phoneScreen: PhoneScreen(
         width: width,
         height: height,
-        runTag: phoneRunTag,
+        scriptPath: host.scriptPath,
       ),
-      onPhase: (phase) {
-        if (phase == LaunchPhase.running) placing ??= place();
-        if (phase == LaunchPhase.ended) ended = true;
-      },
     );
     if (run == null) {
       writeErr('tsumige: ${game.title} is already running on this PC');
       return 1;
     }
-    final outcome = await run.outcome;
-    if (placeFailed) {
-      await closing;
-      return 1;
-    }
-    return _reportOutcome(game, outcome, writeErr);
+    return _reportOutcome(game, await run.outcome, writeErr);
   }
 
   Future<core.LoadedLibrary?> _loadLibrary(
@@ -314,14 +282,6 @@ class LaunchActions {
       writeErr('tsumige: could not load the library: $e');
       return null;
     }
-  }
-
-  core.Game? _findGame(core.LoadedLibrary loaded, String gameId) {
-    core.Game? found;
-    for (final candidate in loaded.library.games) {
-      if (candidate.id == gameId) found = candidate;
-    }
-    return found;
   }
 
   int _reportOutcome(
@@ -377,8 +337,7 @@ class LaunchActions {
     }
   }
 
-  /// Registers and starts a run without an await in between, so two callers
-  /// cannot both start the game. Null when the game is already busy.
+  /// Registers and starts a run without an await in between, so two callers cannot both start the game. Null when the game is already busy.
   _ActiveRun? _start(
     core.Game game, {
     String? overrideExe,

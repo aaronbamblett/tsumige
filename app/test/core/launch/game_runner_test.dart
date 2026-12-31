@@ -702,9 +702,12 @@ void main() {
     expect(markerFile().existsSync(), isFalse);
   });
 
-  test('phone play starts gamescope and records one session', () async {
-    const phone =
-        PhoneScreen(width: 2856, height: 1280, runTag: 'phone-1');
+  test('phone play starts the script run and records one session', () async {
+    const phone = PhoneScreen(
+      width: 2856,
+      height: 1280,
+      scriptPath: '/phone/phone-screen.sh',
+    );
     final store = storeWith(nativeGame());
     final starter = FakeStarter((command, log) async {
       Future<int> exit() async {
@@ -722,17 +725,15 @@ void main() {
     expect(
       starter.started.single,
       const LaunchCommand(
-        executable: 'gamescope',
+        executable: '/phone/phone-screen.sh',
         args: [
-          '-W',
+          'run',
           '2856',
-          '-H',
           '1280',
-          '-f',
           '--',
           '/games/g/start.sh',
         ],
-        env: {'TSUMIGE_RUN': 'phone-1'},
+        env: {},
         workingDirectory: '/games/g',
       ),
     );
@@ -744,8 +745,11 @@ void main() {
 
   test('a phone launch that exits 0 within the window is a quick failure',
       () async {
-    const phone =
-        PhoneScreen(width: 2856, height: 1280, runTag: 'phone-1');
+    const phone = PhoneScreen(
+      width: 2856,
+      height: 1280,
+      scriptPath: '/phone/phone-screen.sh',
+    );
     final store = storeWith(nativeGame());
     final starter = FakeStarter((command, log) async {
       Future<int> exit() async {
@@ -769,8 +773,11 @@ void main() {
 
   test('a phone launch that exits 0 after the window records a session',
       () async {
-    const phone =
-        PhoneScreen(width: 2856, height: 1280, runTag: 'phone-1');
+    const phone = PhoneScreen(
+      width: 2856,
+      height: 1280,
+      scriptPath: '/phone/phone-screen.sh',
+    );
     final store = storeWith(nativeGame());
     final starter = FakeStarter((command, log) async {
       Future<int> exit() async {
@@ -812,8 +819,11 @@ void main() {
 
   test('a refused phone launch starts no process and writes no marker',
       () async {
-    const phone =
-        PhoneScreen(width: 2856, height: 1280, runTag: 'phone-1');
+    const phone = PhoneScreen(
+      width: 2856,
+      height: 1280,
+      scriptPath: '/phone/phone-screen.sh',
+    );
     final store = storeWith(steamGame());
     final starter = FakeStarter((command, log) async =>
         FakeStartedProcess(pid: 7, exitCode: Future.value(0)));

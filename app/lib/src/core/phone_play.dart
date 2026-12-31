@@ -9,10 +9,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
-import 'host_platform.dart';
 import 'paths.dart';
-
-const phoneRunTag = 'phone';
 
 const phoneScreenScriptName = 'phone-screen.sh';
 
@@ -90,25 +87,10 @@ class PhoneSelection {
   }
 }
 
-class PhoneScreenResult {
-  const PhoneScreenResult({required this.success, required this.stderr});
-
-  final bool success;
-  final String stderr;
-}
-
 class PhoneScreenHost {
-  PhoneScreenHost({
-    required this.dir,
-    required this.platform,
-    Future<ProcessResult> Function(String executable, List<String> args)?
-    runProcess,
-  }) : runProcess = runProcess ?? Process.run;
+  PhoneScreenHost({required this.dir});
 
   final DataDir dir;
-  final HostPlatform platform;
-  final Future<ProcessResult> Function(String executable, List<String> args)
-  runProcess;
 
   String get scriptPath =>
       p.join(dir.root, _phoneDirName, phoneScreenScriptName);
@@ -130,36 +112,5 @@ class PhoneScreenHost {
       throw ProcessException('chmod', ['700', file.path]);
     }
     return file.path;
-  }
-
-  Future<PhoneScreenResult> place() => _run('place');
-
-  Future<PhoneScreenResult> close() => _run('close');
-
-  Future<PhoneScreenResult> _run(String action) async {
-    final String executable;
-    final List<String> args;
-    if (platform.inFlatpak) {
-      executable = 'flatpak-spawn';
-      args = ['--host', scriptPath, action, phoneRunTag];
-    } else {
-      executable = scriptPath;
-      args = [action, phoneRunTag];
-    }
-    try {
-      final result = await runProcess(executable, args);
-      if (result.exitCode != 0) {
-        return PhoneScreenResult(
-          success: false,
-          stderr: '${result.stderr}'.trim(),
-        );
-      }
-      return PhoneScreenResult(
-        success: true,
-        stderr: '${result.stderr}'.trim(),
-      );
-    } catch (e) {
-      return PhoneScreenResult(success: false, stderr: '$e'.trim());
-    }
   }
 }
