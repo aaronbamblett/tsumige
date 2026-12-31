@@ -46,6 +46,13 @@ kotlin {
 dependencies {
     implementation(project(":moonlight"))
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+    testImplementation("org.jetbrains.kotlin:kotlin-test:2.4.21")
+    testImplementation("org.jetbrains.kotlin:kotlin-test-junit5:2.4.21")
+    testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:5.10.1")
+}
+
+tasks.withType<Test> {
+    useJUnitPlatform()
 }
 
 flutter {

@@ -1,0 +1,242 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+package app.tsumige.phone
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.preference.PreferenceManager
+import android.util.DisplayMetrics
+import com.limelight.Game
+import com.limelight.TsumigePlayerListener
+import com.limelight.binding.PlatformBinding
+import com.limelight.computers.IdentityManager
+import com.limelight.nvstream.http.ComputerDetails
+import com.limelight.nvstream.http.HostHttpResponseException
+import com.limelight.nvstream.http.NvHTTP
+import com.limelight.nvstream.http.PairingManager
+import com.limelight.preferences.PreferenceConfiguration
+import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayInputStream
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+class PlayerSession(
+    private val activityProvider: () -> Activity?,
+    appContext: Context,
+) {
+    private val context = appContext.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val executor = Executors.newSingleThreadExecutor()
+    private val sessionLock = Any()
+    private var open = false
+    private var pendingResult: MethodChannel.Result? = null
+    private val replied = AtomicBoolean(false)
+    private val identityLock = Any()
+    private var cachedUniqueId: String? = null
+
+    private val listener = object : TsumigePlayerListener {
+        override fun onStage(text: String) {}
+        override fun onConnected() {}
+        override fun onEnded(end: String, message: String?, code: Int?) {
+            finishPlay(endResult(end, message, code))
+        }
+    }
+
+    fun tryOpen(): Boolean {
+        synchronized(sessionLock) {
+            if (open) {
+                return false
+            }
+            open = true
+            return true
+        }
+    }
+
+    fun play(args: PlayArgs, result: MethodChannel.Result) {
+        pendingResult = result
+        replied.set(false)
+        Game.tsumigeQuitRequested = false
+        executor.execute {
+            try {
+                openStream(args)
+            } catch (e: HostHttpResponseException) {
+                if (e.errorCode == 401) {
+                    failPlay("Not paired", 401)
+                } else {
+                    failPlay("Request failed with code ${e.errorCode}", null)
+                }
+            } catch (e: PlayerArgException) {
+                failPlay(e.message, null)
+            } catch (e: Exception) {
+                failPlay(e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName, null)
+            }
+        }
+    }
+
+    fun quit(args: QuitArgs, result: MethodChannel.Result) {
+        Game.tsumigeQuitRequested = true
+        executor.execute {
+            try {
+                val cert = parseCert(args.serverCertificate)
+                val tuple = ComputerDetails.AddressTuple(args.address, args.httpPort)
+                val nvHttp = NvHTTP(
+                    tuple,
+                    args.httpsPort,
+                    uniqueId(),
+                    cert,
+                    PlatformBinding.getCryptoProvider(context),
+                )
+                nvHttp.quitApp()
+                mainHandler.post { result.success(true) }
+            } catch (e: PlayerArgException) {
+                mainHandler.post { result.error(e.code, e.message, null) }
+            } catch (e: Exception) {
+                val message = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+                mainHandler.post { result.error("NATIVE_ERROR", message, null) }
+            }
+        }
+    }
+
+    fun dispose() {
+        executor.shutdownNow()
+        Game.tsumigeListener = null
+    }
+
+    private fun openStream(args: PlayArgs) {
+        val cert = parseCert(args.serverCertificate)
+        val uniqueId = uniqueId()
+        val tuple = ComputerDetails.AddressTuple(args.address, args.httpPort)
+        val nvHttp = NvHTTP(
+            tuple,
+            args.httpsPort,
+            uniqueId,
+            cert,
+            PlatformBinding.getCryptoProvider(context),
+        )
+        val details = nvHttp.getComputerDetails(true)
+        if (details.pairState != PairingManager.PairState.PAIRED) {
+            failPlay("Not paired", 401)
+            return
+        }
+        val match = nvHttp.getAppList().firstOrNull { it.appName == args.app }
+        if (match == null) {
+            failPlay("App not found: ${args.app}", null)
+            return
+        }
+        val activity = activityProvider()
+        if (activity == null || activity.isFinishing || activity.isDestroyed) {
+            failPlay("Activity is not available", null)
+            return
+        }
+        val (width, height) = landscapeSize(activity)
+        writeStreamPrefs(width, height)
+        val intent = Intent(activity, Game::class.java).apply {
+            putExtra(Game.EXTRA_HOST, tuple.address)
+            putExtra(Game.EXTRA_PORT, tuple.port)
+            putExtra(Game.EXTRA_HTTPS_PORT, details.httpsPort)
+            putExtra(Game.EXTRA_APP_NAME, match.appName)
+            putExtra(Game.EXTRA_APP_ID, match.appId)
+            putExtra(Game.EXTRA_APP_HDR, false)
+            putExtra(Game.EXTRA_UNIQUEID, uniqueId)
+            putExtra(Game.EXTRA_PC_UUID, details.uuid)
+            putExtra(Game.EXTRA_PC_NAME, details.name)
+            putExtra(Game.EXTRA_SERVER_CERT, cert.encoded)
+            putExtra(Game.EXTRA_TITLE, args.title)
+        }
+        Game.tsumigeListener = listener
+        mainHandler.post {
+            try {
+                activity.startActivity(intent)
+            } catch (e: Exception) {
+                failPlay(e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName, null)
+            }
+        }
+    }
+
+    private fun failPlay(message: String?, code: Int?) {
+        finishPlay(endResult("failed", message, code))
+    }
+
+    private fun finishPlay(value: Map<String, Any?>) {
+        if (!replied.compareAndSet(false, true)) {
+            return
+        }
+        val result = synchronized(sessionLock) {
+            pendingResult.also {
+                pendingResult = null
+                open = false
+            }
+        }
+        Game.tsumigeListener = null
+        mainHandler.post { result?.success(value) }
+    }
+
+    private fun uniqueId(): String {
+        cachedUniqueId?.let { return it }
+        synchronized(identityLock) {
+            cachedUniqueId?.let { return it }
+            val created = IdentityManager(context).uniqueId
+            cachedUniqueId = created
+            return created
+        }
+    }
+
+    private fun parseCert(der: ByteArray): X509Certificate {
+        try {
+            return CertificateFactory.getInstance("X.509")
+                .generateCertificate(ByteArrayInputStream(der)) as X509Certificate
+        } catch (_: Exception) {
+            throw PlayerArgException("INVALID_ARGS", "serverCertificate is not a valid certificate")
+        }
+    }
+
+    @SuppressLint("NewApi", "DiscouragedApi")
+    @Suppress("DEPRECATION")
+    private fun landscapeSize(activity: Activity): Pair<Int, Int> {
+        val (a, b) = when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
+                val bounds = activity.windowManager.maximumWindowMetrics.bounds
+                bounds.width() to bounds.height()
+            }
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.M -> {
+                val mode = activity.windowManager.defaultDisplay.mode
+                mode.physicalWidth to mode.physicalHeight
+            }
+            else -> {
+                val metrics = DisplayMetrics()
+                activity.windowManager.defaultDisplay.getRealMetrics(metrics)
+                metrics.widthPixels to metrics.heightPixels
+            }
+        }
+        return landscapeEvenSize(a, b)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun writeStreamPrefs(width: Int, height: Int) {
+        PreferenceManager.getDefaultSharedPreferences(context)
+            .edit()
+            .putString("list_resolution", "${width}x${height}")
+            .putString("list_fps", "60")
+            .putInt(
+                "seekbar_bitrate_kbps",
+                PreferenceConfiguration.getDefaultBitrate("${width}x${height}", "60"),
+            )
+            .putString("video_format", "auto")
+            .putString("list_audio_config", "2")
+            .putBoolean("checkbox_disable_warnings", true)
+            .putBoolean("checkbox_enable_hdr", false)
+            .putBoolean("checkbox_enable_pip", false)
+            .putBoolean("checkbox_enable_perf_overlay", false)
+            .putBoolean("checkbox_enable_post_stream_toast", false)
+            .apply()
+    }
+}
