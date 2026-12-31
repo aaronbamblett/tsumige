@@ -33,6 +33,8 @@ struct PlayCallData {
   PendingPlay* play;
 };
 
+struct FlushState;
+
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
@@ -47,6 +49,7 @@ struct _MyApplication {
   guint owner_idle_timeout_id;
   guint dart_ready_timeout_id;
   guint pending_play_count;
+  FlushState* flush_state;
   gint64 next_play_request_id;
   GQueue* queued_plays;
   GHashTable* active_plays;
@@ -522,52 +525,99 @@ static void release_owner_hold(MyApplication* self) {
   }
 }
 
-static gboolean on_owner_idle_timeout(gpointer user_data) {
-  MyApplication* self = MY_APPLICATION(user_data);
-  self->owner_idle_timeout_id = 0;
-  if (self->pending_play_count == 0 && !self->window_requested &&
-      self->window == nullptr) {
-    release_owner_hold(self);
-  }
-  return G_SOURCE_REMOVE;
+static gboolean should_quit_after_play(MyApplication* self) {
+  const gboolean visible =
+      self->window != nullptr &&
+      gtk_widget_get_visible(GTK_WIDGET(self->window));
+  return self->pending_play_count == 0 && !self->window_requested && !visible;
 }
 
-struct FlushWaitState {
-  GMainLoop* loop;
+struct FlushState {
+  MyApplication* app;
+  guint timeout_id;
+  gboolean completed;
+  gint refs;
 };
+
+static void flush_state_unref(FlushState* state) {
+  if (g_atomic_int_dec_and_test(&state->refs)) {
+    g_object_unref(state->app);
+    g_free(state);
+  }
+}
+
+static void flush_finish(FlushState* state) {
+  MyApplication* self = state->app;
+  if (self->flush_state == state) self->flush_state = nullptr;
+  const gboolean quit = should_quit_after_play(self);
+  g_application_release(G_APPLICATION(self));
+  if (quit) g_application_quit(G_APPLICATION(self));
+}
 
 static void on_flush_markers_response(GObject* object, GAsyncResult* result,
                                       gpointer user_data) {
-  auto* state = static_cast<FlushWaitState*>(user_data);
+  auto* state = static_cast<FlushState*>(user_data);
   g_autoptr(GError) error = nullptr;
   g_autoptr(FlMethodResponse) response =
       fl_method_channel_invoke_method_finish(FL_METHOD_CHANNEL(object), result,
                                              &error);
-  g_main_loop_quit(state->loop);
+  if (state->timeout_id != 0) {
+    g_source_remove(state->timeout_id);
+    state->timeout_id = 0;
+    flush_state_unref(state);
+  }
+  if (!state->completed) {
+    state->completed = TRUE;
+    flush_finish(state);
+  }
+  flush_state_unref(state);
 }
 
 static gboolean on_flush_markers_timeout(gpointer user_data) {
-  auto* state = static_cast<FlushWaitState*>(user_data);
-  g_main_loop_quit(state->loop);
+  auto* state = static_cast<FlushState*>(user_data);
+  state->timeout_id = 0;
+  if (!state->completed) {
+    state->completed = TRUE;
+    flush_finish(state);
+  }
+  flush_state_unref(state);
   return G_SOURCE_REMOVE;
 }
 
-// Runs the same marker flush the normal window close uses, so quitting with
-// no window showing keeps a still-running game's playtime. Gives up after 3 s.
-static void flush_markers_before_quit(MyApplication* self) {
-  if (self->app_instance_channel == nullptr || !self->dart_ready) return;
-  GMainLoop* loop = g_main_loop_new(nullptr, FALSE);
-  FlushWaitState state = {loop};
+static void clear_flush_timer(MyApplication* self) {
+  FlushState* state = self->flush_state;
+  if (state == nullptr || state->timeout_id == 0) return;
+  g_source_remove(state->timeout_id);
+  state->timeout_id = 0;
+  flush_state_unref(state);
+}
+
+// The play's hold is gone, so hold until the flush decides.
+static void maybe_quit_after_play(MyApplication* self) {
+  if (!should_quit_after_play(self)) return;
+  if (self->flush_state != nullptr) return;
+  if (self->app_instance_channel == nullptr || !self->dart_ready) {
+    g_application_quit(G_APPLICATION(self));
+    return;
+  }
+  FlushState* state = g_new0(FlushState, 1);
+  state->app = MY_APPLICATION(g_object_ref(self));
+  state->refs = 2;
+  self->flush_state = state;
+  g_application_hold(G_APPLICATION(self));
   fl_method_channel_invoke_method(self->app_instance_channel, "flushMarkers",
                                   nullptr, self->channel_cancellable,
-                                  on_flush_markers_response, &state);
-  GSource* timeout = g_timeout_source_new_seconds(3);
-  g_source_set_callback(timeout, on_flush_markers_timeout, &state, nullptr);
-  g_source_attach(timeout, nullptr);
-  g_main_loop_run(loop);
-  g_source_destroy(timeout);
-  g_source_unref(timeout);
-  g_main_loop_unref(loop);
+                                  on_flush_markers_response, state);
+  state->timeout_id = g_timeout_add_seconds(3, on_flush_markers_timeout, state);
+}
+
+static gboolean on_owner_idle_timeout(gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  self->owner_idle_timeout_id = 0;
+  if (should_quit_after_play(self)) {
+    release_owner_hold(self);
+  }
+  return G_SOURCE_REMOVE;
 }
 
 static void complete_pending_play(MyApplication* self,
@@ -596,13 +646,7 @@ static void complete_pending_play(MyApplication* self,
   g_application_release(G_APPLICATION(self));
 
   if (allow_quit) {
-    const gboolean visible =
-        self->window != nullptr &&
-        gtk_widget_get_visible(GTK_WIDGET(self->window));
-    if (self->pending_play_count == 0 && !self->window_requested && !visible) {
-      flush_markers_before_quit(self);
-      g_application_quit(G_APPLICATION(self));
-    }
+    maybe_quit_after_play(self);
   }
 
   pending_play_unref(play);
@@ -1103,6 +1147,7 @@ static void my_application_startup(GApplication* application) {
 static void my_application_shutdown(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
   g_clear_handle_id(&self->dart_ready_timeout_id, g_source_remove);
+  clear_flush_timer(self);
   release_owner_hold(self);
   fail_all_pending_plays(self, 1, FALSE);
   G_APPLICATION_CLASS(my_application_parent_class)->shutdown(application);
@@ -1113,6 +1158,7 @@ static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
   g_clear_handle_id(&self->dart_ready_timeout_id, g_source_remove);
   g_clear_handle_id(&self->owner_idle_timeout_id, g_source_remove);
+  clear_flush_timer(self);
   if (self->channel_cancellable != nullptr) {
     g_cancellable_cancel(self->channel_cancellable);
     g_clear_object(&self->channel_cancellable);

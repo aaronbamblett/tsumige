@@ -19,8 +19,6 @@ const _nextFileName = 'next.json';
 
 const _requestTtl = Duration(minutes: 2);
 
-
-
 class PhoneSelection {
   PhoneSelection({required this.dir, DateTime Function()? clock})
     : clock = clock ?? (() => DateTime.now().toUtc());
