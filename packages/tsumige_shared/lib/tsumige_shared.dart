@@ -4,12 +4,15 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-/// Shared look for Tsumige's desktop and phone apps: colours, theme and
-/// buttons. Both apps use this package so they can't drift apart.
+/// Shared look for Tsumige's desktop and phone apps: colours, theme,
+/// buttons, fonts, logo artwork and display formatting. Both apps use this
+/// package so they can't drift apart.
 library;
 
 export 'src/constants/app_sizes.dart';
 export 'src/constants/app_theme.dart';
+export 'src/utils/font_licenses.dart';
+export 'src/utils/format.dart';
 export 'src/utils/theme/app_color_scheme.dart';
 export 'src/utils/theme/app_theme_builder.dart';
 export 'src/utils/theme/brand.dart';

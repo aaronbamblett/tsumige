@@ -11,6 +11,8 @@ import 'package:shimmer/shimmer.dart';
 import 'package:tsumige_shared/tsumige_shared.dart';
 import '../features/settings/presentation/appearance/widgets/app_theme_selector/app_theme_providers.dart';
 
+const _markPackage = 'tsumige_shared';
+
 const _markAsset = 'assets/icon/tsumige_mark.png';
 const _onLightAsset = 'assets/icon/tsumige_mark_on_light.png';
 const _shadowAsset = 'assets/icon/tsumige_mark_shadow.png';
@@ -41,6 +43,7 @@ class TsumigeLogo extends ConsumerWidget {
     if (theme == AppTheme.royal) {
       return Image.asset(
         light ? _onLightAsset : _markAsset,
+        package: _markPackage,
         width: size,
         height: size,
       );
@@ -60,12 +63,14 @@ class TsumigeLogo extends ConsumerWidget {
           ).createShader(bounds),
           child: Image.asset(
             light ? _onLightShadowAsset : _shadowAsset,
+            package: _markPackage,
             width: size,
             height: size,
           ),
         ),
         Image.asset(
           light ? _onLightForegroundAsset : _foregroundAsset,
+          package: _markPackage,
           width: size,
           height: size,
         ),
@@ -84,7 +89,7 @@ class TsumigeLogoShimmer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final icon = AssetImage(_markAsset);
+    final icon = AssetImage(_markAsset, package: _markPackage);
     if (MediaQuery.of(context).disableAnimations) {
       return ImageIcon(icon, size: size, color: scheme.primary);
     }

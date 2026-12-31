@@ -5,7 +5,7 @@
 # file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 name: tsumige_shared
-description: "Shared colours, theme and buttons for Tsumige's desktop and phone apps."
+description: "Shared look for Tsumige's desktop and phone apps: colours, theme, buttons, fonts, logo artwork and display formatting."
 publish_to: 'none'
 version: 0.1.0
 
@@ -16,6 +16,7 @@ dependencies:
   flutter:
     sdk: flutter
   fluentui_system_icons: ^1.1.273
+  intl: ^0.20.2
   material_color_utilities: ^0.13.0
   material_ui: ^1.8.0
 
@@ -23,3 +24,13 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+
+flutter:
+  assets:
+    - assets/fonts/Inter-OFL.txt
+    - assets/icon/tsumige_mark.png
+    - assets/icon/tsumige_mark_on_light.png
+    - assets/icon/tsumige_mark_foreground.png
+    - assets/icon/tsumige_mark_shadow.png
+    - assets/icon/tsumige_mark_on_light_foreground.png
+    - assets/icon/tsumige_mark_on_light_shadow.png

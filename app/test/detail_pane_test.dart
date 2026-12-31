@@ -18,7 +18,6 @@ import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tsumige/main.dart';
 import 'package:tsumige/src/core/covers.dart' as core;
-import 'package:tsumige/src/core/format.dart';
 import 'package:tsumige/src/core/model.dart' as core;
 import 'package:tsumige/src/core/paths.dart' as core;
 import 'package:tsumige/src/core/launch/game_runner.dart';

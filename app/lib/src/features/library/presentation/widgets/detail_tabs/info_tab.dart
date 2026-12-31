@@ -11,7 +11,6 @@ import 'package:flutter/services.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../../../../../constants/pref_keys.dart' as keys;
-import '../../../../../core/format.dart';
 import '../../../../../core/model.dart';
 import '../../../../../utils/prefs/app_prefs.dart'
     show detailFieldsProvider, tagIncludeProvider;

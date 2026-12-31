@@ -31,3 +31,9 @@ jobs:
         working-directory: app
       - run: flutter test
         working-directory: app
+      - run: flutter pub get
+        working-directory: packages/tsumige_shared
+      - run: flutter analyze
+        working-directory: packages/tsumige_shared
+      - run: flutter test
+        working-directory: packages/tsumige_shared

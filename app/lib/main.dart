@@ -25,7 +25,6 @@ import 'src/utils/app_scroll_behavior.dart';
 import 'src/utils/desktop/app_instance.dart';
 import 'src/utils/desktop/desktop_fullscreen.dart';
 import 'src/utils/desktop/desktop_window.dart';
-import 'src/utils/font_licenses.dart';
 import 'src/utils/platform/platform_runtime.dart';
 import 'src/utils/prefs/prefs_mixin.dart';
 import 'src/utils/startup_time.dart';
