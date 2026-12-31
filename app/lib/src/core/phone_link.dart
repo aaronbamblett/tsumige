@@ -867,10 +867,7 @@ class PhoneLink {
     if (snapshot.runningId != null) {
       if (snapshot.runningId == gameId && snapshot.runningOnPhone) {
         await library.choose(gameId);
-        final resumed = request.response;
-        resumed.statusCode = HttpStatus.noContent;
-        resumed.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
-        await resumed.close();
+        await _sendNoContent(request);
         return;
       }
       throw _HttpError(HttpStatus.conflict, 'already-running', {
@@ -889,6 +886,10 @@ class PhoneLink {
       });
     }
     await library.choose(gameId);
+    await _sendNoContent(request);
+  }
+
+  Future<void> _sendNoContent(HttpRequest request) async {
     final response = request.response;
     response.statusCode = HttpStatus.noContent;
     response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
@@ -903,10 +904,7 @@ class PhoneLink {
     }
     final PhoneLibraryData snapshot = await library.read();
     if (snapshot.runningId == null) {
-      final done = request.response;
-      done.statusCode = HttpStatus.noContent;
-      done.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
-      await done.close();
+      await _sendNoContent(request);
       return;
     }
     if (snapshot.runningId != gameId || !snapshot.runningOnPhone) {
@@ -928,10 +926,7 @@ class PhoneLink {
     if (!ok) {
       throw const _HttpError(HttpStatus.internalServerError, 'quit-failed');
     }
-    final response = request.response;
-    response.statusCode = HttpStatus.noContent;
-    response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
-    await response.close();
+    await _sendNoContent(request);
   }
 
   Future<void> _serveArt(

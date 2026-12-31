@@ -260,8 +260,25 @@ class PhoneHost {
     return _enqueue(() => _install(onProgress: onProgress));
   }
 
-  Future<void> start(String screenScript) {
-    return _enqueue(() => _start(screenScript));
+  static const defaultReadyTimeout = Duration(seconds: 20);
+
+  Future<void> start(
+    String screenScript, {
+    Duration readyTimeout = defaultReadyTimeout,
+  }) {
+    return _enqueue(
+      () => _start(screenScript, readyTimeout: readyTimeout),
+    );
+  }
+
+  Future<String?> lookupAddress() => _addressLookup();
+
+  Future<void> stopSoon() {
+    return _enqueue(() async {
+      try {
+        await _runHost('systemctl', ['--user', 'stop', unitService]);
+      } catch (_) {}
+    });
   }
 
   Future<void> stop() => _enqueue(_stop);
@@ -510,7 +527,10 @@ class PhoneHost {
   String _stagedBinary(Directory staged) =>
       p.join(staged.path, 'squashfs-root', 'usr', 'bin', 'sunshine');
 
-  Future<void> _start(String screenScript) async {
+  Future<void> _start(
+    String screenScript, {
+    required Duration readyTimeout,
+  }) async {
     if (!isSupported) {
       throw const PhoneHostException(
         'Phone play is not supported on this computer.',
@@ -533,10 +553,13 @@ class PhoneHost {
     await _writeWrappers();
     await _writeAppsFile();
     await _ensureLogin();
-    await _launch(address);
+    await _launch(address, readyTimeout: readyTimeout);
   }
 
-  Future<void> _launch(String address) async {
+  Future<void> _launch(
+    String address, {
+    required Duration readyTimeout,
+  }) async {
     final started = await _runHost('systemd-run', [
       '--user',
       '--quiet',
@@ -555,7 +578,8 @@ class PhoneHost {
       throw const PhoneHostException('Could not start Sunshine.');
     }
     final uri = Uri.parse('http://$address:$phonePort/serverinfo');
-    for (var i = 0; i < 40; i++) {
+    final deadline = DateTime.now().add(readyTimeout);
+    while (DateTime.now().isBefore(deadline)) {
       try {
         final response = await _httpClient
             .get(uri)
@@ -761,7 +785,7 @@ class PhoneHost {
           );
         }
         await _writeSettings(address);
-        await _launch(address);
+        await _launch(address, readyTimeout: defaultReadyTimeout);
       } catch (_) {
         if (editError != null) {
           Error.throwWithStackTrace(editError, editStack!);
