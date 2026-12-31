@@ -9,6 +9,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import '../atomic_write.dart';
 import '../model.dart';
 import '../paths.dart';
 import '../store.dart';
@@ -75,8 +76,6 @@ Future<void> recordSession(
 
 Directory runningDir(DataDir dir) => Directory(p.join(dir.root, 'running'));
 
-int _markerTmpSeq = 0;
-
 /// Writes `running/<gameId>.json` atomically with `{started_at, last_seen, seen}`.
 /// `seen` records whether the game process was ever observed: Steam waits
 /// start unseen and flip it on the first sighting.
@@ -90,10 +89,8 @@ Future<void> writeRunningMarker(
     'last_seen': lastSeen.toUtc().toIso8601String(),
     'seen': seen,
   });
-  final dest = p.join(folder.path, '$gameId.json');
-  final tmp = File('$dest.$pid.${++_markerTmpSeq}.tmp');
-  await tmp.writeAsString(payload, flush: true);
-  await tmp.rename(dest);
+  await writeFileAtomically(
+      File(p.join(folder.path, '$gameId.json')), payload);
 }
 
 Future<void> deleteRunningMarker(DataDir dir, String gameId) async {

@@ -9,6 +9,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import 'atomic_write.dart';
 import 'paths.dart';
 
 const phoneScreenScriptName = 'phone-screen.sh';
@@ -18,22 +19,7 @@ const _nextFileName = 'next.json';
 
 const _requestTtl = Duration(minutes: 2);
 
-int _tmpSeq = 0;
 
-String _uniqueTmp(String path) => '$path.$pid.${++_tmpSeq}.tmp';
-
-Future<void> _writeAtomically(File target, String content) async {
-  final tmp = File(_uniqueTmp(target.path));
-  try {
-    await tmp.writeAsString(content, flush: true);
-    await tmp.rename(target.path);
-  } catch (_) {
-    try {
-      await tmp.delete();
-    } catch (_) {}
-    rethrow;
-  }
-}
 
 class PhoneSelection {
   PhoneSelection({required this.dir, DateTime Function()? clock})
@@ -52,7 +38,7 @@ class PhoneSelection {
       'requestedAt': clock().toUtc().toIso8601String(),
     });
     await _folder.create(recursive: true);
-    await _writeAtomically(_file, payload);
+    await writeFileAtomically(_file, payload);
   }
 
   Future<String?> take() async {
@@ -79,7 +65,7 @@ class PhoneSelection {
       return null;
     }
     try {
-      await _writeAtomically(_file, '{}');
+      await writeFileAtomically(_file, '{}');
     } catch (_) {
       return null;
     }
@@ -106,11 +92,12 @@ class PhoneScreenHost {
         }
       } catch (_) {}
     }
-    await _writeAtomically(file, scriptText);
-    final chmod = await Process.run('chmod', ['700', file.path]);
-    if (chmod.exitCode != 0) {
-      throw ProcessException('chmod', ['700', file.path]);
-    }
+    await writeFileAtomically(file, scriptText, prepare: (tmp) async {
+      final chmod = await Process.run('chmod', ['700', tmp.path]);
+      if (chmod.exitCode != 0) {
+        throw ProcessException('chmod', ['700', tmp.path]);
+      }
+    });
     return file.path;
   }
 }

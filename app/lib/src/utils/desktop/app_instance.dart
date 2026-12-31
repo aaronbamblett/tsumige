@@ -10,6 +10,8 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
+import '../../core/launch/game_runner.dart';
+
 typedef PlayGameWithLogHandler = Future<int> Function(
   String gameId,
   void Function(String message) log,
@@ -81,6 +83,9 @@ class AppInstance {
         return _handlePhonePlay(call.arguments);
       case 'showWindow':
         await _onShowWindow();
+        return true;
+      case 'flushMarkers':
+        await flushActiveRunningMarkers();
         return true;
       default:
         throw MissingPluginException('Unknown method ${call.method}');

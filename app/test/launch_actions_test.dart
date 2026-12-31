@@ -173,6 +173,7 @@ Future<ProviderContainer> launchContainer(
   List<core.Game> games = const [],
   FakePhoneSelection? selection,
   FakePhoneHost? phoneHost,
+  Future<void> Function(Future<void>, Duration)? phoneSlotWait,
 }) async {
   SharedPreferences.setMockInitialValues({});
   final temp = Directory.systemTemp.createTempSync('tsumige_launch_test_');
@@ -191,6 +192,8 @@ Future<ProviderContainer> launchContainer(
     phoneScreenHostProvider.overrideWithValue(phoneHost ?? FakePhoneHost()),
     phoneScriptLoaderProvider
         .overrideWithValue(() async => '#!/bin/bash\n'),
+    if (phoneSlotWait != null)
+      phoneSlotWaitProvider.overrideWithValue(phoneSlotWait),
   ]);
   addTearDown(container.dispose);
   return container;
@@ -976,6 +979,8 @@ void main() {
         games: [protonGame('g1', 'Alpha')],
         selection: selection,
         phoneHost: host,
+        phoneSlotWait: (_, _) async =>
+            throw TimeoutException('phone slot busy'),
       );
       final actions = container.read(launchActionsProvider);
       final first = actions.playOnPhone(1280, 800, log: logs.add);
@@ -992,6 +997,87 @@ void main() {
       expect(runner.calls, hasLength(1));
     },
   );
+
+  test('a phone play waits for the draining run, then runs', () async {
+    final runner = FakeRunner()..gate = Completer<void>();
+    final selection = FakePhoneSelection()..next = 'g1';
+    final host = FakePhoneHost();
+    final logs = <String>[];
+    final container = await launchContainer(
+      runner,
+      games: [protonGame('g1', 'Alpha')],
+      selection: selection,
+      phoneHost: host,
+    );
+    final actions = container.read(launchActionsProvider);
+    final first = actions.playOnPhone(1280, 800, log: logs.add);
+    while (runner.calls.isEmpty) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    selection.next = 'g1';
+    final second = actions.playOnPhone(1280, 800, log: logs.add);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    runner.gate!.complete();
+    expect(await first, 0);
+    expect(await second, 0);
+    expect(runner.calls, hasLength(2));
+    expect(logs, isEmpty);
+  });
+
+  test('a phone play is refused when the wait times out after 10 s', () async {
+    final runner = FakeRunner()..gate = Completer<void>();
+    final selection = FakePhoneSelection()..next = 'g1';
+    final logs = <String>[];
+    Duration? waited;
+    final container = await launchContainer(
+      runner,
+      games: [protonGame('g1', 'Alpha')],
+      selection: selection,
+      phoneHost: FakePhoneHost(),
+      phoneSlotWait: (_, timeout) async {
+        waited = timeout;
+        throw TimeoutException('phone slot busy');
+      },
+    );
+    final actions = container.read(launchActionsProvider);
+    final first = actions.playOnPhone(1280, 800, log: logs.add);
+    while (runner.calls.isEmpty) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    selection.next = 'g1';
+    expect(await actions.playOnPhone(1280, 800, log: logs.add), 1);
+    expect(waited, const Duration(seconds: 10));
+    expect(logs, ['tsumige: a game is already being played on the phone']);
+    expect(runner.calls, hasLength(1));
+    runner.gate!.complete();
+    expect(await first, 0);
+  });
+
+  test('two waiting phone plays: one runs and one is refused', () async {
+    final runner = FakeRunner()..gate = Completer<void>();
+    final selection = FakePhoneSelection()..next = 'g1';
+    final logs = <String>[];
+    final container = await launchContainer(
+      runner,
+      games: [protonGame('g1', 'Alpha')],
+      selection: selection,
+      phoneHost: FakePhoneHost(),
+    );
+    final actions = container.read(launchActionsProvider);
+    final first = actions.playOnPhone(1280, 800, log: logs.add);
+    while (runner.calls.isEmpty) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    selection.next = 'g1';
+    final second = actions.playOnPhone(1280, 800, log: logs.add);
+    final third = actions.playOnPhone(1280, 800, log: logs.add);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    runner.gate!.complete();
+    expect(await first, 0);
+    expect(await Future.wait([second, third]), [0, 1]);
+    expect(runner.calls, hasLength(2));
+    expect(logs, ['tsumige: a game is already being played on the phone']);
+  });
 
   test(
     'the phone guard is released after success and after failures',
@@ -1105,37 +1191,6 @@ void main() {
       startsWith('tsumige: could not install the phone screen script:'),
     );
     expect(runner.calls, isEmpty);
-  });
-
-  test('a Steam game is refused for the phone and never placed', () async {
-    final runner = FakeRunner()
-      ..script = (_) async => throw const LaunchConfigError(
-        "Steam games can't be played from your phone yet",
-      );
-    final selection = FakePhoneSelection()..next = 'g1';
-    final host = FakePhoneHost();
-    final logs = <String>[];
-    final container = await launchContainer(
-      runner,
-      games: [
-        core.Game(
-          id: 'g1',
-          title: 'Alpha',
-          launch: core.LaunchOverrides(mode: core.LaunchMode.steam),
-        ),
-      ],
-      selection: selection,
-      phoneHost: host,
-    );
-    expect(
-      await container
-          .read(launchActionsProvider)
-          .playOnPhone(1280, 800, log: logs.add),
-      1,
-    );
-    expect(logs, [
-      "tsumige: could not launch Alpha: Steam games can't be played from your phone yet",
-    ]);
   });
 
   test('desktop launches and playById never touch the phone', () async {

@@ -149,5 +149,30 @@ void main() {
         p.join(temp.path, 'phone', phoneScreenScriptName),
       );
     });
+
+    test('install leaves no temp files behind', () async {
+      final path = await host().install('#!/usr/bin/env bash\n');
+      await host().install('#!/usr/bin/env bash\nchanged\n');
+      expect(File(path).readAsStringSync(), '#!/usr/bin/env bash\nchanged\n');
+      expect(FileStat.statSync(path).mode & 0x1FF, 0x1C0);
+      final leftovers = Directory(p.join(temp.path, 'phone'))
+          .listSync()
+          .where((entry) => entry.path.contains('.tmp'))
+          .toList();
+      expect(leftovers, isEmpty);
+    });
+
+    test('a failed install keeps the previous script', () async {
+      final path = await host().install('old\n');
+      File(path).deleteSync();
+      Directory(path).createSync();
+      await expectLater(host().install('new\n'), throwsA(anything));
+      expect(Directory(path).existsSync(), isTrue);
+      final leftovers = Directory(p.join(temp.path, 'phone'))
+          .listSync()
+          .where((entry) => entry.path.contains('.tmp'))
+          .toList();
+      expect(leftovers, isEmpty);
+    });
   });
 }

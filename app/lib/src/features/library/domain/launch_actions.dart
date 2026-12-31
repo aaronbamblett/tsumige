@@ -4,6 +4,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -66,6 +67,12 @@ final phoneScreenHostProvider = Provider<PhoneScreenHost>(
 final phoneScriptLoaderProvider = Provider<Future<String> Function()>(
   (ref) =>
       () => rootBundle.loadString('assets/linux/phone-screen.sh'),
+);
+
+/// Waits out the in-flight phone run. Tests override this to skip the wait.
+final phoneSlotWaitProvider = Provider<
+    Future<void> Function(Future<void> current, Duration timeout)>(
+  (ref) => (current, timeout) => current.timeout(timeout),
 );
 
 /// The session store behind [gameRunnerProvider], shared with startup
@@ -142,7 +149,9 @@ class LaunchActions {
   final Ref _ref;
   final Map<String, _ActiveRun> _runs = <String, _ActiveRun>{};
   final Set<String> _pickerGameIds = <String>{};
-  bool _phoneActive = false;
+  Future<void>? _phoneInFlight;
+
+  static const _phoneSlotWait = Duration(seconds: 10);
 
   LaunchDefaults _defaults() => LaunchDefaults(
         prefix: _ref.read(launchPrefixProvider),
@@ -201,7 +210,7 @@ class LaunchActions {
     return _reportOutcome(game, await run.outcome, writeErr);
   }
 
-  /// Never throws: phone failures return 1 after writing to log.
+  /// No UI; never throws. 0 ran, 1 failed or busy, 3 game or library unavailable.
   Future<int> playOnPhone(
     int width,
     int height, {
@@ -209,15 +218,31 @@ class LaunchActions {
   }) async {
     final void Function(String) writeErr =
         log ?? (message) => stderr.writeln(message);
-    if (_phoneActive) {
-      writeErr('tsumige: a game is already being played on the phone');
-      return 1;
+    if (_phoneInFlight != null) {
+      try {
+        await _ref.read(phoneSlotWaitProvider)(
+            _phoneInFlight!, _phoneSlotWait);
+      } catch (_) {
+        writeErr('tsumige: a game is already being played on the phone');
+        return 1;
+      }
+      if (_phoneInFlight != null) {
+        writeErr('tsumige: a game is already being played on the phone');
+        return 1;
+      }
     }
-    _phoneActive = true;
+    final done = Completer<void>();
+    _phoneInFlight = done.future;
     try {
-      return await _playOnPhone(width, height, writeErr);
+      try {
+        return await _playOnPhone(width, height, writeErr);
+      } catch (e) {
+        writeErr('tsumige: could not play on the phone: $e');
+        return 1;
+      }
     } finally {
-      _phoneActive = false;
+      if (identical(_phoneInFlight, done.future)) _phoneInFlight = null;
+      if (!done.isCompleted) done.complete();
     }
   }
 
@@ -338,7 +363,6 @@ class LaunchActions {
     core.Game game, {
     String? overrideExe,
     PhoneScreen? phoneScreen,
-    void Function(LaunchPhase phase)? onPhase,
   }) {
     if (_isBusy(game.id)) return null;
     final run = (
@@ -346,7 +370,6 @@ class LaunchActions {
         game,
         overrideExe: overrideExe,
         phoneScreen: phoneScreen,
-        onPhase: onPhase,
       ),
       fromPrefix: overrideExe != null,
     );
@@ -358,7 +381,6 @@ class LaunchActions {
     core.Game game, {
     String? overrideExe,
     PhoneScreen? phoneScreen,
-    void Function(LaunchPhase phase)? onPhase,
   }) async {
     try {
       final flatpakSteam = await _useFlatpakSteam(game);
@@ -386,7 +408,6 @@ class LaunchActions {
                 case LaunchPhase.ended:
                   running.remove(game.id);
               }
-              onPhase?.call(phase);
             },
           );
       if (result.sessionSeconds != null && !refreshed) {

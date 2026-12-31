@@ -370,7 +370,11 @@ void main() {
       if (temp.existsSync()) temp.deleteSync(recursive: true);
     });
 
-    Future<ProviderContainer> pumpUpdateDialog(WidgetTester tester) async {
+    Future<ProviderContainer> pumpUpdateDialog(
+      WidgetTester tester, {
+      Future<File?> Function()? appImageTarget,
+      Future<bool> Function(File, File, String)? appImageReplacer,
+    }) async {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
@@ -378,6 +382,11 @@ void main() {
             pendingAppUpdateFinderProvider.overrideWithValue(
               ({required version, required asset}) async => pendingFile,
             ),
+            if (appImageTarget != null)
+              appImageTargetForUpdateProvider.overrideWithValue(appImageTarget),
+            if (appImageReplacer != null)
+              appImageReplacerForUpdateProvider.overrideWithValue(
+                  appImageReplacer),
           ],
           child: MaterialApp(
             home: Builder(
@@ -425,6 +434,67 @@ void main() {
         find.text('Close the running game before updating.'),
         findsNothing,
       );
+    });
+
+    testWidgets('re-checks before replacing the AppImage', (tester) async {
+      late ProviderContainer container;
+      final replacerCalls = <String>[];
+      await pumpUpdateDialog(
+        tester,
+        appImageTarget: () async {
+          container.read(pendingPlayCountProvider.notifier).setCount(1);
+          return File(p.join(temp.path, 'Tsumige.AppImage'));
+        },
+        appImageReplacer: (downloaded, target, digest) async {
+          replacerCalls.add(target.path);
+          return true;
+        },
+      );
+      container = ProviderScope.containerOf(
+        tester.element(find.text('Update available')),
+      );
+      await tester.tap(find.text('Install and restart'));
+      await tester.pump();
+      await tester.pump();
+
+      expect(replacerCalls, isEmpty);
+      expect(
+        find.text('Close the running game before updating.'),
+        findsOneWidget,
+      );
+      expect(find.text('Install and restart'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(windowCalls, isEmpty);
+      expect(pendingFile.existsSync(), isTrue);
+    });
+
+    testWidgets('re-checks before relaunching after the replace',
+        (tester) async {
+      late ProviderContainer container;
+      await pumpUpdateDialog(
+        tester,
+        appImageTarget: () async => File(p.join(temp.path, 'Tsumige.AppImage')),
+        appImageReplacer: (downloaded, target, digest) async {
+          container
+              .read(runningGamesProvider.notifier)
+              .setPhase('g1', LaunchPhase.running);
+          return true;
+        },
+      );
+      container = ProviderScope.containerOf(
+        tester.element(find.text('Update available')),
+      );
+      await tester.tap(find.text('Install and restart'));
+      await tester.pump();
+      await tester.pump();
+
+      expect(
+        find.text('Close the running game before updating.'),
+        findsOneWidget,
+      );
+      expect(find.text('Install and restart'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(windowCalls, isEmpty);
     });
 
     testWidgets('blocks install with message while a --play request is pending',

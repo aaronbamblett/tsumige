@@ -232,6 +232,109 @@ static void detach_owner_child_setup(gpointer) {
   }
 }
 
+// Mirrors linuxAppImageRelaunchEnvironment in app_update.dart: drops the
+// AppImage variables and any path entry under $APPDIR, so the background
+// copy never inherits paths into the caller's mount.
+static gboolean env_value_points_into_appdir(const gchar* app_dir,
+                                             const gchar* value) {
+  if (app_dir == nullptr || app_dir[0] == '\0' || value == nullptr ||
+      value[0] == '\0') {
+    return FALSE;
+  }
+  if (g_strcmp0(value, app_dir) == 0) return TRUE;
+  g_autofree gchar* prefix = g_strconcat(app_dir, "/", nullptr);
+  return g_str_has_prefix(value, prefix);
+}
+
+static gboolean is_colon_path_env_key(const gchar* key) {
+  static constexpr const gchar* kKeys[] = {
+      "LD_LIBRARY_PATH", "LD_PRELOAD",      "PATH",
+      "XDG_DATA_DIRS",   "GTK_PATH",        "GSETTINGS_SCHEMA_DIR",
+      "QT_PLUGIN_PATH",  "GI_TYPELIB_PATH", "GST_PLUGIN_PATH",
+      "PYTHONPATH",      "PERLLIB",         nullptr,
+  };
+  for (const gchar* candidate : kKeys) {
+    if (candidate != nullptr && g_strcmp0(key, candidate) == 0) return TRUE;
+  }
+  return FALSE;
+}
+
+static gchar* normalize_app_dir(const gchar* raw) {
+  if (raw == nullptr || raw[0] == '\0') return nullptr;
+  g_autofree gchar* copy = g_strdup(raw);
+  gsize len = strlen(copy);
+  while (len > 1 && copy[len - 1] == '/') copy[--len] = '\0';
+  return g_steal_pointer(&copy);
+}
+
+static gchar** cleaned_owner_environment() {
+  static constexpr const gchar* kStrippedKeys[] = {
+      "APPIMAGE", "APPDIR",           "ARGV0",           "OWD",
+      "APPIMAGE_COMMAND", "APPIMAGE_SILENT_INSTALL", nullptr,
+  };
+  g_autofree gchar* app_dir = normalize_app_dir(g_getenv("APPDIR"));
+  gchar** env = g_get_environ();
+  for (const gchar* stripped : kStrippedKeys) {
+    if (stripped != nullptr) env = g_environ_unsetenv(env, stripped);
+  }
+  if (app_dir == nullptr) return env;
+  g_auto(GStrv) names = g_listenv();
+  for (gchar** n = names; *n != nullptr; ++n) {
+    const gchar* value = g_environ_getenv(env, *n);
+    if (value == nullptr || value[0] == '\0') continue;
+    if (is_colon_path_env_key(*n)) {
+      g_auto(GStrv) parts = g_strsplit(value, ":", -1);
+      g_autoptr(GString) kept = g_string_new(nullptr);
+      for (gchar** part = parts; *part != nullptr; ++part) {
+        if ((*part)[0] == '\0' ||
+            env_value_points_into_appdir(app_dir, *part)) {
+          continue;
+        }
+        if (kept->len > 0) g_string_append_c(kept, ':');
+        g_string_append(kept, *part);
+      }
+      if (kept->len == 0) {
+        env = g_environ_unsetenv(env, *n);
+      } else {
+        env = g_environ_setenv(env, *n, kept->str, TRUE);
+      }
+    } else if (env_value_points_into_appdir(app_dir, value)) {
+      env = g_environ_unsetenv(env, *n);
+    }
+  }
+  return env;
+}
+
+// True when a user systemd manager accepts transient scopes, so the
+// background copy can leave Sunshine's control group. Probed synchronously
+// with `true`, so a broken user systemd falls back below without making the
+// caller wait out the bus-name timeout.
+static gboolean user_scope_usable() {
+  g_autofree gchar* resolved = g_find_program_in_path("systemd-run");
+  if (resolved == nullptr) return FALSE;
+  const gchar* probe_argv[] = {"systemd-run", "--user",  "--scope",
+                               "--quiet",     "--collect", "--",
+                               "true",        nullptr};
+  gint status = 0;
+  g_autoptr(GError) error = nullptr;
+  if (!g_spawn_sync(nullptr, const_cast<gchar**>(probe_argv), nullptr,
+                    G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr,
+                    &status, &error)) {
+    return FALSE;
+  }
+  return g_spawn_check_wait_status(status, nullptr);
+}
+
+static gboolean spawn_direct_owner(const gchar* exe_path, gchar** env,
+                                   GError** error) {
+  const gchar* argv[] = {exe_path, kPlayOwnerArg, nullptr};
+  return g_spawn_async(
+      nullptr, const_cast<gchar**>(argv), env,
+      static_cast<GSpawnFlags>(G_SPAWN_STDOUT_TO_DEV_NULL |
+                               G_SPAWN_STDERR_TO_DEV_NULL),
+      detach_owner_child_setup, nullptr, nullptr, error);
+}
+
 static gboolean spawn_background_owner(const gchar* argv0, GError** error) {
   g_autoptr(GPtrArray) argv = g_ptr_array_new_with_free_func(g_free);
   GSpawnFlags flags = static_cast<GSpawnFlags>(
@@ -282,9 +385,20 @@ static gboolean spawn_background_owner(const gchar* argv0, GError** error) {
                           "could not determine tsumige executable path");
       return FALSE;
     }
-    g_ptr_array_add(argv, g_steal_pointer(&exe_path));
-    g_ptr_array_add(argv, g_strdup(kPlayOwnerArg));
-    g_ptr_array_add(argv, nullptr);
+    g_auto(GStrv) env = cleaned_owner_environment();
+    if (user_scope_usable()) {
+      const gchar* scope_argv[] = {"systemd-run", "--user",  "--scope",
+                                   "--quiet",     "--collect", "--",
+                                   exe_path,      kPlayOwnerArg, nullptr};
+      g_autoptr(GError) scope_error = nullptr;
+      if (g_spawn_async(nullptr, const_cast<gchar**>(scope_argv), env,
+                        static_cast<GSpawnFlags>(flags | G_SPAWN_SEARCH_PATH),
+                        detach_owner_child_setup, nullptr, nullptr,
+                        &scope_error)) {
+        return TRUE;
+      }
+    }
+    return spawn_direct_owner(exe_path, env, error);
   }
 
   return g_spawn_async(nullptr, reinterpret_cast<gchar**>(argv->pdata), nullptr,
@@ -418,6 +532,44 @@ static gboolean on_owner_idle_timeout(gpointer user_data) {
   return G_SOURCE_REMOVE;
 }
 
+struct FlushWaitState {
+  GMainLoop* loop;
+};
+
+static void on_flush_markers_response(GObject* object, GAsyncResult* result,
+                                      gpointer user_data) {
+  auto* state = static_cast<FlushWaitState*>(user_data);
+  g_autoptr(GError) error = nullptr;
+  g_autoptr(FlMethodResponse) response =
+      fl_method_channel_invoke_method_finish(FL_METHOD_CHANNEL(object), result,
+                                             &error);
+  g_main_loop_quit(state->loop);
+}
+
+static gboolean on_flush_markers_timeout(gpointer user_data) {
+  auto* state = static_cast<FlushWaitState*>(user_data);
+  g_main_loop_quit(state->loop);
+  return G_SOURCE_REMOVE;
+}
+
+// Runs the same marker flush the normal window close uses, so quitting with
+// no window showing keeps a still-running game's playtime. Gives up after 3 s.
+static void flush_markers_before_quit(MyApplication* self) {
+  if (self->app_instance_channel == nullptr || !self->dart_ready) return;
+  GMainLoop* loop = g_main_loop_new(nullptr, FALSE);
+  FlushWaitState state = {loop};
+  fl_method_channel_invoke_method(self->app_instance_channel, "flushMarkers",
+                                  nullptr, self->channel_cancellable,
+                                  on_flush_markers_response, &state);
+  GSource* timeout = g_timeout_source_new_seconds(3);
+  g_source_set_callback(timeout, on_flush_markers_timeout, &state, nullptr);
+  g_source_attach(timeout, nullptr);
+  g_main_loop_run(loop);
+  g_source_destroy(timeout);
+  g_source_unref(timeout);
+  g_main_loop_unref(loop);
+}
+
 static void complete_pending_play(MyApplication* self,
                                   PendingPlay* play,
                                   int exit_code,
@@ -448,6 +600,7 @@ static void complete_pending_play(MyApplication* self,
         self->window != nullptr &&
         gtk_widget_get_visible(GTK_WIDGET(self->window));
     if (self->pending_play_count == 0 && !self->window_requested && !visible) {
+      flush_markers_before_quit(self);
       g_application_quit(G_APPLICATION(self));
     }
   }

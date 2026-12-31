@@ -30,6 +30,18 @@ final pendingAppUpdateFinderProvider = Provider<
       verifiedPendingUpdate(version: version, asset: asset),
 );
 
+/// Resolves the running AppImage. Overridable in tests.
+final appImageTargetForUpdateProvider = Provider<Future<File?> Function()>(
+  (ref) => () => linuxAppImageFile(),
+);
+
+/// Replaces the running AppImage. Overridable in tests.
+final appImageReplacerForUpdateProvider =
+    Provider<Future<bool> Function(File downloaded, File target, String digest)>(
+  (ref) => (downloaded, target, digest) =>
+      installLinuxAppImageUpdate(downloaded, target, digest),
+);
+
 Future<void> showAppUpdateDialog({
   required BuildContext context,
   required AppUpdateInfo update,
@@ -151,6 +163,10 @@ class _AppUpdateDialogState extends ConsumerState<_AppUpdateDialog> {
       ref.read(runningGamesProvider).isNotEmpty ||
       ref.read(pendingPlayCountProvider) > 0;
 
+  void _stopBlocked() {
+    if (mounted) setState(() => _stage = _SelfUpdateStage.install);
+  }
+
   Future<void> _install() async {
     if (_installing) return;
     if (_hasBlockingActivity) {
@@ -169,6 +185,10 @@ class _AppUpdateDialogState extends ConsumerState<_AppUpdateDialog> {
     try {
       if (isWindows) {
         setState(() => _stage = _SelfUpdateStage.installing);
+        if (_hasBlockingActivity) {
+          _stopBlocked();
+          return;
+        }
         final install = windowsInstallDir();
         final staging = await stageWindowsUpdate(
           file,
@@ -176,6 +196,10 @@ class _AppUpdateDialogState extends ConsumerState<_AppUpdateDialog> {
           widget.update.asset!.digest!,
         );
         if (staging == null) throw StateError('Staging failed');
+        if (_hasBlockingActivity) {
+          _stopBlocked();
+          return;
+        }
         await Process.start(
           p.join(staging.path, 'tsumige.exe'),
           const ['--finish-update'],
@@ -187,14 +211,24 @@ class _AppUpdateDialogState extends ConsumerState<_AppUpdateDialog> {
       }
       if (isLinux) {
         setState(() => _stage = _SelfUpdateStage.installing);
-        final target = await linuxAppImageFile();
+        final target =
+            await ref.read(appImageTargetForUpdateProvider)();
         if (target == null) throw StateError('AppImage path unavailable');
-        final replaced = await installLinuxAppImageUpdate(
+        if (_hasBlockingActivity) {
+          _stopBlocked();
+          return;
+        }
+        final replaced =
+            await ref.read(appImageReplacerForUpdateProvider)(
           file,
           target,
           widget.update.asset!.digest!,
         );
         if (!replaced) throw StateError('AppImage install failed');
+        if (_hasBlockingActivity) {
+          _stopBlocked();
+          return;
+        }
         await deletePendingAppUpdate();
         await launchLinuxAppImageAfterExit(target);
         await windowManager.close();
