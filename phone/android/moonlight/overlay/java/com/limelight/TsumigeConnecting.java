@@ -181,6 +181,15 @@ public final class TsumigeConnecting {
         }
         View status = root.findViewWithTag("tsumigeStatus");
         if (status instanceof TextView) {
+            View row = status.getParent() instanceof View ? (View) status.getParent() : null;
+            View texts = row != null && row.getParent() instanceof View
+                    ? (View) row.getParent() : null;
+            if (texts != null) {
+                int width = texts.getWidth();
+                if (width > 0) {
+                    texts.setMinimumWidth(width);
+                }
+            }
             ((TextView) status).setText("Launching…");
         }
     }

@@ -123,6 +123,7 @@ public final class TsumigeMenu {
         LinearLayout.LayoutParams closeParams = new LinearLayout.LayoutParams(
                 TsumigeTheme.dp(context, 48), TsumigeTheme.dp(context, 48));
         close.setLayoutParams(closeParams);
+        close.setScaleType(ImageView.ScaleType.CENTER);
         close.setImageResource(R.drawable.tsumige_close);
         close.setColorFilter(theme.text, PorterDuff.Mode.SRC_IN);
         close.setContentDescription("Close menu");
