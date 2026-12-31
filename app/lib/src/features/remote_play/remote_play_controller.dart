@@ -274,8 +274,9 @@ class RemotePlayController extends Notifier<RemotePlayState> {
     _generation++;
     _addressTimer?.cancel();
     _addressTimer = null;
-    await _pairedSub?.cancel();
+    final paired = _pairedSub;
     _pairedSub = null;
+    if (paired != null) unawaited(paired.cancel());
     ref.read(remotePlayEnabledProvider.notifier).set(false);
     try {
       if (_link.isRunning) await _link.stop();
@@ -297,8 +298,9 @@ class RemotePlayController extends Notifier<RemotePlayState> {
     _generation++;
     _addressTimer?.cancel();
     _addressTimer = null;
-    await _pairedSub?.cancel();
+    final paired = _pairedSub;
     _pairedSub = null;
+    if (paired != null) unawaited(paired.cancel());
     try {
       await Future.wait<void>([
         _link.stop(),

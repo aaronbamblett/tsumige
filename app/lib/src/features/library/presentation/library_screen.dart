@@ -23,6 +23,7 @@ import '../../../utils/platform/platform_runtime.dart';
 import '../../../utils/prefs/app_prefs.dart';
 import '../../../utils/startup_time.dart';
 import '../../../utils/toast.dart';
+import '../../remote_play/remote_play_controller.dart';
 import '../../settings/presentation/sections/app_update_dialog.dart';
 import '../data/library_repository.dart';
 import '../domain/cover_source.dart';
@@ -116,6 +117,7 @@ class LibraryScreen extends HookConsumerWidget {
       if (!isDesktopPlatform) return null;
       final listener = _FocusInstalledRefreshListener(() {
         unawaited(ref.read(installedStatesProvider.notifier).refresh());
+        unawaited(ref.read(remotePlayControllerProvider.notifier).recheckAddress());
       });
       windowManager.addListener(listener);
       return () => windowManager.removeListener(listener);

@@ -18,6 +18,7 @@ import 'src/core/http_overrides.dart';
 import 'src/core/legacy_migration.dart';
 import 'src/features/library/data/library_repository.dart';
 import 'src/features/library/domain/launch_actions.dart';
+import 'src/features/remote_play/remote_play_controller.dart';
 import 'src/features/settings/presentation/appearance/widgets/app_theme_selector/app_theme_providers.dart';
 import 'src/features/settings/widgets/app_theme_mode_tile/app_theme_mode_tile.dart';
 import 'src/l10n/generated/app_localizations.dart';
@@ -160,12 +161,17 @@ Future<void> main() async {
     showOnStartup: showWindowOnStartup,
     shouldHideOnClose: appInstance == null
         ? null
-        : () => appInstance!.hasPendingPlay,
+        : () =>
+              appInstance!.hasPendingPlay ||
+              container.read(launchActionsProvider).phoneGameId != null,
+    onAppQuit: () =>
+        container.read(remotePlayControllerProvider.notifier).shutdown(),
   );
   registerFontLicenses();
   runApp(
     UncontrolledProviderScope(container: container, child: const TsumigeApp()),
   );
+  unawaited(container.read(remotePlayControllerProvider.notifier).startup());
   appReadyToShow.complete();
   if (Platform.isLinux && showWindowOnStartup) {
     await ensureDesktopWindowVisible();

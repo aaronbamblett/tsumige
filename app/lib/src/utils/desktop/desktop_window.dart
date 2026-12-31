@@ -38,6 +38,7 @@ Future<void> initDesktopWindow(
   SharedPreferences prefs, {
   bool showOnStartup = true,
   bool Function()? shouldHideOnClose,
+  Future<void> Function()? onAppQuit,
 }) async {
   if (!isDesktopPlatform) return;
 
@@ -84,7 +85,11 @@ Future<void> initDesktopWindow(
     }
     await windowManager.setPreventClose(true);
     await initDesktopFullscreen();
-    attachWindowGeometryListener(prefs, shouldHideOnClose: shouldHideOnClose);
+    attachWindowGeometryListener(
+      prefs,
+      shouldHideOnClose: shouldHideOnClose,
+      onAppQuit: onAppQuit,
+    );
     if (showOnStartup) {
       // Show after Flutter's first frame, not here — the rest of startup still
       // runs before runApp, and showing early flashes a blank window.

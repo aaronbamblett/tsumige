@@ -19,6 +19,8 @@ import 'sections/advanced_section.dart';
 import 'sections/appearance_section.dart';
 import 'sections/launching_section.dart';
 import 'sections/library_section.dart';
+import '../../remote_play/presentation/remote_play_section.dart';
+import '../../remote_play/remote_play_controller.dart';
 
 export 'sections/settings_widgets.dart'
     show folderOpenerProvider, pickFolderOrNull;
@@ -27,6 +29,7 @@ enum SettingsSection {
   appearance('Appearance', FluentIcons.color_24_regular),
   library('Library', FluentIcons.folder_24_regular),
   launching('Launching', FluentIcons.rocket_24_regular),
+  remotePlay('Remote Play', FluentIcons.phone_desktop_24_regular),
   advanced('Advanced', FluentIcons.wrench_24_regular),
   about('About', FluentIcons.info_24_regular);
 
@@ -86,15 +89,21 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
     SettingsSection.appearance => const AppearanceSection(),
     SettingsSection.library => const LibrarySection(),
     SettingsSection.launching => const LaunchingSection(),
+    SettingsSection.remotePlay => const RemotePlaySection(),
     SettingsSection.advanced => const AdvancedSection(),
     SettingsSection.about => const AboutSection(),
   };
 
-  List<SettingsSection> _visibleSections(bool isLinux) => [
+  List<SettingsSection> _visibleSections(
+    bool isLinux,
+    bool remoteSupported,
+  ) => [
     for (final section in SettingsSection.values)
-      if (isLinux ||
-          (section != SettingsSection.launching &&
-              section != SettingsSection.advanced))
+      if (section == SettingsSection.remotePlay
+          ? isLinux && remoteSupported
+          : isLinux ||
+              (section != SettingsSection.launching &&
+                  section != SettingsSection.advanced))
         section,
   ];
 
@@ -103,7 +112,8 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final isLinux = ref.watch(hostPlatformProvider).isLinux;
-    final sections = _visibleSections(isLinux);
+    final remoteSupported = ref.watch(remotePlayHostProvider).isSupported;
+    final sections = _visibleSections(isLinux, remoteSupported);
     if (!sections.contains(_section)) {
       _section = SettingsSection.appearance;
       SettingsDialog.lastSection = _section;
