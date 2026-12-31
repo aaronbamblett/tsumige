@@ -58,6 +58,8 @@ abstract class PhoneLinkLibrary {
   String? refusal(Game game);
 
   Future<void> choose(String gameId);
+
+  Future<bool> quit(String gameId);
 }
 
 abstract class PhoneLinkPhones {
@@ -232,6 +234,7 @@ class PhoneLink {
   _Pairing? _pairing;
   int _wrongTokens = 0;
   Future<void> _tail = Future<void>.value();
+  final Map<String, Future<bool>> _quitInFlight = {};
   final StreamController<PhoneDevice> _paired =
       StreamController<PhoneDevice>.broadcast();
 
@@ -442,6 +445,21 @@ class PhoneLink {
     }
   }
 
+  Future<bool> _serveIf(
+    HttpRequest request,
+    List<String> segments,
+    List<String> pattern,
+    String method,
+    Future<void> Function() serve,
+  ) async {
+    if (!_matches(segments, pattern)) return false;
+    if (request.method != method) {
+      throw const _HttpError(HttpStatus.methodNotAllowed, 'method-not-allowed');
+    }
+    await serve();
+    return true;
+  }
+
   Future<void> _route(HttpRequest request) async {
     List<String> segments;
     try {
@@ -457,39 +475,58 @@ class PhoneLink {
     if (!pairPath && !pairCodePath && !await _isPaired(request)) {
       throw const _HttpError(HttpStatus.unauthorized, 'not-paired');
     }
-    if (pairPath) {
-      if (request.method != 'POST') {
-        throw const _HttpError(HttpStatus.methodNotAllowed, 'method-not-allowed');
-      }
-      await _servePair(request);
+    if (await _serveIf(
+      request,
+      segments,
+      const ['v1', 'pair'],
+      'POST',
+      () => _servePair(request),
+    )) {
       return;
     }
-    if (pairCodePath) {
-      if (request.method != 'POST') {
-        throw const _HttpError(HttpStatus.methodNotAllowed, 'method-not-allowed');
-      }
-      await _servePairCode(request);
+    if (await _serveIf(
+      request,
+      segments,
+      const ['v1', 'pair-code'],
+      'POST',
+      () => _servePairCode(request),
+    )) {
       return;
     }
-    if (_matches(segments, const ['v1', 'library'])) {
-      if (request.method != 'GET') {
-        throw const _HttpError(HttpStatus.methodNotAllowed, 'method-not-allowed');
-      }
-      await _serveLibrary(request);
+    if (await _serveIf(
+      request,
+      segments,
+      const ['v1', 'library'],
+      'GET',
+      () => _serveLibrary(request),
+    )) {
       return;
     }
-    if (_matches(segments, const ['v1', 'status'])) {
-      if (request.method != 'GET') {
-        throw const _HttpError(HttpStatus.methodNotAllowed, 'method-not-allowed');
-      }
-      await _serveStatus(request);
+    if (await _serveIf(
+      request,
+      segments,
+      const ['v1', 'status'],
+      'GET',
+      () => _serveStatus(request),
+    )) {
       return;
     }
-    if (_matches(segments, const ['v1', 'play'])) {
-      if (request.method != 'POST') {
-        throw const _HttpError(HttpStatus.methodNotAllowed, 'method-not-allowed');
-      }
-      await _servePlay(request);
+    if (await _serveIf(
+      request,
+      segments,
+      const ['v1', 'play'],
+      'POST',
+      () => _servePlay(request),
+    )) {
+      return;
+    }
+    if (await _serveIf(
+      request,
+      segments,
+      const ['v1', 'quit'],
+      'POST',
+      () => _serveQuit(request),
+    )) {
       return;
     }
     if (segments.length >= 4 &&
@@ -828,6 +865,14 @@ class PhoneLink {
       throw const _HttpError(HttpStatus.notFound, 'not-found');
     }
     if (snapshot.runningId != null) {
+      if (snapshot.runningId == gameId && snapshot.runningOnPhone) {
+        await library.choose(gameId);
+        final resumed = request.response;
+        resumed.statusCode = HttpStatus.noContent;
+        resumed.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
+        await resumed.close();
+        return;
+      }
       throw _HttpError(HttpStatus.conflict, 'already-running', {
         'gameId': snapshot.runningId,
         'onPhone': snapshot.runningOnPhone,
@@ -844,6 +889,45 @@ class PhoneLink {
       });
     }
     await library.choose(gameId);
+    final response = request.response;
+    response.statusCode = HttpStatus.noContent;
+    response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
+    await response.close();
+  }
+
+  Future<void> _serveQuit(HttpRequest request) async {
+    final body = await _readJsonBody(request);
+    final gameId = body['gameId'];
+    if (gameId is! String) {
+      throw const _HttpError(HttpStatus.badRequest, 'bad-request');
+    }
+    final PhoneLibraryData snapshot = await library.read();
+    if (snapshot.runningId == null) {
+      final done = request.response;
+      done.statusCode = HttpStatus.noContent;
+      done.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
+      await done.close();
+      return;
+    }
+    if (snapshot.runningId != gameId || !snapshot.runningOnPhone) {
+      throw const _HttpError(HttpStatus.conflict, 'not-on-phone');
+    }
+    final inFlight = _quitInFlight[gameId];
+    final bool ok;
+    if (inFlight != null) {
+      ok = await inFlight;
+    } else {
+      final call = library.quit(gameId);
+      _quitInFlight[gameId] = call;
+      try {
+        ok = await call;
+      } finally {
+        _quitInFlight.remove(gameId);
+      }
+    }
+    if (!ok) {
+      throw const _HttpError(HttpStatus.internalServerError, 'quit-failed');
+    }
     final response = request.response;
     response.statusCode = HttpStatus.noContent;
     response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');

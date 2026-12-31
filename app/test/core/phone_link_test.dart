@@ -4,6 +4,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -94,6 +95,18 @@ class _FakeLibrary implements PhoneLinkLibrary {
   @override
   Future<void> choose(String gameId) async {
     chosen.add(gameId);
+  }
+
+  final quitCalls = <String>[];
+  bool quitResult = true;
+  Completer<void>? quitGate;
+
+  @override
+  Future<bool> quit(String gameId) async {
+    quitCalls.add(gameId);
+    final gate = quitGate;
+    if (gate != null) await gate.future;
+    return quitResult;
   }
 }
 
@@ -732,8 +745,42 @@ void main() {
     harness.library.data = PhoneLibraryData(
       games: [_simpleGame('g1')],
       groups: [],
+      installed: {'g1': false},
+      runningId: 'g1',
+      runningOnPhone: true,
+    );
+    harness.library.refusals['g1'] = 'Steam games only';
+    final resumed = await harness.post(
+      '/v1/play',
+      {'gameId': 'g1'},
+      auth: auth,
+    );
+    expect(resumed.status, 204);
+    expect(resumed.body, isEmpty);
+    expect(harness.library.chosen, ['g1', 'g1']);
+    harness.library.refusals.clear();
+    harness.library.data = PhoneLibraryData(
+      games: [_simpleGame('g1')],
+      groups: [],
       installed: {},
       runningId: 'g1',
+      runningOnPhone: false,
+    );
+    final onPc = await harness.post(
+      '/v1/play',
+      {'gameId': 'g1'},
+      auth: auth,
+    );
+    expect(onPc.status, 409);
+    expect(
+      onPc.json,
+      {'error': 'already-running', 'gameId': 'g1', 'onPhone': false},
+    );
+    harness.library.data = PhoneLibraryData(
+      games: [_simpleGame('g1')],
+      groups: [],
+      installed: {},
+      runningId: 'g2',
       runningOnPhone: true,
     );
     final running = await harness.post(
@@ -744,9 +791,112 @@ void main() {
     expect(running.status, 409);
     expect(
       running.json,
-      {'error': 'already-running', 'gameId': 'g1', 'onPhone': true},
+      {'error': 'already-running', 'gameId': 'g2', 'onPhone': true},
     );
-    expect(harness.library.chosen, ['g1']);
+    expect(harness.library.chosen, ['g1', 'g1']);
+  });
+
+  test('quit ends the phone game and joins concurrent quits', () async {
+    final harness = await _startHarness(
+      data: PhoneLibraryData(
+        games: [_simpleGame('g1'), _simpleGame('g2')],
+        groups: [],
+        installed: {},
+        runningId: 'g1',
+        runningOnPhone: true,
+      ),
+    );
+    addTearDown(harness.close);
+    final paired = await _pair(harness, token: _pairToken(harness.link));
+    final auth = 'Bearer ${paired['phoneId']}.${paired['secret']}';
+    harness.library.quitResult = true;
+    final ended = await harness.post(
+      '/v1/quit',
+      {'gameId': 'g1'},
+      auth: auth,
+    );
+    expect(ended.status, 204);
+    expect(ended.body, isEmpty);
+    expect(harness.library.quitCalls, ['g1']);
+    harness.library.quitResult = false;
+    final failed = await harness.post(
+      '/v1/quit',
+      {'gameId': 'g1'},
+      auth: auth,
+    );
+    expect(failed.status, 500);
+    expect(failed.json, {'error': 'quit-failed'});
+    harness.library.data = PhoneLibraryData(
+      games: [_simpleGame('g1'), _simpleGame('g2')],
+      groups: [],
+      installed: {},
+      runningId: null,
+      runningOnPhone: false,
+    );
+    final idleCalls = harness.library.quitCalls.length;
+    final idle = await harness.post(
+      '/v1/quit',
+      {'gameId': 'g1'},
+      auth: auth,
+    );
+    expect(idle.status, 204);
+    expect(idle.body, isEmpty);
+    expect(harness.library.quitCalls.length, idleCalls);
+    harness.library.data = PhoneLibraryData(
+      games: [_simpleGame('g1'), _simpleGame('g2')],
+      groups: [],
+      installed: {},
+      runningId: 'g2',
+      runningOnPhone: true,
+    );
+    final other = await harness.post(
+      '/v1/quit',
+      {'gameId': 'g1'},
+      auth: auth,
+    );
+    expect(other.status, 409);
+    expect(other.json, {'error': 'not-on-phone'});
+    expect(harness.library.quitCalls.length, idleCalls);
+    harness.library.data = PhoneLibraryData(
+      games: [_simpleGame('g1'), _simpleGame('g2')],
+      groups: [],
+      installed: {},
+      runningId: 'g1',
+      runningOnPhone: false,
+    );
+    final onPc = await harness.post(
+      '/v1/quit',
+      {'gameId': 'g1'},
+      auth: auth,
+    );
+    expect(onPc.status, 409);
+    expect(onPc.json, {'error': 'not-on-phone'});
+    expect(harness.library.quitCalls.length, idleCalls);
+    harness.library.data = PhoneLibraryData(
+      games: [_simpleGame('g1'), _simpleGame('g2')],
+      groups: [],
+      installed: {},
+      runningId: 'g1',
+      runningOnPhone: true,
+    );
+    harness.library.quitResult = true;
+    harness.library.quitCalls.clear();
+    harness.library.quitGate = Completer<void>();
+    final first = harness.post('/v1/quit', {'gameId': 'g1'}, auth: auth);
+    final second = harness.post('/v1/quit', {'gameId': 'g1'}, auth: auth);
+    for (var i = 0;
+        i < 100 && harness.library.quitCalls.isEmpty;
+        i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    expect(harness.library.quitCalls.length, 1);
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    harness.library.quitGate!.complete();
+    harness.library.quitGate = null;
+    final answers = await Future.wait([first, second]);
+    expect(answers[0].status, 204);
+    expect(answers[1].status, 204);
+    expect(harness.library.quitCalls, ['g1']);
   });
 
   test('huge and broken bodies fail but the server keeps answering', () async {
