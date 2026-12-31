@@ -46,7 +46,7 @@ class _FilterSheet extends ConsumerWidget {
               groupValue: adult,
               onChanged: (next) {
                 if (next != null) {
-                  ref.read(adultFilterProvider.notifier).state = next;
+                  setAdultFilter(ref, next);
                 }
               },
               child: Column(
@@ -75,7 +75,7 @@ class _FilterSheet extends ConsumerWidget {
               groupValue: installed,
               onChanged: (next) {
                 if (next != null) {
-                  ref.read(installedFilterProvider.notifier).state = next;
+                  setInstalledFilter(ref, next);
                 }
               },
               child: Column(

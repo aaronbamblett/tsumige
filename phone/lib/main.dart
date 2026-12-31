@@ -8,11 +8,18 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tsumige_shared/tsumige_shared.dart';
 
+import 'src/library/library_preferences.dart';
 import 'src/library/router.dart';
 
-void main() {
+Future<void> main() async {
   registerFontLicenses();
-  runApp(const ProviderScope(child: TsumigePhoneApp()));
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(
+    ProviderScope(
+      overrides: await libraryPreferenceOverrides(),
+      child: const TsumigePhoneApp(),
+    ),
+  );
 }
 
 class TsumigePhoneApp extends StatelessWidget {

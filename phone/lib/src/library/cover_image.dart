@@ -78,6 +78,18 @@ class _ArtPlaceholder extends StatelessWidget {
   }
 }
 
+ImageProvider coverArtImage({
+  required File file,
+  required String version,
+  int? cacheWidth,
+  int? cacheHeight,
+}) => ResizeImage(
+  VersionedFileImage(file, version: version),
+  width: cacheWidth,
+  height: cacheHeight,
+  policy: ResizeImagePolicy.fit,
+);
+
 class _ArtImage extends StatelessWidget {
   const _ArtImage({
     required this.file,
@@ -98,10 +110,11 @@ class _ArtImage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Image(
-      image: ResizeImage(
-        VersionedFileImage(file, version: version),
-        width: cacheWidth,
-        height: cacheHeight,
+      image: coverArtImage(
+        file: file,
+        version: version,
+        cacheWidth: cacheWidth,
+        cacheHeight: cacheHeight,
       ),
       fit: fit,
       alignment: alignment,

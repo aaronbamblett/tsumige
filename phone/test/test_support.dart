@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:hooks_riverpod/misc.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tsumige_phone/src/library/router.dart';
 import 'package:tsumige_phone/src/link/link_cache.dart';
@@ -33,6 +34,8 @@ LinkGame game({
   int playtimeSeconds = 0,
   String? lastPlayedAt,
   String? addedAt,
+  String? description = 'A tale.',
+  List<String> tags = const ['Mystery'],
 }) => LinkGame(
   id: id,
   title: title ?? 'Game $id',
@@ -47,8 +50,8 @@ LinkGame game({
   lengthMinutes: 600,
   developers: const ['Dev One'],
   language: 'English',
-  description: 'A tale.',
-  tags: const ['Mystery'],
+  description: description,
+  tags: tags,
   status: 'Finished',
   favourite: true,
   adult: adult,
@@ -77,6 +80,7 @@ class FakeLibraryNotifier extends LibraryNotifier {
   LibraryState _state;
   int refreshes = 0;
   void Function()? onRefresh;
+  Duration refreshDelay = Duration.zero;
 
   @override
   LibraryState build() => _state;
@@ -84,6 +88,7 @@ class FakeLibraryNotifier extends LibraryNotifier {
   @override
   Future<void> refresh() async {
     refreshes++;
+    if (refreshDelay != Duration.zero) await Future.delayed(refreshDelay);
     onRefresh?.call();
   }
 
@@ -99,18 +104,12 @@ class FakePlayerClient implements PlayerClient {
   PlayResult result;
   Completer<PlayResult>? gate;
   int plays = 0;
-  int quits = 0;
 
   @override
   Future<PlayResult> play(LinkGame game) async {
     plays++;
     if (gate != null) return gate!.future;
     return result;
-  }
-
-  @override
-  Future<void> quit() async {
-    quits++;
   }
 }
 
@@ -126,12 +125,22 @@ class FakePlay extends PlayController {
       );
 
   final chosen = <String>[];
+  final quitIds = <String>[];
   LinkError? chooseError;
+  LinkError? quitError;
+  Duration chooseDelay = Duration.zero;
 
   @override
   Future<void> choose(String gameId) async {
     chosen.add(gameId);
+    if (chooseDelay != Duration.zero) await Future.delayed(chooseDelay);
     if (chooseError != null) throw chooseError!;
+  }
+
+  @override
+  Future<void> quit(String gameId) async {
+    quitIds.add(gameId);
+    if (quitError != null) throw quitError!;
   }
 
   @override
@@ -160,6 +169,7 @@ Future<({GoRouter router, FakeLibraryNotifier library})> pumpPhone(
   FakePlayerClient? player,
   FakePlay? play,
   File? Function(ArtRequest request)? art,
+  List<Override> extraOverrides = const [],
 }) async {
   final fakeLibrary = FakeLibraryNotifier(libraryState);
   final router = buildPhoneRouter();
@@ -177,6 +187,7 @@ Future<({GoRouter router, FakeLibraryNotifier library})> pumpPhone(
         ),
         playerClientProvider.overrideWithValue(player ?? FakePlayerClient()),
         playProvider.overrideWithValue(play ?? FakePlay()),
+        ...extraOverrides,
       ],
       child: MaterialApp.router(
         routerConfig: router,
