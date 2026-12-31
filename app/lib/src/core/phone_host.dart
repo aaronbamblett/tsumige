@@ -44,9 +44,9 @@ typedef PhoneHostCommandRunner =
 
 String? pickBindAddress(
   String routeTable,
-  Map<String, List<String>> addressesByInterface, [
-  Map<String, int>? interfaceTypes,
-]) {
+  Map<String, List<String>> addressesByInterface,
+  Map<String, int> interfaceTypes,
+) {
   String? bestIface;
   int? bestMetric;
   for (final line in const LineSplitter().convert(routeTable)) {
@@ -54,7 +54,7 @@ String? pickBindAddress(
     if (cols.length < 8) continue;
     if (cols[1] == 'Destination' || cols[1] != '00000000') continue;
     if (cols[7] != '00000000') continue;
-    if (interfaceTypes != null && interfaceTypes[cols[0]] != 1) continue;
+    if (interfaceTypes[cols[0]] != 1) continue;
     final metric = int.tryParse(cols[6]);
     if (metric == null) continue;
     if (bestMetric == null || metric < bestMetric) {
@@ -248,28 +248,34 @@ class PhoneHost {
 
   Future<void> stop() => _enqueue(_stop);
 
-  Future<void> addPhone(String name, String certificatePem) {
+  Future<PhoneDevice> addPhone(String name, String certificatePem) {
+    PhoneDevice? added;
     return _enqueue(() => _editPhones((root) {
-      final certificate = _singleCertificate(certificatePem);
-      if (certificate == null) {
-        throw const PhoneHostException('That certificate is not valid.');
-      }
-      final clean = _cleanPhoneName(name);
-      final devices = _namedDevices(root);
-      for (final device in devices) {
-        if (device['cert'] == certificate) {
-          device['name'] = clean;
-          device['uuid'] ??= _newUuid();
-          return;
-        }
-      }
-      devices.add({
-        'name': clean,
-        'cert': certificate,
-        'uuid': _newUuid(),
-        'enabled': true,
-      });
-    }));
+          final certificate = _singleCertificate(certificatePem);
+          if (certificate == null) {
+            throw const PhoneHostException('That certificate is not valid.');
+          }
+          final clean = _cleanPhoneName(name);
+          final devices = _namedDevices(root);
+          for (final device in devices) {
+            if (device['cert'] == certificate) {
+              device['name'] = clean;
+              final kept = device['uuid'];
+              final id = kept is String ? kept : _newUuid();
+              device['uuid'] = id;
+              added = PhoneDevice(id: id, name: clean);
+              return;
+            }
+          }
+          final id = _newUuid();
+          devices.add({
+            'name': clean,
+            'cert': certificate,
+            'uuid': id,
+            'enabled': true,
+          });
+          added = PhoneDevice(id: id, name: clean);
+        })).then((_) => added!);
   }
 
   Future<void> removePhone(String id) {
@@ -308,6 +314,11 @@ class PhoneHost {
       return null;
     }
   }
+
+  File get certificateFile => _certificateFile;
+
+  File get privateKeyFile =>
+      File(p.join(_settingsDir.path, 'credentials', 'cakey.pem'));
 
   static Future<String?> _defaultAddressLookup() async {
     try {

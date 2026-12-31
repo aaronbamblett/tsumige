@@ -442,7 +442,10 @@ void main() {
       }, types),
       '192.168.1.10',
     );
-    expect(pickBindAddress('Iface\tDestination\n', const {}), isNull);
+    expect(
+      pickBindAddress('Iface\tDestination\n', const {}, const {}),
+      isNull,
+    );
     expect(
       pickBindAddress(table, const {
         'eth0': ['127.0.0.1'],
@@ -701,10 +704,12 @@ void main() {
           'named_devices': [],
         },
       });
-      await host.addPhone('  Pixel\t9\n', _certA);
+      final added = await host.addPhone('  Pixel\t9\n', _certA);
+      expect(added.name, 'Pixel9');
+      expect(added.id, isNotEmpty);
       var phones = await host.phones();
       expect(phones.map((p) => p.name), ['Pixel9']);
-      expect(phones.single.id, isNotEmpty);
+      expect(phones.single.id, added.id);
       var state = readState();
       expect(state['username'], 'u');
       expect(state['other'], 1);
@@ -722,7 +727,9 @@ void main() {
         0x180,
       );
 
-      await host.addPhone('Renamed', _certA);
+      final renamed = await host.addPhone('Renamed', _certA);
+      expect(renamed.id, added.id);
+      expect(renamed.name, 'Renamed');
       phones = await host.phones();
       expect(phones, hasLength(1));
       expect(phones.single.name, 'Renamed');
@@ -916,6 +923,32 @@ void main() {
         ['id-b'],
       );
     });
+  });
+
+  test('certificate and key are exposed as files', () {
+    final host = makeHost();
+    expect(
+      host.certificateFile.path,
+      p.join(
+        temp.path,
+        'phone',
+        'host',
+        'sunshine',
+        'credentials',
+        'cacert.pem',
+      ),
+    );
+    expect(
+      host.privateKeyFile.path,
+      p.join(
+        temp.path,
+        'phone',
+        'host',
+        'sunshine',
+        'credentials',
+        'cakey.pem',
+      ),
+    );
   });
 
   test('two overlapping calls run one after the other', () async {

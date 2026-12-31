@@ -183,6 +183,22 @@ String expandTilde(String value, Map<String, String> hostEnv) {
 String? _nonEmpty(String? value) =>
     value == null || value.isEmpty ? null : value;
 
+/// Why [game] cannot be started from a paired phone, or null when it can.
+/// Steam games and patcher tools have no phone path; the server reuses this
+/// text for its library and play answers so both stay identical.
+String? phonePlayRefusal(
+  Game game,
+  HostPlatform host, {
+  String? overrideExe,
+}) {
+  final mode = effectiveLaunchMode(game, host);
+  if (mode == LaunchMode.steam) {
+    return "Steam games can't be played from your phone yet";
+  }
+  if (overrideExe != null) return "Patchers can't be run from your phone";
+  return null;
+}
+
 LaunchCommand buildLaunchCommand(
   Game game,
   LaunchDefaults defaults, {
@@ -199,13 +215,9 @@ LaunchCommand buildLaunchCommand(
     if (host.os != HostOs.linux) {
       throw const LaunchConfigError('Phone play needs Linux');
     }
-    if (mode == LaunchMode.steam) {
-      throw const LaunchConfigError(
-          "Steam games can't be played from your phone yet");
-    }
-    if (overrideExe != null) {
-      throw const LaunchConfigError("Patchers can't be run from your phone");
-    }
+    final refusal =
+        phonePlayRefusal(game, host, overrideExe: overrideExe);
+    if (refusal != null) throw LaunchConfigError(refusal);
   }
   final unavailable = launchModeUnavailableMessage(mode, host);
   if (unavailable != null) throw LaunchConfigError(unavailable);
