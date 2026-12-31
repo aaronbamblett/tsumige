@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Aaron Bamblett
+// Copyright (c) Aaron Bamblett
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -13,11 +13,12 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/widgets.dart';
 import 'package:path/path.dart' as p;
 
+import '../features/library/domain/cover_source.dart';
 import '../features/library/domain/vndb_markup.dart';
+import 'atomic_write.dart';
 import 'model.dart';
 import 'paths.dart';
 import 'phone_host.dart';
-import 'phone_play.dart';
 
 const int _maxBodyBytes = 16 * 1024;
 const int _maxDrainedBytes = 1024 * 1024;
@@ -25,9 +26,7 @@ const Duration _pairingLifetime = Duration(minutes: 10);
 const int _maxWrongTokens = 5;
 const int _maxConnections = 32;
 const Duration _idleTimeout = Duration(seconds: 30);
-const Duration _bodyTimeout = Duration(seconds: 10);
-const int _streamHttpPort = 48189;
-const int _streamHttpsPort = 48184;
+const Duration _defaultBodyTimeout = Duration(seconds: 10);
 const String _streamApp = 'Tsumige';
 
 class PhoneLibraryData {
@@ -76,16 +75,18 @@ class _Pairing {
   final DateTime expiresAt;
 }
 
-class _TooLarge {
-  const _TooLarge();
+/// An answer the server sends on purpose: status, error code and extra fields.
+class _HttpError implements Exception {
+  const _HttpError(this.status, this.code, [this.extra = const {}]);
+
+  final int status;
+  final String code;
+  final Map<String, Object?> extra;
 }
 
-class _BodyDropped {
+/// The server destroyed a connection while its body was still arriving.
+class _BodyDropped implements Exception {
   const _BodyDropped();
-}
-
-class _BadRequest {
-  const _BadRequest();
 }
 
 String _base64(List<int> bytes) =>
@@ -97,28 +98,6 @@ bool _constantTimeEquals(List<int> a, List<int> b) {
     diff |= a[i] ^ b[i];
   }
   return diff == 0;
-}
-
-String _cleanPhoneName(String name) {
-  var clean = name.trim().replaceAll(RegExp(r'[\x00-\x1F\x7F]'), '');
-  if (clean.length > 64) clean = clean.substring(0, 64);
-  return clean.isEmpty ? 'Phone' : clean;
-}
-
-List<int>? _singleCertDer(String pem) {
-  final text = pem.trim();
-  const begin = '-----BEGIN CERTIFICATE-----';
-  const end = '-----END CERTIFICATE-----';
-  if (!text.startsWith(begin) || !text.endsWith(end)) return null;
-  final inner = text.substring(begin.length, text.length - end.length);
-  if (inner.contains('-----BEGIN') || inner.contains('-----END')) {
-    return null;
-  }
-  try {
-    return base64.decode(inner.replaceAll(RegExp(r'\s'), ''));
-  } catch (_) {
-    return null;
-  }
 }
 
 ContentType _artContentType(String path) {
@@ -133,30 +112,6 @@ ContentType _artContentType(String path) {
     default:
       return ContentType('image', 'webp');
   }
-}
-
-const Map<String, String> _languageNames = {
-  'ja': 'Japanese',
-  'en': 'English',
-  'zh': 'Chinese',
-  'zh-Hant': 'Chinese (Traditional)',
-  'ko': 'Korean',
-  'ru': 'Russian',
-  'de': 'German',
-  'fr': 'French',
-  'es': 'Spanish',
-  'it': 'Italian',
-  'pt-br': 'Portuguese (Brazil)',
-  'pl': 'Polish',
-  'uk': 'Ukrainian',
-  'vi': 'Vietnamese',
-  'th': 'Thai',
-  'id': 'Indonesian',
-};
-
-String? _languageName(String? code) {
-  if (code == null || code.isEmpty) return null;
-  return _languageNames[code] ?? code;
 }
 
 bool _matches(List<String> segments, List<String> pattern) {
@@ -175,8 +130,10 @@ class PhoneLink {
     required this.pcName,
     DateTime Function()? clock,
     Random? random,
+    Duration? bodyTimeout,
   })  : clock = clock ?? (() => DateTime.now().toUtc()),
-        random = random ?? Random.secure();
+        random = random ?? Random.secure(),
+        bodyTimeout = bodyTimeout ?? _defaultBodyTimeout;
 
   static const port = 48170;
 
@@ -186,6 +143,7 @@ class PhoneLink {
   final String Function() pcName;
   final DateTime Function() clock;
   final Random random;
+  final Duration bodyTimeout;
 
   HttpServer? _server;
   StreamSubscription<HttpRequest>? _subscription;
@@ -193,7 +151,7 @@ class PhoneLink {
   String? _certHash;
   _Pairing? _pairing;
   int _wrongTokens = 0;
-  int _active = 0;
+  Future<void> _tail = Future<void>.value();
   final StreamController<PhoneDevice> _paired =
       StreamController<PhoneDevice>.broadcast();
 
@@ -203,23 +161,23 @@ class PhoneLink {
 
   File get _linkFile => File(p.join(dir.root, 'phone', 'link.json'));
 
-  File get _certificateFile => File(p.join(
-        dir.root,
-        'phone',
-        'host',
-        'sunshine',
-        'credentials',
-        'cacert.pem',
-      ));
+  File get _certificateFile => phoneCertificateFile(dir);
 
-  File get _privateKeyFile => File(p.join(
-        dir.root,
-        'phone',
-        'host',
-        'sunshine',
-        'credentials',
-        'cakey.pem',
-      ));
+  File get _privateKeyFile => phonePrivateKeyFile(dir);
+
+  /// Every change to the phones file runs through here, so a pairing can
+  /// never read between another phone's read and write and bring it back.
+  Future<T> _enqueue<T>(Future<T> Function() work) {
+    final done = Completer<T>();
+    _tail = _tail.then((_) async {
+      try {
+        done.complete(await work());
+      } catch (error, stack) {
+        done.completeError(error, stack);
+      }
+    });
+    return done.future;
+  }
 
   Future<void> start(String address, {int port = PhoneLink.port}) async {
     if (_server != null) {
@@ -237,7 +195,7 @@ class PhoneLink {
     } catch (_) {
       throw const PhoneHostException('The phone link could not be started.');
     }
-    final der = _singleCertDer(certPem);
+    final der = singleCertificateDer(certPem);
     if (der == null) {
       throw const PhoneHostException('The phone link could not be started.');
     }
@@ -267,7 +225,6 @@ class PhoneLink {
     _server = null;
     _address = null;
     _certHash = null;
-    _active = 0;
     await _subscription?.cancel();
     _subscription = null;
     if (server != null) await server.close(force: true);
@@ -297,11 +254,13 @@ class PhoneLink {
     _pairing = null;
   }
 
-  Future<void> removePhone(String id) async {
-    final entries = await _readLinkEntries();
-    entries.removeWhere((entry) => entry['id'] == id);
-    await _writeLinkEntries(entries);
-    await phones.remove(id);
+  Future<void> removePhone(String id) {
+    return _enqueue(() async {
+      final entries = await _readLinkEntries();
+      entries.removeWhere((entry) => entry['id'] == id);
+      await _writeLinkEntries(entries);
+      await phones.remove(id);
+    });
   }
 
   Future<List<Map<String, Object?>>> _readLinkEntries() async {
@@ -326,9 +285,18 @@ class PhoneLink {
 
   Future<void> _writeLinkEntries(List<Map<String, Object?>> entries) async {
     await _linkFile.parent.create(recursive: true);
-    await writeFileAtomically(_linkFile, jsonEncode({'phones': entries}));
-    final result = await Process.run('chmod', ['600', _linkFile.path]);
-    if (result.exitCode != 0) {
+    try {
+      await writeFileAtomically(
+        _linkFile,
+        jsonEncode({'phones': entries}),
+        prepare: (tmp) async {
+          final chmod = await Process.run('chmod', ['600', tmp.path]);
+          if (chmod.exitCode != 0) {
+            throw ProcessException('chmod', ['600', tmp.path]);
+          }
+        },
+      );
+    } catch (_) {
       throw const PhoneHostException('The phone link could not save a phone.');
     }
   }
@@ -350,16 +318,8 @@ class PhoneLink {
     await response.close();
   }
 
-  Future<void> _methodNotAllowed(HttpRequest request) {
-    return _sendJson(
-      request,
-      HttpStatus.methodNotAllowed,
-      {'error': 'method-not-allowed'},
-    );
-  }
-
   Future<void> _serve(HttpRequest request) async {
-    if (_active >= _maxConnections) {
+    if ((_server?.connectionsInfo().active ?? 1) > _maxConnections) {
       try {
         await _sendJson(
           request,
@@ -369,68 +329,65 @@ class PhoneLink {
       } catch (_) {}
       return;
     }
-    _active++;
     try {
       await _route(request);
-    } catch (error) {
-      if (error is! HttpException && error is! SocketException) {
-        debugPrint('phone link request failed');
-      }
+    } on _BodyDropped {
+      return;
+    } on _HttpError catch (error) {
       try {
-        final response = request.response;
-        response.statusCode = HttpStatus.internalServerError;
-        response.headers.contentType = ContentType.json;
-        response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
-        response.write('{"error":"failed"}');
-        await response.close();
+        await _sendJson(request, error.status, {
+          'error': error.code,
+          ...error.extra,
+        });
       } catch (_) {}
-    } finally {
-      _active--;
+    } catch (_) {
+      debugPrint('phone link request failed');
+      try {
+        await _sendJson(request, HttpStatus.internalServerError, {
+          'error': 'failed',
+        });
+      } catch (_) {}
     }
   }
 
   Future<void> _route(HttpRequest request) async {
-    final segments = [
-      for (final part in request.uri.pathSegments)
-        if (part.isNotEmpty) part,
-    ];
+    List<String> segments;
+    try {
+      segments = [
+        for (final part in request.uri.pathSegments)
+          if (part.isNotEmpty) part,
+      ];
+    } catch (_) {
+      segments = const ['v1', 'unknown-path'];
+    }
     final pairPath = _matches(segments, const ['v1', 'pair']);
     if (!pairPath && !await _isPaired(request)) {
-      await _sendJson(
-        request,
-        HttpStatus.unauthorized,
-        {'error': 'not-paired'},
-      );
-      return;
+      throw const _HttpError(HttpStatus.unauthorized, 'not-paired');
     }
     if (pairPath) {
       if (request.method != 'POST') {
-        await _methodNotAllowed(request);
-        return;
+        throw const _HttpError(HttpStatus.methodNotAllowed, 'method-not-allowed');
       }
       await _servePair(request);
       return;
     }
     if (_matches(segments, const ['v1', 'library'])) {
       if (request.method != 'GET') {
-        await _methodNotAllowed(request);
-        return;
+        throw const _HttpError(HttpStatus.methodNotAllowed, 'method-not-allowed');
       }
       await _serveLibrary(request);
       return;
     }
     if (_matches(segments, const ['v1', 'status'])) {
       if (request.method != 'GET') {
-        await _methodNotAllowed(request);
-        return;
+        throw const _HttpError(HttpStatus.methodNotAllowed, 'method-not-allowed');
       }
       await _serveStatus(request);
       return;
     }
     if (_matches(segments, const ['v1', 'play'])) {
       if (request.method != 'POST') {
-        await _methodNotAllowed(request);
-        return;
+        throw const _HttpError(HttpStatus.methodNotAllowed, 'method-not-allowed');
       }
       await _servePlay(request);
       return;
@@ -440,8 +397,7 @@ class PhoneLink {
         segments[1] == 'art' &&
         (segments[2] == 'cover' || segments[2] == 'background')) {
       if (request.method != 'GET') {
-        await _methodNotAllowed(request);
-        return;
+        throw const _HttpError(HttpStatus.methodNotAllowed, 'method-not-allowed');
       }
       await _serveArt(
         request,
@@ -450,7 +406,7 @@ class PhoneLink {
       );
       return;
     }
-    await _sendJson(request, HttpStatus.notFound, {'error': 'not-found'});
+    throw const _HttpError(HttpStatus.notFound, 'not-found');
   }
 
   Future<bool> _isPaired(HttpRequest request) async {
@@ -480,38 +436,42 @@ class PhoneLink {
     return _constantTimeEquals(utf8.encode(actual), utf8.encode(expected));
   }
 
+  Future<void> _drop(HttpRequest request) async {
+    try {
+      await request.response.detachSocket().then((socket) {
+        socket.destroy();
+      });
+    } catch (_) {}
+  }
+
   Future<List<int>> _readBody(HttpRequest request) async {
     final out = <int>[];
     var total = 0;
     var tooLarge = false;
     try {
-      await for (final chunk in request.timeout(_bodyTimeout)) {
-        total += chunk.length;
-        if (total > _maxDrainedBytes) {
-          try {
-            await request.response.detachSocket().then((socket) {
-              socket.destroy();
-            });
-          } catch (_) {}
-          throw const _BodyDropped();
-        }
-        if (!tooLarge) {
-          out.addAll(chunk);
-          if (out.length > _maxBodyBytes) {
-            tooLarge = true;
-            out.clear();
+      await Future<void>(() async {
+        await for (final chunk in request) {
+          total += chunk.length;
+          if (total > _maxDrainedBytes) {
+            await _drop(request);
+            throw const _BodyDropped();
+          }
+          if (!tooLarge) {
+            out.addAll(chunk);
+            if (out.length > _maxBodyBytes) {
+              tooLarge = true;
+              out.clear();
+            }
           }
         }
-      }
+      }).timeout(bodyTimeout);
     } on TimeoutException {
-      try {
-        await request.response.detachSocket().then((socket) {
-          socket.destroy();
-        });
-      } catch (_) {}
+      await _drop(request);
       throw const _BodyDropped();
     }
-    if (tooLarge) throw const _TooLarge();
+    if (tooLarge) {
+      throw const _HttpError(413, 'too-large');
+    }
     return out;
   }
 
@@ -519,98 +479,84 @@ class PhoneLink {
     final bytes = await _readBody(request);
     try {
       final decoded = jsonDecode(utf8.decode(bytes));
-      if (decoded is! Map<String, Object?>) throw const _BadRequest();
-      return decoded;
-    } catch (_) {
-      throw const _BadRequest();
+      if (decoded is Map<String, Object?>) return decoded;
+    } catch (_) {}
+    throw const _HttpError(HttpStatus.badRequest, 'bad-request');
+  }
+
+  void _spendPairing(_Pairing pairing) {
+    if (!identical(_pairing, pairing)) {
+      throw const _HttpError(HttpStatus.forbidden, 'code-expired');
+    }
+    _pairing = null;
+  }
+
+  void _countWrongToken(_Pairing pairing) {
+    if (identical(_pairing, pairing) &&
+        !clock().isAfter(pairing.expiresAt)) {
+      _wrongTokens++;
+      if (_wrongTokens >= _maxWrongTokens) _pairing = null;
     }
   }
 
   Future<void> _servePair(HttpRequest request) async {
-    final Map<String, Object?> body;
-    try {
-      body = await _readJsonBody(request);
-    } on _TooLarge {
-      await _sendJson(request, 413, {'error': 'too-large'});
-      return;
-    } on _BodyDropped {
-      return;
-    } on _BadRequest {
-      await _sendJson(
-        request,
-        HttpStatus.badRequest,
-        {'error': 'bad-request'},
-      );
-      return;
-    }
+    final body = await _readJsonBody(request);
     final token = body['token'];
     final name = body['name'];
     final certificate = body['certificate'];
     if (token is! String || name is! String || certificate is! String) {
-      await _sendJson(
-        request,
-        HttpStatus.badRequest,
-        {'error': 'bad-request'},
-      );
-      return;
+      throw const _HttpError(HttpStatus.badRequest, 'bad-request');
     }
     final pairing = _pairing;
     final now = clock();
     if (pairing == null ||
         now.isAfter(pairing.expiresAt) ||
         !_constantTimeEquals(utf8.encode(token), utf8.encode(pairing.token))) {
-      if (pairing != null && !now.isAfter(pairing.expiresAt)) {
-        _wrongTokens++;
-        if (_wrongTokens >= _maxWrongTokens) _pairing = null;
-      }
-      await _sendJson(
-        request,
-        HttpStatus.forbidden,
-        {'error': 'code-expired'},
-      );
-      return;
+      if (pairing != null) _countWrongToken(pairing);
+      throw const _HttpError(HttpStatus.forbidden, 'code-expired');
     }
-    _pairing = null;
+    _spendPairing(pairing);
+    await _storeAndAnswer(request, name, certificate);
+  }
+
+  Future<void> _storeAndAnswer(
+    HttpRequest request,
+    String name,
+    String certificate,
+  ) async {
     final PhoneDevice device;
     try {
-      device = await phones.add(_cleanPhoneName(name), certificate);
+      device = await phones.add(cleanPhoneName(name), certificate);
     } catch (_) {
-      await _sendJson(
-        request,
-        HttpStatus.internalServerError,
-        {'error': 'pair-failed'},
-      );
-      return;
+      throw const _HttpError(HttpStatus.internalServerError, 'pair-failed');
     }
     final secret = _newSecret();
-    final entries = await _readLinkEntries();
-    entries.removeWhere((entry) => entry['id'] == device.id);
-    entries.add({
-      'id': device.id,
-      'secretHash': sha256.convert(utf8.encode(secret)).toString(),
-      'addedAt': clock().toUtc().toIso8601String(),
+    await _enqueue(() async {
+      final entries = await _readLinkEntries();
+      entries.removeWhere((entry) => entry['id'] == device.id);
+      entries.add({
+        'id': device.id,
+        'secretHash': sha256.convert(utf8.encode(secret)).toString(),
+        'addedAt': clock().toUtc().toIso8601String(),
+      });
+      try {
+        await _writeLinkEntries(entries);
+      } catch (_) {
+        throw const _HttpError(HttpStatus.internalServerError, 'pair-failed');
+      }
     });
-    try {
-      await _writeLinkEntries(entries);
-    } catch (_) {
-      await _sendJson(
-        request,
-        HttpStatus.internalServerError,
-        {'error': 'pair-failed'},
-      );
-      return;
-    }
     _paired.add(device);
-    await _sendJson(request, HttpStatus.ok, {
+    final answer = <String, Object?>{
       'phoneId': device.id,
       'secret': secret,
       'pcName': pcName(),
       'stream': {
-        'httpPort': _streamHttpPort,
-        'httpsPort': _streamHttpsPort,
+        'httpPort': PhoneHost.phonePort,
+        'httpsPort': PhoneHost.phoneHttpsPort,
         'app': _streamApp,
       },
-    });
+    };
+    await _sendJson(request, HttpStatus.ok, answer);
   }
 
   Map<String, Object?> _runningBody(PhoneLibraryData snapshot) {
@@ -628,10 +574,7 @@ class PhoneLink {
     final file = await library.art(game, background: background, width: 256);
     if (file == null) return null;
     try {
-      final stat = await file.stat();
-      if (stat.type == FileSystemEntityType.notFound) return null;
-      return '${p.basename(file.path)}:'
-          '${stat.modified.microsecondsSinceEpoch}:${stat.size}';
+      return artVersionOf(file.path);
     } catch (_) {
       return null;
     }
@@ -663,7 +606,7 @@ class PhoneLink {
       'released': game.released,
       'lengthMinutes': game.lengthMinutes,
       'developers': [for (final developer in game.developers) developer.name],
-      'language': _languageName(game.originalLanguage),
+      'language': languageName(game.originalLanguage),
       'description': vndbPlainText(game.description),
       'tags': [for (final tag in tags.take(12)) tag.name],
       'status': game.playStatus?.label,
@@ -678,31 +621,10 @@ class PhoneLink {
   }
 
   Future<void> _serveLibrary(HttpRequest request) async {
-    final PhoneLibraryData snapshot;
-    try {
-      snapshot = await library.read();
-    } catch (_) {
-      debugPrint('phone link library failed');
-      await _sendJson(
-        request,
-        HttpStatus.internalServerError,
-        {'error': 'failed'},
-      );
-      return;
-    }
+    final PhoneLibraryData snapshot = await library.read();
     final games = <Map<String, Object?>>[];
-    try {
-      for (final game in snapshot.games) {
-        games.add(await _gameBody(game, snapshot));
-      }
-    } catch (_) {
-      debugPrint('phone link library failed');
-      await _sendJson(
-        request,
-        HttpStatus.internalServerError,
-        {'error': 'failed'},
-      );
-      return;
+    for (final game in snapshot.games) {
+      games.add(await _gameBody(game, snapshot));
     }
     final bytes = utf8.encode(jsonEncode({
       'pcName': pcName(),
@@ -736,112 +658,41 @@ class PhoneLink {
   }
 
   Future<void> _serveStatus(HttpRequest request) async {
-    final PhoneLibraryData snapshot;
-    try {
-      snapshot = await library.read();
-    } catch (_) {
-      debugPrint('phone link status failed');
-      await _sendJson(
-        request,
-        HttpStatus.internalServerError,
-        {'error': 'failed'},
-      );
-      return;
-    }
+    final PhoneLibraryData snapshot = await library.read();
     await _sendJson(request, HttpStatus.ok, _runningBody(snapshot));
   }
 
   Future<void> _servePlay(HttpRequest request) async {
-    final Map<String, Object?> body;
-    try {
-      body = await _readJsonBody(request);
-    } on _TooLarge {
-      await _sendJson(request, 413, {'error': 'too-large'});
-      return;
-    } on _BodyDropped {
-      return;
-    } on _BadRequest {
-      await _sendJson(
-        request,
-        HttpStatus.badRequest,
-        {'error': 'bad-request'},
-      );
-      return;
-    }
+    final body = await _readJsonBody(request);
     final gameId = body['gameId'];
     if (gameId is! String) {
-      await _sendJson(
-        request,
-        HttpStatus.badRequest,
-        {'error': 'bad-request'},
-      );
-      return;
+      throw const _HttpError(HttpStatus.badRequest, 'bad-request');
     }
-    final PhoneLibraryData snapshot;
-    try {
-      snapshot = await library.read();
-    } catch (_) {
-      debugPrint('phone link play failed');
-      await _sendJson(
-        request,
-        HttpStatus.internalServerError,
-        {'error': 'failed'},
-      );
-      return;
-    }
+    final PhoneLibraryData snapshot = await library.read();
     Game? game;
     for (final candidate in snapshot.games) {
       if (candidate.id == gameId) game = candidate;
     }
     if (game == null) {
-      await _sendJson(request, HttpStatus.notFound, {'error': 'not-found'});
-      return;
+      throw const _HttpError(HttpStatus.notFound, 'not-found');
     }
     if (snapshot.runningId != null) {
-      await _sendJson(request, HttpStatus.conflict, {
-        'error': 'already-running',
+      throw _HttpError(HttpStatus.conflict, 'already-running', {
         'gameId': snapshot.runningId,
         'onPhone': snapshot.runningOnPhone,
       });
-      return;
     }
     if (!(snapshot.installed[gameId] ?? true)) {
-      await _sendJson(request, HttpStatus.conflict, {
-        'error': 'not-playable',
+      throw const _HttpError(HttpStatus.conflict, 'not-playable', {
         'message': 'This game is not installed.',
       });
-      return;
     }
-    final String? refusal;
-    try {
-      refusal = library.refusal(game);
-    } catch (_) {
-      debugPrint('phone link play failed');
-      await _sendJson(
-        request,
-        HttpStatus.internalServerError,
-        {'error': 'failed'},
-      );
-      return;
-    }
-    if (refusal != null) {
-      await _sendJson(request, HttpStatus.conflict, {
-        'error': 'not-playable',
+    if (library.refusal(game) case final refusal?) {
+      throw _HttpError(HttpStatus.conflict, 'not-playable', {
         'message': refusal,
       });
-      return;
     }
-    try {
-      await library.choose(gameId);
-    } catch (_) {
-      debugPrint('phone link play failed');
-      await _sendJson(
-        request,
-        HttpStatus.internalServerError,
-        {'error': 'failed'},
-      );
-      return;
-    }
+    await library.choose(gameId);
     final response = request.response;
     response.statusCode = HttpStatus.noContent;
     response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
@@ -855,71 +706,37 @@ class PhoneLink {
   }) async {
     var width = 256;
     if (!background) {
-      final parsed = int.tryParse(request.uri.queryParameters['w'] ?? '');
+      String? rawWidth;
+      try {
+        rawWidth = request.uri.queryParameters['w'];
+      } catch (_) {
+        rawWidth = null;
+      }
+      final parsed = int.tryParse(rawWidth ?? '');
       if (parsed != 256 && parsed != 512) {
-        await _sendJson(
-          request,
-          HttpStatus.badRequest,
-          {'error': 'bad-request'},
-        );
-        return;
+        throw const _HttpError(HttpStatus.badRequest, 'bad-request');
       }
       width = parsed!;
     }
-    final PhoneLibraryData snapshot;
-    try {
-      snapshot = await library.read();
-    } catch (_) {
-      debugPrint('phone link art failed');
-      await _sendJson(
-        request,
-        HttpStatus.internalServerError,
-        {'error': 'failed'},
-      );
-      return;
-    }
+    final PhoneLibraryData snapshot = await library.read();
     Game? game;
     for (final candidate in snapshot.games) {
       if (candidate.id == id) game = candidate;
     }
     if (game == null || id.isEmpty) {
-      await _sendJson(request, HttpStatus.notFound, {'error': 'not-found'});
-      return;
+      throw const _HttpError(HttpStatus.notFound, 'not-found');
     }
-    final File? file;
-    try {
-      file = await library.art(game, background: background, width: width);
-    } catch (_) {
-      debugPrint('phone link art failed');
-      await _sendJson(
-        request,
-        HttpStatus.internalServerError,
-        {'error': 'failed'},
-      );
-      return;
-    }
+    final file = await library.art(game, background: background, width: width);
     if (file == null || !file.existsSync()) {
-      await _sendJson(request, HttpStatus.notFound, {'error': 'not-found'});
-      return;
+      throw const _HttpError(HttpStatus.notFound, 'not-found');
     }
-    final List<int> bytes;
-    try {
-      bytes = await file.readAsBytes();
-    } catch (_) {
-      debugPrint('phone link art failed');
-      await _sendJson(
-        request,
-        HttpStatus.internalServerError,
-        {'error': 'failed'},
-      );
-      return;
-    }
+    final bytes = await file.readAsBytes();
     final response = request.response;
     response.statusCode = HttpStatus.ok;
     response.headers.contentType = _artContentType(file.path);
     response.headers.set(
       HttpHeaders.cacheControlHeader,
-      'private, max-age=3153600, immutable',
+      'private, max-age=31536000, immutable',
     );
     response.contentLength = bytes.length;
     response.add(bytes);

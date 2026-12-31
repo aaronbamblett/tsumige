@@ -14,6 +14,7 @@ import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
 import 'app_update.dart';
+import 'atomic_write.dart';
 import 'host_platform.dart';
 import 'paths.dart';
 import 'phone_play.dart';
@@ -81,13 +82,17 @@ String _shQuote(String value) => "'${value.replaceAll("'", r"'\''")}'";
 
 String _dq(String value) => '"$value"';
 
-String _cleanPhoneName(String name) {
+/// A phone name as Sunshine and the link server store it: trimmed, without
+/// control characters, at most 64 characters, never empty.
+String cleanPhoneName(String name) {
   var clean = name.trim().replaceAll(RegExp(r'[\x00-\x1F\x7F]'), '');
   if (clean.length > 64) clean = clean.substring(0, 64);
   return clean.isEmpty ? 'Phone' : clean;
 }
 
-String? _singleCertificate(String pem) {
+/// The DER bytes of one PEM certificate, or null for anything else.
+/// The phone link server reuses this to check certificates and hash them.
+List<int>? singleCertificateDer(String pem) {
   final text = pem.trim();
   const begin = '-----BEGIN CERTIFICATE-----';
   const end = '-----END CERTIFICATE-----';
@@ -97,12 +102,25 @@ String? _singleCertificate(String pem) {
     return null;
   }
   try {
-    base64.decode(inner.replaceAll(RegExp(r'\s'), ''));
+    return base64.decode(inner.replaceAll(RegExp(r'\s'), ''));
   } catch (_) {
     return null;
   }
-  return text;
 }
+
+String? _singleCertificate(String pem) {
+  if (singleCertificateDer(pem) == null) return null;
+  return pem.trim();
+}
+
+/// Sunshine's own certificate and key for this PC's private host.
+File phoneCertificateFile(DataDir dir) => File(
+      p.join(dir.root, 'phone', 'host', 'sunshine', 'credentials', 'cacert.pem'),
+    );
+
+File phonePrivateKeyFile(DataDir dir) => File(
+      p.join(dir.root, 'phone', 'host', 'sunshine', 'credentials', 'cakey.pem'),
+    );
 
 String _newUuid() => const Uuid().v4();
 
@@ -153,6 +171,7 @@ class PhoneHost {
       'sha256:fcd0c912ebe93e0e5a06903062588bdabd6b7c3970b05e968c66fc64a1a929a8';
 
   static const phonePort = 48189;
+  static const phoneHttpsPort = 48184;
   static const unitName = 'tsumige-sunshine';
   static const unitService = 'tsumige-sunshine.service';
 
@@ -211,8 +230,7 @@ class PhoneHost {
   File get _stateFile =>
       File(p.join(_settingsDir.path, 'sunshine_state.json'));
 
-  File get _certificateFile =>
-      File(p.join(_settingsDir.path, 'credentials', 'cacert.pem'));
+  File get _certificateFile => phoneCertificateFile(dir);
 
   String get _prepPath => p.join(_hostDir.path, 'sunshine-prep.sh');
   String get _playPath => p.join(_hostDir.path, 'sunshine-play.sh');
@@ -255,7 +273,7 @@ class PhoneHost {
           if (certificate == null) {
             throw const PhoneHostException('That certificate is not valid.');
           }
-          final clean = _cleanPhoneName(name);
+          final clean = cleanPhoneName(name);
           final devices = _namedDevices(root);
           for (final device in devices) {
             if (device['cert'] == certificate) {
@@ -317,8 +335,7 @@ class PhoneHost {
 
   File get certificateFile => _certificateFile;
 
-  File get privateKeyFile =>
-      File(p.join(_settingsDir.path, 'credentials', 'cakey.pem'));
+  File get privateKeyFile => phonePrivateKeyFile(dir);
 
   static Future<String?> _defaultAddressLookup() async {
     try {

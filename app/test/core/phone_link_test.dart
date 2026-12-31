@@ -144,9 +144,12 @@ Future<List<int>> _drain(HttpClientResponse response) {
   return response.fold<List<int>>([], (out, chunk) => out..addAll(chunk));
 }
 
-Future<_Harness> _startHarness({PhoneLibraryData? data}) async {
+Future<_Harness> _startHarness({
+  PhoneLibraryData? data,
+  Duration? bodyTimeout,
+}) async {
   final harness = _Harness();
-  await harness.open(data: data);
+  await harness.open(data: data, bodyTimeout: bodyTimeout);
   return harness;
 }
 
@@ -161,7 +164,7 @@ class _Harness {
   DateTime now = DateTime.utc(2026, 6, 1, 12);
   final seenCerts = <X509Certificate>[];
 
-  Future<void> open({PhoneLibraryData? data}) async {
+  Future<void> open({PhoneLibraryData? data, Duration? bodyTimeout}) async {
     temp = await Directory.systemTemp.createTemp('tsumige_phone_link_');
     dir = DataDir(temp.path);
     final creds = Directory(
@@ -179,6 +182,7 @@ class _Harness {
       pcName: () => 'TestPC',
       clock: () => now,
       random: Random(7),
+      bodyTimeout: bodyTimeout,
     );
     port = await _freePort();
     await link.start('127.0.0.1', port: port);
@@ -238,6 +242,14 @@ String _pairToken(PhoneLink link) {
   return Uri.parse(link.newPairingCode().text).queryParameters['t']!;
 }
 
+Future<void> _expectNoTmpLeftovers(Directory temp) async {
+  await for (final entity in Directory(
+    p.join(temp.path, 'phone'),
+  ).list(recursive: true)) {
+    expect(entity.path.endsWith('.tmp'), isFalse, reason: entity.path);
+  }
+}
+
 void main() {
   test('pair with a good code, then read the library', () async {
     final harness = await _startHarness(
@@ -295,6 +307,12 @@ void main() {
     ).readAsString();
     expect(linkText, contains(sha256.convert(utf8.encode(secret)).toString()));
     expect(linkText, isNot(contains(secret)));
+    expect(FileStat.statSync(p.join(
+      harness.temp.path,
+      'phone',
+      'link.json',
+    )).mode & 0xFFF, 0x180);
+    await _expectNoTmpLeftovers(harness.temp);
   });
 
   test('codes work once, expire, cancel and die after five wrong tokens',
@@ -615,7 +633,7 @@ void main() {
     expect(small.headers.value('content-type'), 'image/webp');
     expect(
       small.headers.value('cache-control'),
-      'private, max-age=3153600, immutable',
+      'private, max-age=31536000, immutable',
     );
     final large = await harness.get('/v1/art/cover/g1?w=512', auth: auth);
     expect(large.status, 200);
@@ -765,6 +783,7 @@ void main() {
     final linkText = await linkFile.readAsString();
     expect(linkText, contains(sha256.convert(utf8.encode(secret)).toString()));
     expect(linkText, isNot(contains(secret)));
+    await _expectNoTmpLeftovers(harness.temp);
     final fresh = PhoneLink(
       dir: harness.dir,
       library: harness.library,
@@ -777,4 +796,90 @@ void main() {
     addTearDown(fresh.stop);
     expect(fresh.isRunning, isTrue);
   });
+
+  test('concurrent phone changes never resurrect a removed phone', () async {
+    final harness = await _startHarness(data: _emptyData());
+    addTearDown(harness.close);
+    final linkFile = File(p.join(harness.temp.path, 'phone', 'link.json'));
+    await linkFile.parent.create(recursive: true);
+    final addedAt = harness.now.toUtc().toIso8601String();
+    await linkFile.writeAsString(jsonEncode({
+      'phones': [
+        {'id': 'a', 'secretHash': 'x', 'addedAt': addedAt},
+        {'id': 'b', 'secretHash': 'y', 'addedAt': addedAt},
+        {'id': 'c', 'secretHash': 'z', 'addedAt': addedAt},
+      ],
+    }));
+    await Future.wait([
+      harness.link.removePhone('a'),
+      harness.link.removePhone('b'),
+    ]);
+    final stored = jsonDecode(await linkFile.readAsString()) as Map;
+    expect(
+      (stored['phones'] as List)
+          .map((entry) => (entry as Map)['id'])
+          .toList(),
+      ['c'],
+    );
+    expect(harness.phones.removed, containsAll(['a', 'b']));
+    await _expectNoTmpLeftovers(harness.temp);
+  });
+
+  test('a slow body trickle is dropped after the whole-body limit', () async {
+    final harness = await _startHarness(
+      bodyTimeout: const Duration(milliseconds: 300),
+    );
+    addTearDown(harness.close);
+    final request =
+        await harness.client.postUrl(harness._base.resolve('/v1/pair'));
+    request.headers.contentType = ContentType.json;
+    request.add(utf8.encode('{"token":'));
+    await request.flush();
+    var dropped = false;
+    for (var i = 0; i < 10 && !dropped; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      try {
+        request.add([32]);
+        await request.flush();
+      } catch (_) {
+        dropped = true;
+      }
+    }
+    try {
+      final response = await request.close();
+      await response.drain();
+    } catch (_) {
+      dropped = true;
+    }
+    expect(dropped, isTrue);
+    final status = await harness.get('/v1/status');
+    expect(status.status, 401);
+  });
+
+  test('an address with bad percent-encoding answers like any unknown path',
+      () async {
+    final harness = await _startHarness();
+    addTearDown(harness.close);
+    Future<_Response> bad({String? auth}) async {
+      final request = await harness.client
+          .getUrl(harness._base.resolve('/v1/%c0%80'));
+      if (auth != null) request.headers.set('authorization', auth);
+      final response = await request.close();
+      return _Response(
+        response.statusCode,
+        response.headers,
+        await _drain(response),
+      );
+    }
+
+    final noAuth = await bad();
+    expect(noAuth.status, 401);
+    expect(noAuth.json, {'error': 'not-paired'});
+    final paired = await _pair(harness, token: _pairToken(harness.link));
+    final auth = 'Bearer ${paired['phoneId']}.${paired['secret']}';
+    final authed = await bad(auth: auth);
+    expect(authed.status, 404);
+    expect(authed.json, {'error': 'not-found'});
+  });
+
 }

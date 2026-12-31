@@ -124,7 +124,7 @@ class InfoTab extends ConsumerWidget {
 
   Widget _facts(BuildContext context, WidgetRef ref) {
     final seconds = game.totalPlaytimeSeconds;
-    final language = _languageName(game.originalLanguage);
+    final language = languageName(game.originalLanguage);
     final lengthMinutes = game.lengthMinutes;
     return Wrap(
       spacing: 28,
@@ -160,30 +160,6 @@ class InfoTab extends ConsumerWidget {
       ],
     );
   }
-}
-
-const Map<String, String> _languageNames = {
-  'ja': 'Japanese',
-  'en': 'English',
-  'zh': 'Chinese',
-  'zh-Hant': 'Chinese (Traditional)',
-  'ko': 'Korean',
-  'ru': 'Russian',
-  'de': 'German',
-  'fr': 'French',
-  'es': 'Spanish',
-  'it': 'Italian',
-  'pt-br': 'Portuguese (Brazil)',
-  'pl': 'Polish',
-  'uk': 'Ukrainian',
-  'vi': 'Vietnamese',
-  'th': 'Thai',
-  'id': 'Indonesian',
-};
-
-String? _languageName(String? code) {
-  if (code == null || code.isEmpty) return null;
-  return _languageNames[code] ?? code;
 }
 
 /// Whole hours, rounded to the nearest; under an hour reads "<1 h".
