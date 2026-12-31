@@ -1,0 +1,660 @@
+// Copyright (c) 2026 Aaron Bamblett
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:path/path.dart' as p;
+import 'package:tsumige/src/core/host_platform.dart';
+import 'package:tsumige/src/core/paths.dart';
+import 'package:tsumige/src/core/phone_host.dart';
+
+const _testVersion = 'test.1';
+const _screenScript = '#!/usr/bin/env bash\n# screen\n';
+const _certA =
+    '-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----';
+const _certB =
+    '-----BEGIN CERTIFICATE-----\nREVG\n-----END CERTIFICATE-----';
+
+class _Call {
+  _Call(this.executable, this.args, this.workingDirectory, this.environment);
+
+  final String executable;
+  final List<String> args;
+  final String? workingDirectory;
+  final Map<String, String>? environment;
+}
+
+class _FakeRunner {
+  _FakeRunner({this.handler});
+
+  final List<_Call> calls = [];
+  Future<ProcessResult> Function(
+    String executable,
+    List<String> args, {
+    String? workingDirectory,
+    Map<String, String>? environment,
+  })?
+  handler;
+
+  Future<ProcessResult> call(
+    String executable,
+    List<String> args, {
+    String? workingDirectory,
+    Map<String, String>? environment,
+  }) async {
+    calls.add(_Call(executable, args, workingDirectory, environment));
+    if (handler != null) {
+      return handler!(
+        executable,
+        args,
+        workingDirectory: workingDirectory,
+        environment: environment,
+      );
+    }
+    return ProcessResult(0, 0, '', '');
+  }
+}
+
+void main() {
+  late Directory temp;
+
+  setUp(() {
+    temp = Directory.systemTemp.createTempSync('tsumige_phone_host_');
+  });
+
+  tearDown(() {
+    if (temp.existsSync()) temp.deleteSync(recursive: true);
+  });
+
+  List<int> payloadOf(String text) => utf8.encode(text);
+
+  String digestOf(List<int> bytes) => 'sha256:${sha256.convert(bytes)}';
+
+  PhoneHost makeHost({
+    Directory? root,
+    HostPlatform? platform,
+    _FakeRunner? runner,
+    http.Client? httpClient,
+    http.Client Function()? downloadClientFactory,
+    Future<String?> Function()? addressLookup,
+    Map<String, String>? environment,
+    String? resolvedExecutable,
+    String Function()? localHostname,
+    String? sunshineDigest,
+  }) {
+    final payload = payloadOf('fake sunshine');
+    return PhoneHost(
+      dir: DataDir((root ?? temp).path),
+      platform: platform ?? const HostPlatform(HostOs.linux),
+      runCommand: runner?.call,
+      httpClient: httpClient,
+      downloadClientFactory:
+          downloadClientFactory ?? () => MockClient.streaming((
+            _,
+            _,
+          ) async {
+            return http.StreamedResponse(
+              Stream.value(payload),
+              200,
+              contentLength: payload.length,
+            );
+          }),
+      addressLookup: addressLookup ?? () async => '192.168.1.20',
+      wait: (_) async {},
+      environment: environment,
+      resolvedExecutable: resolvedExecutable,
+      localHostname: localHostname ?? () => 'testpc',
+      isX64: true,
+      sunshineVersion: _testVersion,
+      sunshineUrl: 'https://example.com/sunshine.AppImage',
+      sunshineSize: payload.length,
+      sunshineDigest: sunshineDigest ?? digestOf(payload),
+    );
+  }
+
+  Future<ProcessResult> notRunning(
+    String executable,
+    List<String> args, {
+    String? workingDirectory,
+    Map<String, String>? environment,
+  }) async {
+    if (executable == 'systemctl' && args.contains('is-active')) {
+      return ProcessResult(0, 3, '', '');
+    }
+    return ProcessResult(0, 0, '', '');
+  }
+
+  void fakeInstalled(Directory root) {
+    final bin = File(
+      p.join(
+        root.path,
+        'phone',
+        'host',
+        'app-$_testVersion',
+        'squashfs-root',
+        'usr',
+        'bin',
+        'sunshine',
+      ),
+    );
+    bin.parent.createSync(recursive: true);
+    bin.writeAsStringSync('#!/bin/sh\n');
+  }
+
+  Directory hostDirOf(Directory root) =>
+      Directory(p.join(root.path, 'phone', 'host'));
+
+  group('install', () {
+    test('success leaves only the finished folder', () async {
+      final runner = _FakeRunner(
+        handler: (executable, args, {workingDirectory, environment}) async {
+          expect(args, ['--appimage-extract']);
+          final bin = File(
+            p.join(
+              workingDirectory!,
+              'squashfs-root',
+              'usr',
+              'bin',
+              'sunshine',
+            ),
+          );
+          await bin.parent.create(recursive: true);
+          await bin.writeAsString('#!/bin/sh\n');
+          return ProcessResult(0, 0, '', '');
+        },
+      );
+      final host = makeHost(runner: runner);
+      var last = 0;
+      await host.install(onProgress: (received, _) => last = received);
+      expect(host.isInstalled, isTrue);
+      expect(last, payloadOf('fake sunshine').length);
+      expect(
+        hostDirOf(temp).listSync().map((e) => p.basename(e.path)).toList(),
+        ['app-$_testVersion'],
+      );
+    });
+
+    test('wrong digest and cancel leave no finished folder', () async {
+      final payload = payloadOf('fake sunshine');
+      final bad = makeHost(
+        downloadClientFactory: () => MockClient.streaming((_, _) async {
+          return http.StreamedResponse(
+            Stream.value(payload),
+            200,
+            contentLength: payload.length,
+          );
+        }),
+        sunshineDigest: digestOf(payloadOf('other')),
+      );
+      await expectLater(bad.install(), throwsA(isA<PhoneHostException>()));
+      expect(
+        Directory(
+          p.join(temp.path, 'phone', 'host', 'app-$_testVersion'),
+        ).existsSync(),
+        isFalse,
+      );
+
+      final controller = StreamController<List<int>>();
+      final cancelHost = makeHost(
+        downloadClientFactory: () => MockClient.streaming((_, _) async {
+          return http.StreamedResponse(controller.stream, 200);
+        }),
+      );
+      final seen = <int>[];
+      final installing = cancelHost.install(
+        onProgress: (received, _) => seen.add(received),
+      );
+      controller.add(payload.sublist(0, 4));
+      while (seen.isEmpty) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      cancelHost.cancelInstall();
+      controller.add(payload.sublist(4));
+      await expectLater(
+        installing,
+        throwsA(
+          isA<PhoneHostException>().having(
+            (e) => e.message,
+            'message',
+            contains('cancelled'),
+          ),
+        ),
+      );
+      await controller.close();
+      expect(
+        Directory(
+          p.join(temp.path, 'phone', 'host', 'app-$_testVersion'),
+        ).existsSync(),
+        isFalse,
+      );
+    });
+  });
+
+  group('start', () {
+    test('command carries the private folder and never touches sudo', () async {
+      fakeInstalled(temp);
+      final runner = _FakeRunner(handler: notRunning);
+      final host = makeHost(
+        runner: runner,
+        httpClient: MockClient((_) async => http.Response('{}', 200)),
+      );
+      await host.start(_screenScript);
+      final launched = runner.calls.firstWhere(
+        (call) => call.executable == 'systemd-run',
+      );
+      expect(
+        launched.args,
+        contains('--setenv=SUNSHINE_MIGRATE_CONFIG=0'),
+      );
+      expect(
+        launched.args,
+        contains('--setenv=CONFIGURATION_DIRECTORY=${p.join(temp.path, 'phone', 'host')}'),
+      );
+      expect(
+        launched.args,
+        contains(
+          'WorkingDirectory=${p.join(temp.path, 'phone', 'host', 'app-$_testVersion', 'squashfs-root')}',
+        ),
+      );
+      expect(launched.args.last, endsWith('usr/bin/sunshine'));
+      for (final call in runner.calls) {
+        expect(call.executable, isNot('AppRun'));
+        for (final arg in call.args) {
+          expect(arg, isNot(contains('AppRun')));
+          expect(arg, isNot(contains('--install')));
+          expect(arg, isNot(contains('--remove')));
+        }
+      }
+      final login = runner.calls.firstWhere(
+        (call) => call.executable.endsWith('usr/bin/sunshine'),
+      );
+      expect(login.args.first, '--creds');
+      expect(login.args[1].length, greaterThanOrEqualTo(24));
+      expect(login.args[2].length, greaterThanOrEqualTo(24));
+    });
+
+    test('settings file holds the exact keys and the home address', () async {
+      fakeInstalled(temp);
+      final runner = _FakeRunner(handler: notRunning);
+      final host = makeHost(
+        runner: runner,
+        httpClient: MockClient((_) async => http.Response('{}', 200)),
+      );
+      await host.start(_screenScript);
+      final settings = File(
+        p.join(temp.path, 'phone', 'host', 'sunshine', 'sunshine.conf'),
+      ).readAsStringSync();
+      expect(
+        settings,
+        'port = 48189\n'
+        'bind_address = 192.168.1.20\n'
+        'origin_web_ui_allowed = pc\n'
+        'upnp = disabled\n'
+        'system_tray = disabled\n'
+        'sunshine_name = testpc (Tsumige)\n'
+        'capture = portal\n'
+        'output_name = Virtual-tsumige\n',
+      );
+      final apps =
+          jsonDecode(
+                File(
+                  p.join(temp.path, 'phone', 'host', 'sunshine', 'apps.json'),
+                ).readAsStringSync(),
+              )
+              as Map<String, dynamic>;
+      final entry = (apps['apps'] as List).single as Map<String, dynamic>;
+      final hostPath = p.join(temp.path, 'phone', 'host');
+      expect(entry['name'], 'Tsumige');
+      expect(entry['cmd'], "'${p.join(hostPath, 'sunshine-play.sh')}'");
+      expect(
+        (entry['prep-cmd'] as List).single,
+        {
+          'do': "'${p.join(hostPath, 'sunshine-prep.sh')}'",
+          'undo': "'${p.join(hostPath, 'sunshine-finish.sh')}'",
+        },
+      );
+      expect(entry['auto-detach'], isFalse);
+      expect(entry['wait-all'], isTrue);
+      expect(entry['exit-timeout'], 15);
+    });
+
+    test('no network means start fails and nothing is started', () async {
+      fakeInstalled(temp);
+      final runner = _FakeRunner(handler: notRunning);
+      final host = makeHost(
+        runner: runner,
+        addressLookup: () async => null,
+      );
+      await expectLater(
+        host.start(_screenScript),
+        throwsA(
+          isA<PhoneHostException>().having(
+            (e) => e.message,
+            'message',
+            'This PC is not connected to a network.',
+          ),
+        ),
+      );
+      expect(
+        runner.calls.where((call) => call.executable == 'systemd-run'),
+        isEmpty,
+      );
+    });
+
+    test('start timeout stops the unit and throws', () async {
+      fakeInstalled(temp);
+      final runner = _FakeRunner(handler: notRunning);
+      final host = makeHost(
+        runner: runner,
+        httpClient: MockClient((_) async => http.Response('busy', 500)),
+      );
+      await expectLater(
+        host.start(_screenScript),
+        throwsA(isA<PhoneHostException>()),
+      );
+      final startedAt = runner.calls.indexWhere(
+        (call) => call.executable == 'systemd-run',
+      );
+      final stoppedAt = runner.calls.indexWhere(
+        (call) =>
+            call.executable == 'systemctl' && call.args.contains('stop'),
+      );
+      expect(startedAt, greaterThanOrEqualTo(0));
+      expect(stoppedAt, greaterThan(startedAt));
+    });
+  });
+
+  test('address lookup picks the default route and skips tunnels', () {
+    const table =
+        'Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n'
+        'tailscale0\t00000000\t00000000\t0003\t0\t0\t1000\t00000000\t0\t0\t0\n'
+        'docker0\t00000000\t010011AC\t0003\t0\t0\t2000\t00000000\t0\t0\t0\n'
+        'eth0\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0\n'
+        'eth0\t0001A8C0\t00000000\t0001\t0\t0\t100\t00FFFFFF\t0\t0\t0\n';
+    expect(
+      pickBindAddress(table, {
+        'tailscale0': ['100.64.0.2'],
+        'docker0': ['172.17.0.1'],
+        'eth0': ['192.168.1.10', 'fe80::1'],
+      }),
+      '192.168.1.10',
+    );
+    expect(pickBindAddress('Iface\tDestination\n', const {}), isNull);
+    expect(
+      pickBindAddress(table, const {'eth0': ['127.0.0.1']}),
+      isNull,
+    );
+  });
+
+  test('wrappers survive a space and a quote, and \$ is refused', () async {
+    final tricky = Directory(p.join(temp.path, "a b'c"))..createSync();
+    final screenArgs = File(p.join(temp.path, 'screen-args.txt'));
+    final screen = File(p.join(temp.path, 'screen.sh'))
+      ..writeAsStringSync(
+        "#!/bin/sh\nprintf '%s\\n' \"\$@\" > '${screenArgs.path}'\n",
+      );
+    final playArgs = File(p.join(temp.path, 'play-args.txt'));
+    final tsumige = File(p.join(temp.path, 'tsumige.sh'))
+      ..writeAsStringSync(
+        "#!/bin/sh\nprintf '%s\\n' \"\$@\" > '${playArgs.path}'\n",
+      );
+    for (final file in [screen, tsumige]) {
+      expect(
+        Process.runSync('chmod', ['700', file.path]).exitCode,
+        0,
+      );
+    }
+    fakeInstalled(tricky);
+    final runner = _FakeRunner(handler: notRunning);
+    final host = makeHost(
+      root: tricky,
+      runner: runner,
+      httpClient: MockClient((_) async => http.Response('{}', 200)),
+      resolvedExecutable: tsumige.path,
+    );
+    await host.start(screen.readAsStringSync());
+    final hostPath = p.join(tricky.path, 'phone', 'host');
+    for (final name in [
+      'sunshine-prep.sh',
+      'sunshine-play.sh',
+      'sunshine-finish.sh',
+    ]) {
+      expect(
+        FileStat.statSync(p.join(hostPath, name)).mode & 0x1FF,
+        0x1C0,
+      );
+    }
+    var result = Process.runSync('bash', [
+      p.join(hostPath, 'sunshine-prep.sh'),
+    ], environment: {
+      'SUNSHINE_CLIENT_WIDTH': '1280',
+      'SUNSHINE_CLIENT_HEIGHT': '800',
+    });
+    expect(result.exitCode, 0);
+    expect(screenArgs.readAsStringSync(), 'up\n1280\n800\n');
+    result = Process.runSync('bash', [
+      p.join(hostPath, 'sunshine-play.sh'),
+    ], environment: {
+      'SUNSHINE_CLIENT_WIDTH': '1280',
+      'SUNSHINE_CLIENT_HEIGHT': '800',
+    });
+    expect(result.exitCode, 0);
+    expect(playArgs.readAsStringSync(), '--phone-play\n1280x800\n');
+
+    final dollar = makeHost(root: Directory(p.join(temp.path, 'a\$b')));
+    await expectLater(
+      dollar.start(_screenScript),
+      throwsA(
+        isA<PhoneHostException>().having(
+          (e) => e.message,
+          'message',
+          contains(r'$'),
+        ),
+      ),
+    );
+  });
+
+  test('flatpak runs host commands through flatpak-spawn', () async {
+    fakeInstalled(temp);
+    Future<ProcessResult> flatpakNotRunning(
+      String executable,
+      List<String> args, {
+      String? workingDirectory,
+      Map<String, String>? environment,
+    }) async {
+      if (args.contains('is-active')) return ProcessResult(0, 3, '', '');
+      return ProcessResult(0, 0, '', '');
+    }
+
+    final runner = _FakeRunner(handler: flatpakNotRunning);
+    final host = makeHost(
+      runner: runner,
+      platform: const HostPlatform(HostOs.linux, inFlatpak: true),
+      httpClient: MockClient((_) async => http.Response('{}', 200)),
+    );
+    await host.start(_screenScript);
+    expect(runner.calls, isNotEmpty);
+    for (final call in runner.calls) {
+      expect(call.executable, 'flatpak-spawn');
+      expect(call.args.first, '--host');
+    }
+    expect(
+      runner.calls.any((call) => call.args.contains('systemd-run')),
+      isTrue,
+    );
+    expect(
+      File(
+        p.join(temp.path, 'phone', 'host', 'sunshine-play.sh'),
+      ).readAsStringSync(),
+      contains('flatpak run app.tsumige.Tsumige'),
+    );
+  });
+
+  group('phones', () {
+    void seedState(Map<String, dynamic> state) {
+      final file = File(
+        p.join(temp.path, 'phone', 'host', 'sunshine', 'sunshine_state.json'),
+      );
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync(jsonEncode(state));
+    }
+
+    Map<String, dynamic> readState() {
+      return jsonDecode(
+            File(
+              p.join(
+                temp.path,
+                'phone',
+                'host',
+                'sunshine',
+                'sunshine_state.json',
+              ),
+            ).readAsStringSync(),
+          )
+          as Map<String, dynamic>;
+    }
+
+    test('add creates root, keeps keys, dedupes and refuses bad pem', () async {
+      final runner = _FakeRunner(handler: notRunning);
+      final host = makeHost(runner: runner);
+      seedState({
+        'username': 'u',
+        'salt': 's',
+        'password': 'p',
+        'other': 1,
+        'root': {
+          'uniqueid': 'r1',
+          'extra': true,
+          'named_devices': [],
+        },
+      });
+      await host.addPhone('  Pixel\t9\n', _certA);
+      var phones = await host.phones();
+      expect(phones.map((p) => p.name), ['Pixel9']);
+      expect(phones.single.id, isNotEmpty);
+      var state = readState();
+      expect(state['username'], 'u');
+      expect(state['other'], 1);
+      expect((state['root'] as Map)['uniqueid'], 'r1');
+      expect((state['root'] as Map)['extra'], isTrue);
+      final devices =
+          (state['root'] as Map)['named_devices'] as List;
+      expect(devices.single['cert'], _certA.trim());
+      expect(devices.single['enabled'], isTrue);
+      expect(
+        FileStat.statSync(
+          p.join(temp.path, 'phone', 'host', 'sunshine', 'sunshine_state.json'),
+        ).mode &
+            0x1FF,
+        0x180,
+      );
+
+      await host.addPhone('Renamed', _certA);
+      phones = await host.phones();
+      expect(phones, hasLength(1));
+      expect(phones.single.name, 'Renamed');
+
+      await expectLater(
+        host.addPhone('Bad', 'not a certificate'),
+        throwsA(isA<PhoneHostException>()),
+      );
+      await expectLater(
+        host.addPhone('Two', '$_certA\n$_certB'),
+        throwsA(isA<PhoneHostException>()),
+      );
+      expect(await host.phones(), hasLength(1));
+    });
+
+    test('edits stop first, start after, even when the edit fails', () async {
+      seedState({
+        'username': 'u',
+        'root': {'uniqueid': 'r1', 'named_devices': []},
+      });
+      Future<ProcessResult> running(
+        String executable,
+        List<String> args, {
+        String? workingDirectory,
+        Map<String, String>? environment,
+      }) async {
+        if (executable == 'systemctl' && args.contains('is-active')) {
+          return ProcessResult(0, 0, '', '');
+        }
+        return ProcessResult(0, 0, '', '');
+      }
+
+      final runner = _FakeRunner(handler: running);
+      final host = makeHost(
+        runner: runner,
+        httpClient: MockClient((_) async => http.Response('{}', 200)),
+      );
+      await host.addPhone('Pixel', _certB);
+      final stoppedAt = runner.calls.indexWhere(
+        (call) => call.executable == 'systemctl' && call.args.contains('stop'),
+      );
+      final startedAt = runner.calls.indexWhere(
+        (call) => call.executable == 'systemd-run',
+      );
+      expect(stoppedAt, greaterThanOrEqualTo(0));
+      expect(startedAt, greaterThan(stoppedAt));
+      expect(await host.phones(), hasLength(1));
+
+      runner.calls.clear();
+      await expectLater(
+        host.addPhone('Bad', 'garbage'),
+        throwsA(isA<PhoneHostException>()),
+      );
+      expect(
+        runner.calls.any((call) => call.executable == 'systemd-run'),
+        isTrue,
+      );
+    });
+
+    test('remove drops one entry and ignores unknown ids', () async {
+      final runner = _FakeRunner(handler: notRunning);
+      final host = makeHost(runner: runner);
+      seedState({
+        'root': {
+          'uniqueid': 'r1',
+          'named_devices': [
+            {'name': 'A', 'cert': _certA, 'uuid': 'id-a', 'enabled': true},
+            {'name': 'B', 'cert': _certB, 'uuid': 'id-b', 'enabled': true},
+          ],
+        },
+      });
+      await host.removePhone('id-a');
+      expect(
+        (await host.phones()).map((p) => p.id),
+        ['id-b'],
+      );
+      await host.removePhone('missing');
+      expect(
+        (await host.phones()).map((p) => p.id),
+        ['id-b'],
+      );
+    });
+  });
+
+  test('two overlapping calls run one after the other', () async {
+    final order = <String>[];
+    final runner = _FakeRunner(
+      handler: (executable, args, {workingDirectory, environment}) async {
+        order.add('begin');
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        order.add('end');
+        return ProcessResult(0, 0, '', '');
+      },
+    );
+    final host = makeHost(runner: runner);
+    await Future.wait([host.stop(), host.stop()]);
+    expect(order, ['begin', 'end', 'begin', 'end']);
+  });
+}
