@@ -12,7 +12,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import '../../../../core/group_detection.dart';
 import '../../../../core/groups.dart';
 import '../../../../core/model.dart';
-import '../../../../utils/theme/brand.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 import '../../data/library_repository.dart';
 import '../../domain/cover_source.dart';
 import '../../domain/game_editor.dart';

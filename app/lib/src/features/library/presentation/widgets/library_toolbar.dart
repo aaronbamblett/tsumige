@@ -23,7 +23,7 @@ import '../../data/library_repository.dart';
 import '../../domain/cover_source.dart';
 import '../../domain/library_query.dart';
 import '../../../../utils/prefs/app_prefs.dart';
-import '../../../../utils/theme/brand.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 import '../../../settings/presentation/settings_dialog.dart';
 import '../add_game/add_game_dialog.dart';
 import 'detail_tabs/info_tab.dart' show TagChip;

@@ -11,7 +11,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../../../../core/group_detection.dart';
 import '../../../../core/groups.dart';
-import '../../../../utils/theme/brand.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 import '../../../settings/presentation/sections/settings_widgets.dart';
 import '../../data/library_repository.dart';
 import 'dialog_shell.dart';

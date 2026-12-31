@@ -8,8 +8,8 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 
-import '../../../../../core/format.dart';
 import '../../../../../core/model.dart';
 import 'info_tab.dart';
 

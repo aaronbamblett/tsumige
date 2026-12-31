@@ -9,11 +9,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shimmer/shimmer.dart';
-import 'package:tsumige/src/constants/app_theme.dart';
 import 'package:tsumige/src/features/settings/presentation/appearance/widgets/app_theme_selector/app_theme_providers.dart';
 import 'package:tsumige/src/utils/prefs/prefs_mixin.dart';
-import 'package:tsumige/src/utils/theme/app_theme_builder.dart';
 import 'package:tsumige/src/widgets/tsumige_logo.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 
 const _markAsset = 'assets/icon/tsumige_mark.png';
 const _onLightAsset = 'assets/icon/tsumige_mark_on_light.png';

@@ -10,7 +10,6 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:tsumige/src/core/paths.dart' as core;
 import 'package:tsumige/src/core/store.dart' as core;
 
-import '../constants/app_theme.dart';
 import '../features/library/data/library_repository.dart';
 import '../features/settings/presentation/appearance/widgets/app_theme_selector/app_theme_providers.dart';
 import '../features/settings/widgets/app_theme_mode_tile/app_theme_mode_tile.dart';
@@ -18,7 +17,7 @@ import '../l10n/generated/app_localizations.dart';
 import '../utils/app_scroll_behavior.dart';
 import '../utils/extensions/l10n.dart';
 import '../utils/platform/platform_runtime.dart';
-import '../utils/theme/app_theme_builder.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 import 'desktop/desktop_title_bar.dart';
 import 'desktop/linux_window_frame.dart';
 

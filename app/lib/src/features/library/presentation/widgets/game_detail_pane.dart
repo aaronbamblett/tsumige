@@ -19,7 +19,7 @@ import '../../../../core/launch/game_runner.dart';
 import '../../../../core/launch/launch_modes.dart';
 import '../../../../core/model.dart';
 import '../../../../utils/platform/platform_runtime.dart';
-import '../../../../utils/theme/brand.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 import '../../data/library_repository.dart';
 import '../../domain/cover_source.dart';
 import '../../domain/game_editor.dart';

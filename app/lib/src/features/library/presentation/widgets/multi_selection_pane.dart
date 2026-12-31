@@ -8,7 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../../../../core/model.dart';
-import '../../../../utils/theme/brand.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 import '../../data/library_repository.dart';
 import '../../domain/game_editor.dart';
 import '../../domain/selection.dart';
