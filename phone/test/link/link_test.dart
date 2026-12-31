@@ -798,6 +798,69 @@ void main() {
       }
     });
 
+    test('pairing starts a fresh library load', () async {
+      final first = await startFake();
+      final env = await _Env.make(phonePem);
+      final container = ProviderContainer(
+        overrides: [linkEnvironmentProvider.overrideWithValue(env.environment)],
+      );
+      try {
+        expect(container.read(libraryProvider).library, isNull);
+        await container.read(pairedPcProvider.notifier).pairWithText(
+          _pairText(first),
+          'Test Phone',
+          phonePem,
+        );
+        var loaded = false;
+        for (var i = 0; i < 100; i++) {
+          final state = container.read(libraryProvider);
+          if (state.library != null && !state.refreshing) {
+            loaded = true;
+            break;
+          }
+          await Future.delayed(const Duration(milliseconds: 50));
+        }
+        expect(loaded, isTrue);
+        expect(
+          container.read(libraryProvider).library!.games.map((g) => g.id),
+          ['g1', 'g2', 'g3'],
+        );
+        first.unauthorized = true;
+        await container.read(libraryProvider.notifier).refresh();
+        expect(container.read(libraryProvider).notPaired, isTrue);
+        final second = await startFake();
+        try {
+          await container.read(pairedPcProvider.notifier).pairWithText(
+            _pairText(second),
+            'Test Phone',
+            phonePem,
+          );
+          loaded = false;
+          for (var i = 0; i < 100; i++) {
+            final state = container.read(libraryProvider);
+            if (state.library != null &&
+                !state.refreshing &&
+                !state.notPaired) {
+              loaded = true;
+              break;
+            }
+            await Future.delayed(const Duration(milliseconds: 50));
+          }
+          expect(loaded, isTrue);
+          expect(container.read(libraryProvider).notPaired, isFalse);
+        } finally {
+          await second.close();
+        }
+        await container.read(pairedPcProvider.notifier).forget();
+        final cleared = container.read(libraryProvider);
+        expect(cleared.library, isNull);
+        expect(cleared.notPaired, isFalse);
+      } finally {
+        container.dispose();
+        await first.close();
+      }
+    });
+
     test('an address change is found through discover', () async {
       final first = await startFake();
       final env = await _Env.make(phonePem);

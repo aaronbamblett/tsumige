@@ -110,8 +110,9 @@ final libraryProvider = NotifierProvider<LibraryNotifier, LibraryState>(
 class LibraryNotifier extends Notifier<LibraryState> {
   @override
   LibraryState build() {
+    final paired = ref.watch(pairedPcProvider);
     final service = ref.watch(linkServiceProvider);
-    if (service.store.loadSync() == null) {
+    if (paired == null) {
       return const LibraryState();
     }
     final cached = service.cache.loadSync();
