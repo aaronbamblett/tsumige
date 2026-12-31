@@ -185,10 +185,6 @@ class _AppUpdateDialogState extends ConsumerState<_AppUpdateDialog> {
     try {
       if (isWindows) {
         setState(() => _stage = _SelfUpdateStage.installing);
-        if (_hasBlockingActivity) {
-          _stopBlocked();
-          return;
-        }
         final install = windowsInstallDir();
         final staging = await stageWindowsUpdate(
           file,
@@ -229,8 +225,8 @@ class _AppUpdateDialogState extends ConsumerState<_AppUpdateDialog> {
           _stopBlocked();
           return;
         }
-        await deletePendingAppUpdate();
         await launchLinuxAppImageAfterExit(target);
+        await deletePendingAppUpdate();
         await windowManager.close();
         launched = true;
         return;

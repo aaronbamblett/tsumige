@@ -307,16 +307,17 @@ static gchar** cleaned_owner_environment() {
 }
 
 // True when a user systemd manager accepts transient scopes, taking the background copy out of Sunshine's control group.
-static gboolean user_scope_usable() {
-  g_autofree gchar* resolved = g_find_program_in_path("systemd-run");
-  if (resolved == nullptr) return FALSE;
+static gboolean user_scope_usable(gchar** env) {
   const gchar* probe_argv[] = {"systemd-run", "--user",  "--scope",
                                "--quiet",     "--collect", "--",
                                "true",        nullptr};
   gint status = 0;
   g_autoptr(GError) error = nullptr;
-  if (!g_spawn_sync(nullptr, const_cast<gchar**>(probe_argv), nullptr,
-                    G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr,
+  if (!g_spawn_sync(nullptr, const_cast<gchar**>(probe_argv), env,
+                    static_cast<GSpawnFlags>(G_SPAWN_STDOUT_TO_DEV_NULL |
+                                            G_SPAWN_STDERR_TO_DEV_NULL |
+                                            G_SPAWN_SEARCH_PATH_FROM_ENVP),
+                    nullptr, nullptr, nullptr, nullptr,
                     &status, &error)) {
     return FALSE;
   }
@@ -384,13 +385,14 @@ static gboolean spawn_background_owner(const gchar* argv0, GError** error) {
       return FALSE;
     }
     g_auto(GStrv) env = cleaned_owner_environment();
-    if (user_scope_usable()) {
+    if (user_scope_usable(env)) {
       const gchar* scope_argv[] = {"systemd-run", "--user",  "--scope",
                                    "--quiet",     "--collect", "--",
                                    exe_path,      kPlayOwnerArg, nullptr};
       g_autoptr(GError) scope_error = nullptr;
       if (g_spawn_async(nullptr, const_cast<gchar**>(scope_argv), env,
-                        static_cast<GSpawnFlags>(flags | G_SPAWN_SEARCH_PATH),
+                        static_cast<GSpawnFlags>(
+                            flags | G_SPAWN_SEARCH_PATH_FROM_ENVP),
                         detach_owner_child_setup, nullptr, nullptr,
                         &scope_error)) {
         return TRUE;

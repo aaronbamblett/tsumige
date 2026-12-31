@@ -162,7 +162,7 @@ void main() {
       expect(leftovers, isEmpty);
     });
 
-    test('a failed install keeps the previous script', () async {
+    test('a failed rename leaves no temp file behind', () async {
       final path = await host().install('old\n');
       File(path).deleteSync();
       Directory(path).createSync();

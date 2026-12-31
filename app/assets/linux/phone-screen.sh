@@ -74,7 +74,7 @@ virtual_gone() {
 }
 
 real_outputs() {
-  outputs | awk -v n="$VIRTUAL" '$1 != n && $2 == 1 && $3 ~ /^[0-9]+$/ { print $1, $3 }'
+  outputs | awk -v n="$VIRTUAL" '$1 != n && $2 == 1 && $3 ~ /^[1-9][0-9]*$/ { print $1, $3 }'
 }
 
 virtual_origin() {
@@ -97,6 +97,7 @@ wait_run_lock() {
   t=$(tick 0.1)
   while ! flock -n 9 2>/dev/null; do
     [ "$i" -ge 250 ] && die "A phone game is still running, so the screen stays up." 125
+    rm -f "$STATE/live"
     sleep "$t"
     i=$((i + 1))
   done
@@ -145,8 +146,11 @@ workspace.windowList().forEach(tsumigePlace);
 workspace.windowAdded.connect(tsumigePlace);
 EOF
   id=$(busctl --user call org.kde.KWin /Scripting org.kde.kwin.Scripting loadScript ss "$js" "$name" 2>/dev/null | awk '{ print $2 }') || return 1
-  [ -n "$id" ] || return 1
-  busctl --user call org.kde.KWin "/Scripting/Script$id" org.kde.kwin.Script run >/dev/null 2>&1 || true
+  [[ $id =~ ^[0-9]+$ ]] || return 1
+  busctl --user call org.kde.KWin "/Scripting/Script$id" org.kde.kwin.Script run >/dev/null 2>&1 || {
+    unload_place "$name"
+    return 1
+  }
 }
 
 unload_place() {
@@ -202,6 +206,12 @@ close_child() {
   fi
 }
 
+wayland_display() {
+  local WL=${WAYLAND_DISPLAY:-$(systemctl --user show-environment 2>/dev/null | sed -n 's/^WAYLAND_DISPLAY=//p')}
+  [ -n "$WL" ] || return 1
+  export WAYLAND_DISPLAY="$WL"
+}
+
 cmd_check() {
   [ $# -eq 0 ] || usage
   local t
@@ -215,12 +225,10 @@ cmd_check() {
 
 cmd_up() {
   [ $# -eq 2 ] || usage
-  local W=$1 H=$2 WL pw saved_list saved_main want_virt max
+  local W=$1 H=$2 pw saved_list saved_main want_virt max
   { valid_dim "$W" && valid_dim "$H"; } || die "Width and height must be whole numbers from 320 to 7680." 2
   state_dir
-  WL=${WAYLAND_DISPLAY:-$(systemctl --user show-environment 2>/dev/null | sed -n 's/^WAYLAND_DISPLAY=//p')}
-  [ -n "$WL" ] || die "WAYLAND_DISPLAY is unknown, so the virtual screen cannot start."
-  export WAYLAND_DISPLAY="$WL"
+  wayland_display || die "WAYLAND_DISPLAY is unknown, so the virtual screen cannot start."
   local unit_arg="''"
   local -a extra=(-p TimeoutStopSec=30)
   if [ -n "${TSUMIGE_SUNSHINE_UNIT:-}" ]; then
@@ -244,7 +252,7 @@ cmd_up() {
 
   pw=$(head -c 24 /dev/urandom | base64 | tr -d '/+=\n' | head -c 20)
   systemd-run --user --quiet --collect --unit=tsumige-screen ${extra[@]+"${extra[@]}"} \
-    -E WAYLAND_DISPLAY="$WL" -E QT_QPA_PLATFORM=wayland \
+    -E WAYLAND_DISPLAY="$WAYLAND_DISPLAY" -E QT_QPA_PLATFORM=wayland \
     bwrap --dev-bind / / --unshare-net --die-with-parent krfb-virtualmonitor \
     --resolution "${W}x${H}" --name tsumige --password "$pw" --port 5999 9>&- >/dev/null 2>&1 ||
     fail_up "The virtual screen service could not start."
@@ -281,6 +289,7 @@ cmd_run() {
   state_dir
   exec 9>"$STATE/run.lock" || die "Could not open the run lock $STATE/run.lock."
   flock -n 9 || die "A phone game is already running." 125
+  wayland_display || die "WAYLAND_DISPLAY is unknown, so nothing was started." 125
   local want origin child sig t code cur
   want=
   read -r want <"$STATE/live" 2>/dev/null || want=
@@ -306,17 +315,17 @@ cmd_run() {
     sleep "$t"
     i=$((i + 1))
     if [ "$sig" -ne 0 ]; then
-      unload_place "$place_name"
       close_child "$child"
+      unload_place "$place_name"
       if [ "$placed_ok" -eq 0 ]; then
         exit 125
       fi
       exit "$sig"
     fi
     if ! kill -0 "$child" 2>/dev/null; then
-      unload_place "$place_name"
       wait "$child"
       code=$?
+      unload_place "$place_name"
       if [ "$placed_ok" -eq 0 ]; then
         exit 125
       fi
@@ -328,8 +337,8 @@ cmd_run() {
     cur=
     read -r cur <"$STATE/live" 2>/dev/null || cur=
     if [ "$cur" != "$want" ]; then
-      unload_place "$place_name"
       close_child "$child"
+      unload_place "$place_name"
       if [ "$placed_ok" -eq 0 ]; then
         exit 125
       fi
@@ -356,8 +365,8 @@ cmd_run() {
           placed_ok=1
         elif [ "$seen" -eq 1 ] && [ "$seen_ticks" -ge 25 ]; then
           printf '%s\n' "The game window was not confirmed on $VIRTUAL." >&2
-          unload_place "$place_name"
           close_child "$child" >/dev/null 2>&1 || true
+          unload_place "$place_name"
           exit 125
         fi
       fi

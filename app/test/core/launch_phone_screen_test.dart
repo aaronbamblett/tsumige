@@ -270,11 +270,17 @@ void _useExecGamescope(Phone f) {
   Process.runSync('chmod', ['755', file.path]);
 }
 
-Future<Process> _startRun(Phone f, List<String> args) {
+Future<Process> _startRun(
+  Phone f,
+  List<String> args, {
+  bool stripWayland = false,
+}) {
+  final env = {...f.env};
+  if (stripWayland) env.remove('WAYLAND_DISPLAY');
   return Process.start(
     '/bin/bash',
     [scriptPath, ...args],
-    environment: f.env,
+    environment: env,
     includeParentEnvironment: false,
   );
 }
@@ -442,6 +448,7 @@ void main() {
         kscreen([
           ('DP-1', 1, '0,0', '5120x1440'),
           ('HDMI-A-1', 2, '5120,0', '2560x1440'),
+          ('DP-2', 0, '0,0', '1920x1080'),
         ]),
       );
       f.put(
@@ -755,7 +762,11 @@ void main() {
       final prog = File(p.join(f.root.path, 'game.sh'))
         ..writeAsStringSync('#!/bin/bash\necho hello-game\nsleep 0.5\nexit 42\n');
       Process.runSync('chmod', ['755', prog.path]);
-      final run = await _startRun(f, ['run', '1280', '720', '--', prog.path]);
+      final run = await _startRun(
+        f,
+        ['run', '1280', '720', '--', prog.path],
+        stripWayland: true,
+      );
       addTearDown(() {
         try {
           run.kill(ProcessSignal.sigkill);
@@ -871,6 +882,48 @@ void main() {
       await _waitPidGone(_gamescopePid(f));
     });
 
+    test('a failed first placement is retried and the window is placed',
+        () async {
+      final f = Phone();
+      f.put('kscreen.txt', kscreenAfter('1280x720'));
+      _writeLive(f, 'token-1');
+      _useExecGamescope(f);
+      final busctl = File(p.join(f.bin.path, 'busctl'));
+      busctl.writeAsStringSync(
+        busctl.readAsStringSync().replaceFirst(
+          r'*" org.kde.KWin /Scripting/Script"*" org.kde.kwin.Script run"*) ;;',
+          r'''*" org.kde.KWin /Scripting/Script"*" org.kde.kwin.Script run"*)
+    c=$(cat "$D/run-count.txt" 2>/dev/null || echo 0)
+    c=$((c + 1))
+    echo "$c" > "$D/run-count.txt"
+    if [ "$c" -eq 1 ]; then exit 1; fi ;;''',
+        ),
+      );
+      final run = await _startRun(f, ['run', '1280', '720', '--', 'sleep', '30']);
+      addTearDown(() {
+        try {
+          run.kill(ProcessSignal.sigkill);
+        } catch (_) {}
+      });
+      await _waitForLog(f, 'CALL gamescope');
+      const uuid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+      _placeWindow(f, _gamescopePid(f), uuid);
+      await _waitForQuiescent(f);
+      expect(await _isAlive(run), isTrue);
+      final runs = f
+          .callsTo('busctl')
+          .where((a) => a.join(' ').contains('org.kde.kwin.Script run'))
+          .length;
+      expect(runs, greaterThanOrEqualTo(2));
+      expect(
+        f.callsTo('busctl').any((a) => a.contains('unloadScript')),
+        isTrue,
+      );
+      File(p.join(f.stateDir, 'live')).deleteSync();
+      expect(await run.exitCode.timeout(const Duration(seconds: 5)), 143);
+      await _waitPidGone(_gamescopePid(f));
+    });
+
     test('a window with no position is not placed when the origin is 0,0',
         () async {
       final f = Phone();
@@ -920,7 +973,15 @@ void main() {
       f.put('kscreen.txt', kscreenAfter('1280x720'));
       _writeLive(f, 'token-1');
       _useExecGamescope(f);
-      final run = await _startRun(f, ['run', '1280', '720', '--', 'sleep', '30']);
+      final prog = File(p.join(f.root.path, 'term-game.sh'))
+        ..writeAsStringSync(
+          "#!/bin/bash\n"
+          "trap 'printf \"GOTTERM\\n\" >> \"\$TSUMIGE_TEST_LOG\"; exit 0' TERM\n"
+          "sleep 30 &\n"
+          "wait\n",
+        );
+      Process.runSync('chmod', ['755', prog.path]);
+      final run = await _startRun(f, ['run', '1280', '720', '--', prog.path]);
       addTearDown(() {
         try {
           run.kill(ProcessSignal.sigkill);
@@ -935,6 +996,12 @@ void main() {
       final code = await run.exitCode.timeout(const Duration(seconds: 5));
       expect(code, 143);
       await _waitPidGone(pid);
+      final lines = f.log.readAsLinesSync();
+      final termIdx = lines.indexWhere((l) => l == 'GOTTERM');
+      final unloadIdx = lines.indexWhere((l) => l == 'ARG unloadScript');
+      expect(termIdx, isNonNegative);
+      expect(unloadIdx, isNonNegative);
+      expect(termIdx, lessThan(unloadIdx));
     });
 
     test('a child ignoring SIGTERM is killed, and the screen waits for it',
