@@ -204,6 +204,10 @@ class _FakePc {
       await _handlePlay(request);
       return;
     }
+    if (request.method == 'POST' && path == '/v1/quit') {
+      await _handleQuit(request);
+      return;
+    }
     if (request.method == 'GET' && path == '/v1/status') {
       _json(request, 200, {'running': running});
       return;
@@ -376,6 +380,22 @@ class _FakePc {
       return;
     }
     running = {'gameId': gameId, 'onPhone': false};
+    request.response.statusCode = 204;
+    await request.response.close();
+  }
+
+  Future<void> _handleQuit(HttpRequest request) async {
+    final body = jsonDecode(await utf8.decoder.bind(request).join());
+    final gameId = body is Map<String, dynamic> ? body['gameId'] : null;
+    if (gameId is! String) {
+      _json(request, 400, {'error': 'bad-request'});
+      return;
+    }
+    if (running == null || running!['gameId'] != gameId) {
+      _json(request, 409, {'error': 'not-running'});
+      return;
+    }
+    running = null;
     request.response.statusCode = 204;
     await request.response.close();
   }
@@ -588,9 +608,7 @@ void main() {
       } finally {
         await fake.close();
       }
-      // A relay that shows one certificate to the probe and another to the
-      // proof connection learns nothing: pairing fails and it never sees
-      // an HTTP request on the second connection.
+      // A relay showing another certificate to the proof connection never sees HTTP there.
       SecurityContext relayContext(String name) => SecurityContext()
         ..useCertificateChain('${certDir.path}/$name-cert.pem')
         ..usePrivateKey('${certDir.path}/$name-key.pem');
@@ -727,8 +745,7 @@ void main() {
         fake.library = _library([_game(id: 'g1')]);
         final third = await env.service.refreshLibrary();
         expect(third.library.games.map((g) => g.id), ['g1']);
-        // Two refreshes at once share the running one: a single library
-        // request, and both callers see the same ETag and body.
+        // Concurrent refreshes share one library request and both see its result.
         fake.etag = 'etag-3';
         fake.library = _library([_game(id: 'g1')]);
         final before = fake.requests;
@@ -827,9 +844,7 @@ void main() {
         } finally {
           await second.close();
         }
-        // Ten covers plus a refresh, all offline, run one search between
-        // them: covers never search and return null, the refresh finds
-        // the PC and the covers work again afterwards.
+        // Offline covers return null without searching; one shared search serves the refresh.
         final third = await _FakePc.start(
           certPath: '${certDir.path}/a-cert.pem',
           keyPath: '${certDir.path}/a-key.pem',
@@ -969,6 +984,16 @@ void main() {
         final running = error as LinkAlreadyRunning;
         expect(running.gameId, 'g1');
         expect(running.onPhone, isTrue);
+        await env.service.quit('g1');
+        await expectLater(
+          env.service.quit('g1'),
+          throwsA(isA<LinkFailed>()),
+        );
+        fake.unauthorized = true;
+        await expectLater(
+          env.service.quit('g1'),
+          throwsA(isA<LinkNotPaired>()),
+        );
       } finally {
         await fake.close();
       }

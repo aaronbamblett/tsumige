@@ -43,7 +43,8 @@ class LinkService {
 
   static const defaultPort = 48170;
   static const pairingTimeout = Duration(seconds: 40);
-  static const searchTimeout = Duration(seconds: 4);
+  static const searchTimeout = Duration(seconds: 8);
+  static const quitTimeout = Duration(seconds: 40);
 
   PinnedClient? _pooled;
   String? _pooledKey;
@@ -174,9 +175,7 @@ class LinkService {
         }
         final seenHash = PairingCodeCrypto.sha256Bytes(probeDer);
         final nonce = _randomBytes(16);
-        // The proof is bound to the certificate the probe saw, so it goes
-        // out on a fresh client pinned to exactly that certificate. A relay
-        // showing another certificate never receives the proof.
+        // Pin the proof to the probed certificate so a relay never sees it.
         final client = PinnedClient(
           pin: seenHash,
           requestTimeout: pairingTimeout,
@@ -317,8 +316,7 @@ class LinkService {
     } catch (_) {
       return null;
     }
-    // Covers never search the network: when the stored address is silent
-    // they return null and leave the search to library, play and status.
+    // Covers stay on the stored address and return null when silent.
     try {
       final client = _clientFor(pc, pc.address, pc.port);
       final response = await client.get(
@@ -332,6 +330,8 @@ class LinkService {
       await cache.saveArt(gameId, kind, version, response.body);
       return cached;
     } on LinkError {
+      return null;
+    } on IOException {
       return null;
     }
   }
@@ -354,6 +354,36 @@ class LinkService {
       }
       _throwForStatus(response.status, response.body);
       throw const LinkFailed();
+    });
+  }
+
+  Future<void> quit(String gameId) async {
+    final pc = store.loadSync();
+    if (pc == null) {
+      _closePooled();
+      throw const LinkNotPaired();
+    }
+    await _withRecovery<void>(pc, (address, port) async {
+      final client = PinnedClient(
+        pin: _pinFor(pc),
+        requestTimeout: quitTimeout,
+      );
+      try {
+        final response = await client.post(
+          linkUri(address, port, '/v1/quit'),
+          headers: _authHeaders(pc),
+          jsonBody: {'gameId': gameId},
+        );
+        if (response.status == 204) {
+          return;
+        }
+        if (response.status == 401) {
+          throw const LinkNotPaired();
+        }
+        throw const LinkFailed();
+      } finally {
+        client.close();
+      }
     });
   }
 
@@ -388,8 +418,7 @@ class LinkService {
   Uint8List _pinFor(PairedPc pc) =>
       PairingCodeCrypto.sha256Bytes(pc.certificateDer);
 
-  /// One shared search at a time: callers that arrive while a search runs
-  /// wait for its result instead of starting their own.
+  /// Concurrent callers share one running search.
   Future<List<String>> _sharedDiscover() {
     final flight = _discoverFlight;
     if (flight != null) {

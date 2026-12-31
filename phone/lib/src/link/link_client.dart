@@ -26,8 +26,7 @@ class LinkResponse {
   final Map<String, String> headers;
   final Uint8List body;
 
-  /// DER bytes of the certificate the server showed on the connection
-  /// that served this response, or null when it is not available.
+  /// DER bytes of the serving connection's certificate, if available.
   final Uint8List? certificateDer;
 }
 
@@ -121,8 +120,7 @@ class PinnedClient {
       request.write(jsonEncode(jsonBody));
     }
     final response = await request.close();
-    // Read the peer certificate before the body: once the body is done a
-    // Connection: close response destroys its own socket.
+    // Read the certificate before the body, which can release its socket.
     Uint8List? certificateDer;
     try {
       final certificate = response.certificate;
