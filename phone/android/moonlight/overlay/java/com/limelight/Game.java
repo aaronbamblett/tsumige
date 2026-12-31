@@ -94,7 +94,6 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     // Only 2 touches are supported
     private final TouchContext[] touchContextMap = new TouchContext[2];
-    private long threeFingerDownTime = 0;
 
     private static final int REFERENCE_HORIZ_RES = 1280;
     private static final int REFERENCE_VERT_RES = 720;
@@ -104,8 +103,6 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     private static final int STYLUS_UP_DEAD_ZONE_DELAY = 150;
     private static final int STYLUS_UP_DEAD_ZONE_RADIUS = 50;
-
-    private static final int THREE_FINGER_TAP_THRESHOLD = 300;
 
     private ControllerHandler controllerHandler;
     private KeyboardTranslator keyboardTranslator;
@@ -1713,38 +1710,40 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     }
 
     private boolean handleTsumigeTouch(View view, MotionEvent event) {
-        // Three fingers still bring up the keyboard.
-        if (event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN
-                && event.getPointerCount() == 3) {
-            applyTsumigeActions(tsumigeTouch.cancel());
-            toggleKeyboard();
-            return true;
-        }
         if (streamView == null || streamView.getWidth() <= 0 || streamView.getHeight() <= 0) {
             return true;
         }
         tsumigeTouch.setViewSize(streamView.getWidth(), streamView.getHeight());
+        float snapScale = tsumigeScale;
+        float snapTx = tsumigeTx;
+        float snapTy = tsumigeTy;
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN: {
                 int i = event.getActionIndex();
                 applyTsumigeActions(tsumigeTouch.down(event.getPointerId(i),
-                        tsumigeScreenX(view, event, i), tsumigeScreenY(view, event, i),
+                        tsumigeScreenX(view, event, i, snapScale, snapTx),
+                        tsumigeScreenY(view, event, i, snapScale, snapTy),
                         event.getEventTime()));
                 break;
             }
-            case MotionEvent.ACTION_MOVE:
+            case MotionEvent.ACTION_MOVE: {
+                java.util.ArrayList<TsumigeTouch.Finger> fingers =
+                        new java.util.ArrayList<TsumigeTouch.Finger>();
                 for (int i = 0; i < event.getPointerCount(); i++) {
-                    applyTsumigeActions(tsumigeTouch.move(event.getPointerId(i),
-                            tsumigeScreenX(view, event, i), tsumigeScreenY(view, event, i),
-                            event.getEventTime()));
+                    fingers.add(new TsumigeTouch.Finger(event.getPointerId(i),
+                            tsumigeScreenX(view, event, i, snapScale, snapTx),
+                            tsumigeScreenY(view, event, i, snapScale, snapTy)));
                 }
+                applyTsumigeActions(tsumigeTouch.moveAll(fingers, event.getEventTime()));
                 break;
+            }
             case MotionEvent.ACTION_POINTER_UP:
             case MotionEvent.ACTION_UP: {
                 int i = event.getActionIndex();
                 applyTsumigeActions(tsumigeTouch.up(event.getPointerId(i),
-                        tsumigeScreenX(view, event, i), tsumigeScreenY(view, event, i),
+                        tsumigeScreenX(view, event, i, snapScale, snapTx),
+                        tsumigeScreenY(view, event, i, snapScale, snapTy),
                         event.getEventTime()));
                 break;
             }
@@ -1758,16 +1757,18 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         return true;
     }
 
-    private float tsumigeScreenX(View view, MotionEvent event, int pointerIndex) {
+    private float tsumigeScreenX(View view, MotionEvent event, int pointerIndex,
+            float snapScale, float snapTx) {
         if (view == streamView) {
-            return event.getX(pointerIndex) * tsumigeScale + tsumigeTx;
+            return event.getX(pointerIndex) * snapScale + snapTx;
         }
         return event.getX(pointerIndex) - streamView.getX();
     }
 
-    private float tsumigeScreenY(View view, MotionEvent event, int pointerIndex) {
+    private float tsumigeScreenY(View view, MotionEvent event, int pointerIndex,
+            float snapScale, float snapTy) {
         if (view == streamView) {
-            return event.getY(pointerIndex) * tsumigeScale + tsumigeTy;
+            return event.getY(pointerIndex) * snapScale + snapTy;
         }
         return event.getY(pointerIndex) - streamView.getY();
     }
@@ -2340,21 +2341,6 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 int eventX = (int)(event.getX(actionIndex) + xOffset);
                 int eventY = (int)(event.getY(actionIndex) + yOffset);
 
-                // Special handling for 3 finger gesture
-                if (event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN &&
-                        event.getPointerCount() == 3) {
-                    // Three fingers down
-                    threeFingerDownTime = event.getEventTime();
-
-                    // Cancel the first and second touches to avoid
-                    // erroneous events
-                    for (TouchContext aTouchContext : touchContextMap) {
-                        aTouchContext.cancelTouch();
-                    }
-
-                    return true;
-                }
-
                 // TODO: Re-enable native touch when have a better solution for handling
                 // cancelled touches from Android gestures and 3 finger taps to activate
                 // the software keyboard.
@@ -2380,16 +2366,6 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                     break;
                 case MotionEvent.ACTION_POINTER_UP:
                 case MotionEvent.ACTION_UP:
-                    if (event.getPointerCount() == 1 &&
-                            (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || (event.getFlags() & MotionEvent.FLAG_CANCELED) == 0)) {
-                        // All fingers up
-                        if (event.getEventTime() - threeFingerDownTime < THREE_FINGER_TAP_THRESHOLD) {
-                            // This is a 3 finger tap to bring up the keyboard
-                            toggleKeyboard();
-                            return true;
-                        }
-                    }
-
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && (event.getFlags() & MotionEvent.FLAG_CANCELED) != 0) {
                         context.cancelTouch();
                     }

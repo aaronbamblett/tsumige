@@ -5,10 +5,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-// Finger-touch gestures for the phone player: tap to click, hold for
-// right click, drag, two-finger scroll, and pinch to zoom with pan.
-// Pure logic, no Android types, so the JVM unit tests cover it directly.
-// Game feeds it finger touches in screen pixels and applies the actions.
 public final class TsumigeTouch {
     public static final int BUTTON_LEFT = 0x01;
     public static final int BUTTON_RIGHT = 0x03;
@@ -17,7 +13,6 @@ public final class TsumigeTouch {
         private Action() {}
     }
 
-    // Absolute pointer move in stream pixels.
     public static final class Move extends Action {
         public final int x;
         public final int y;
@@ -36,7 +31,6 @@ public final class TsumigeTouch {
         }
     }
 
-    // Vertical wheel amount in Moonlight high-res scroll units.
     public static final class Scroll extends Action {
         public final int amount;
         public Scroll(int amount) {
@@ -44,7 +38,6 @@ public final class TsumigeTouch {
         }
     }
 
-    // Stream view transform: scale around the top-left corner plus translation.
     public static final class Transform extends Action {
         public final float scale;
         public final float tx;
@@ -56,15 +49,31 @@ public final class TsumigeTouch {
         }
     }
 
-    // Same timing as Moonlight's absolute touch handling.
-    private static final long TAP_CONFIRM_DELAY_MS = 100;
+    public static final class Finger {
+        public final int id;
+        public final float x;
+        public final float y;
+        public Finger(int id, float x, float y) {
+            this.id = id;
+            this.x = x;
+            this.y = y;
+        }
+    }
+
     private static final long LONG_PRESS_MS = 650;
-    private static final long QUICK_TAP_UP_DELAY_MS = 100;
-    private static final int LONG_PRESS_DIST_PX = 30;
-    private static final int TAP_MOVE_DIST_PX = 20;
+    private static final long CLICK_UP_DELAY_MS = 100;
+    private static final long DOUBLE_TAP_MS = 250;
+    private static final float DOUBLE_TAP_DIST_PX = 60;
+    private static final float DRAG_DIST_PX = 20;
     private static final int SCROLL_SPEED = 3;
     private static final float MAX_SCALE = 4.0f;
     private static final float SNAP_SCALE = 1.05f;
+
+    private static final int SINGLE_IDLE = 0;
+    private static final int SINGLE_WAITING = 1;
+    private static final int SINGLE_DRAGGING = 2;
+    private static final int SINGLE_RIGHT = 3;
+    private static final int SINGLE_PANNING = 4;
 
     private static final int MODE_NONE = 0;
     private static final int MODE_ZOOM = 1;
@@ -81,26 +90,30 @@ public final class TsumigeTouch {
     private float ty;
 
     private final Map<Integer, float[]> pointers = new LinkedHashMap<Integer, float[]>();
+    private int singleState = SINGLE_IDLE;
     private float downX;
     private float downY;
     private float lastX;
     private float lastY;
-    private boolean tapConfirmed;
-    private boolean longFired;
     private int heldButton;
-    private long tapDeadline = -1;
     private long longDeadline = -1;
     private long quickUpDeadline = -1;
+    private float lastClickX;
+    private float lastClickY;
+    private long lastClickTime = -1;
+    private boolean afterTwo;
 
     private int twoFingerMode = MODE_NONE;
-    private boolean gestureMoved;
-    private boolean noTap;
     private float startDist;
     private float startMidX;
     private float startMidY;
     private float lastDist;
     private float lastMidX;
     private float lastMidY;
+    private float baseScale = 1.0f;
+    private float baseDist;
+    private float baseContentX;
+    private float baseContentY;
     private int scrollId = -1;
     private float scrollLastY;
 
@@ -123,7 +136,6 @@ public final class TsumigeTouch {
             return out;
         }
         panZoomEnabled = enabled;
-        // Turning it off returns to 1x.
         if (!enabled) {
             out.addAll(resetView());
         }
@@ -154,16 +166,24 @@ public final class TsumigeTouch {
         if (pointers.containsKey(id) || pointers.size() >= 2) {
             return out;
         }
+        if (quickUpDeadline >= 0) {
+            out.add(new Button(BUTTON_LEFT, false));
+            quickUpDeadline = -1;
+            heldButton = 0;
+        }
         pointers.put(id, new float[] { x, y });
         if (pointers.size() == 1) {
-            beginPrimary(x, y, time);
+            if (afterTwo) {
+                lastX = x;
+                lastY = y;
+            } else {
+                beginWaiting(x, y, time);
+            }
         } else {
-            // A second finger never leaves a button pressed on the PC.
-            releaseHeld(out);
-            clearDeadlines();
+            releaseSingle(out);
+            longDeadline = -1;
             if (panZoomEnabled) {
                 twoFingerMode = MODE_NONE;
-                gestureMoved = false;
                 measureTwoFinger();
                 startDist = lastDist;
                 startMidX = lastMidX;
@@ -177,15 +197,22 @@ public final class TsumigeTouch {
         return out;
     }
 
-    public List<Action> move(int id, float x, float y, long time) {
+    public List<Action> moveAll(List<Finger> fingers, long time) {
         List<Action> out = new ArrayList<Action>();
-        float[] pos = pointers.get(id);
-        if (pos == null) {
-            return out;
+        for (Finger finger : fingers) {
+            float[] pos = pointers.get(finger.id);
+            if (pos != null) {
+                pos[0] = finger.x;
+                pos[1] = finger.y;
+            }
         }
-        pos[0] = x;
-        pos[1] = y;
-        if (pointers.size() == 2) {
+        if (pointers.size() == 1) {
+            if (afterTwo) {
+                moveAfterTwo(out);
+            } else {
+                moveSingle(time, out);
+            }
+        } else if (pointers.size() == 2) {
             if (panZoomEnabled) {
                 moveTwoFinger(out);
             } else {
@@ -194,10 +221,8 @@ public final class TsumigeTouch {
                     scrollId = secondPointerId();
                     scrollLastY = pointerY(scrollId);
                 }
-                moveScroll(id, y, out);
+                moveScroll(out);
             }
-        } else if (pointers.size() == 1) {
-            movePrimary(x, y, time, out);
         }
         return out;
     }
@@ -211,32 +236,51 @@ public final class TsumigeTouch {
         pointers.remove(id);
         if (wasTwoFinger) {
             twoFingerMode = MODE_NONE;
-            // The finger still down starts over as a fresh tap or pan.
+            if (scale < SNAP_SCALE && scale != 1.0f) {
+                scale = 1.0f;
+                tx = 0;
+                ty = 0;
+                out.add(new Transform(scale, tx, ty));
+            }
             if (pointers.size() == 1) {
                 Map.Entry<Integer, float[]> rest = pointers.entrySet().iterator().next();
                 float[] p = rest.getValue();
-                beginPrimary(p[0], p[1], time);
+                lastX = p[0];
+                lastY = p[1];
+                afterTwo = true;
+                singleState = SINGLE_IDLE;
+                longDeadline = -1;
             }
-            // Lifting pinch or scroll fingers is not a tap.
-            noTap = gestureMoved;
-            gestureMoved = false;
             return out;
         }
-        clearDeadlines();
-        if (tapConfirmed || longFired) {
+        longDeadline = -1;
+        if (afterTwo) {
+            afterTwo = false;
+            singleState = SINGLE_IDLE;
+            lastX = x;
+            lastY = y;
+            return out;
+        }
+        if (singleState == SINGLE_DRAGGING || singleState == SINGLE_RIGHT) {
             out.add(new Button(heldButton, false));
-            tapConfirmed = false;
-            longFired = false;
             heldButton = 0;
-        } else if (noTap || (scale > 1.0f && dist(x, y, downX, downY) > touchSlop)) {
-            // A pan, or the tail of a two-finger gesture, clicks nothing.
-        } else if (scale > 1.0f) {
-            // Zoomed: a tap clicks once, and only on lifting.
-            clickAt(contentX(downX), contentY(downY), out);
-        } else {
-            // Quick tap: button went down now, up follows on a short timer.
-            tapDownAt(contentX(downX), contentY(downY), BUTTON_LEFT, out);
-            quickUpDeadline = time + QUICK_TAP_UP_DELAY_MS;
+            singleState = SINGLE_IDLE;
+        } else if (singleState == SINGLE_PANNING) {
+            singleState = SINGLE_IDLE;
+        } else if (singleState == SINGLE_WAITING) {
+            float clickX = downX;
+            float clickY = downY;
+            if (lastClickTime >= 0 && time - lastClickTime <= DOUBLE_TAP_MS
+                    && dist(downX, downY, lastClickX, lastClickY) <= DOUBLE_TAP_DIST_PX) {
+                clickX = lastClickX;
+                clickY = lastClickY;
+            }
+            tapDownAt(contentX(clickX), contentY(clickY), BUTTON_LEFT, out);
+            quickUpDeadline = time + CLICK_UP_DELAY_MS;
+            singleState = SINGLE_IDLE;
+            lastClickX = clickX;
+            lastClickY = clickY;
+            lastClickTime = time;
         }
         lastX = x;
         lastY = y;
@@ -245,12 +289,17 @@ public final class TsumigeTouch {
 
     public List<Action> cancel() {
         List<Action> out = new ArrayList<Action>();
-        releaseHeld(out);
-        clearDeadlines();
+        releaseSingle(out);
+        if (quickUpDeadline >= 0) {
+            out.add(new Button(BUTTON_LEFT, false));
+            quickUpDeadline = -1;
+            heldButton = 0;
+        }
         pointers.clear();
+        singleState = SINGLE_IDLE;
+        afterTwo = false;
         twoFingerMode = MODE_NONE;
-        gestureMoved = false;
-        noTap = false;
+        longDeadline = -1;
         return out;
     }
 
@@ -260,27 +309,15 @@ public final class TsumigeTouch {
 
     public List<Action> advanceTime(long now) {
         List<Action> out = new ArrayList<Action>();
-        if (tapDeadline >= 0 && now >= tapDeadline && pointers.size() == 1 && scale == 1.0f) {
-            tapDeadline = -1;
-            if (!tapConfirmed && !longFired) {
-                tapDownAt(contentX(downX), contentY(downY), BUTTON_LEFT, out);
-            }
-        }
-        if (longDeadline >= 0 && now >= longDeadline && pointers.size() == 1) {
+        if (singleState == SINGLE_WAITING && !afterTwo && pointers.size() == 1
+                && longDeadline >= 0 && now >= longDeadline) {
             longDeadline = -1;
-            tapDeadline = -1;
-            if (tapConfirmed) {
-                out.add(new Button(BUTTON_LEFT, false));
-                tapConfirmed = false;
-            }
-            if (!longFired) {
-                tapDownAt(contentX(lastX), contentY(lastY), BUTTON_RIGHT, out);
-            }
+            tapDownAt(contentX(downX), contentY(downY), BUTTON_RIGHT, out);
+            singleState = SINGLE_RIGHT;
         }
         if (quickUpDeadline >= 0 && now >= quickUpDeadline) {
             quickUpDeadline = -1;
             out.add(new Button(BUTTON_LEFT, false));
-            tapConfirmed = false;
             heldButton = 0;
         }
         return out;
@@ -288,7 +325,7 @@ public final class TsumigeTouch {
 
     public long nextDeadline() {
         long next = -1;
-        long[] all = new long[] { tapDeadline, longDeadline, quickUpDeadline };
+        long[] all = new long[] { longDeadline, quickUpDeadline };
         for (long d : all) {
             if (d >= 0 && (next < 0 || d < next)) {
                 next = d;
@@ -297,28 +334,41 @@ public final class TsumigeTouch {
         return next;
     }
 
-    private void beginPrimary(float x, float y, long time) {
+    private void beginWaiting(float x, float y, long time) {
         downX = lastX = x;
         downY = lastY = y;
-        tapConfirmed = false;
-        longFired = false;
+        singleState = SINGLE_WAITING;
         heldButton = 0;
-        noTap = false;
-        // Zoomed taps click on lifting, so no early button down.
-        tapDeadline = scale == 1.0f ? time + TAP_CONFIRM_DELAY_MS : -1;
         longDeadline = time + LONG_PRESS_MS;
-        quickUpDeadline = -1;
     }
 
-    private void movePrimary(float x, float y, long time, List<Action> out) {
-        if (tapConfirmed || longFired) {
+    private void moveSingle(long time, List<Action> out) {
+        float[] pos = pointers.values().iterator().next();
+        float x = pos[0];
+        float y = pos[1];
+        if (singleState == SINGLE_DRAGGING || singleState == SINGLE_RIGHT) {
             out.add(new Move(contentX(x), contentY(y)));
+            lastX = x;
+            lastY = y;
+            return;
+        }
+        if (singleState == SINGLE_PANNING) {
+            tx = clampTx(tx + (x - lastX));
+            ty = clampTy(ty + (y - lastY));
+            emitTransform(out);
+            lastX = x;
+            lastY = y;
+            return;
+        }
+        if (singleState != SINGLE_WAITING) {
             lastX = x;
             lastY = y;
             return;
         }
         if (scale > 1.0f) {
             if (dist(x, y, downX, downY) > touchSlop) {
+                singleState = SINGLE_PANNING;
+                longDeadline = -1;
                 tx = clampTx(tx + (x - lastX));
                 ty = clampTy(ty + (y - lastY));
                 emitTransform(out);
@@ -327,13 +377,24 @@ public final class TsumigeTouch {
             lastY = y;
             return;
         }
-        if (dist(x, y, downX, downY) > LONG_PRESS_DIST_PX) {
+        if (dist(x, y, downX, downY) > DRAG_DIST_PX) {
+            singleState = SINGLE_DRAGGING;
             longDeadline = -1;
-        }
-        if (tapConfirmed || dist(x, y, downX, downY) > TAP_MOVE_DIST_PX) {
-            tapDeadline = -1;
             tapDownAt(contentX(downX), contentY(downY), BUTTON_LEFT, out);
             out.add(new Move(contentX(x), contentY(y)));
+        }
+        lastX = x;
+        lastY = y;
+    }
+
+    private void moveAfterTwo(List<Action> out) {
+        float[] pos = pointers.values().iterator().next();
+        float x = pos[0];
+        float y = pos[1];
+        if (scale > 1.0f && (x != lastX || y != lastY)) {
+            tx = clampTx(tx + (x - lastX));
+            ty = clampTy(ty + (y - lastY));
+            emitTransform(out);
         }
         lastX = x;
         lastY = y;
@@ -344,25 +405,42 @@ public final class TsumigeTouch {
         if (twoFingerMode == MODE_NONE) {
             if (Math.abs(lastDist - startDist) > touchSlop) {
                 twoFingerMode = MODE_ZOOM;
-                gestureMoved = true;
+                baseScale = scale;
+                baseDist = lastDist;
+                baseContentX = (lastMidX - tx) / scale;
+                baseContentY = (lastMidY - ty) / scale;
             } else if (dist(lastMidX, lastMidY, startMidX, startMidY) > touchSlop) {
-                twoFingerMode = scale > 1.0f ? MODE_PAN : MODE_SCROLL;
-                gestureMoved = true;
-                scrollId = secondPointerId();
-                scrollLastY = pointerY(scrollId);
+                if (scale > 1.0f) {
+                    twoFingerMode = MODE_PAN;
+                    startMidX = lastMidX;
+                    startMidY = lastMidY;
+                } else {
+                    twoFingerMode = MODE_SCROLL;
+                    scrollId = secondPointerId();
+                    scrollLastY = pointerY(scrollId);
+                }
             } else {
                 return;
             }
         }
         if (twoFingerMode == MODE_ZOOM) {
-            if (lastDist > 0 && startDist > 0) {
-                applyZoom(lastMidX, lastMidY, scale * lastDist / Math.max(1.0f, startDist), out);
+            if (lastDist > 0 && baseDist > 0) {
+                float wanted = baseScale * lastDist / baseDist;
+                float next = Math.min(MAX_SCALE, Math.max(1.0f, wanted));
+                if (next == 1.0f) {
+                    scale = 1.0f;
+                    tx = 0;
+                    ty = 0;
+                    emitTransform(out);
+                } else {
+                    scale = next;
+                    tx = clampTx(lastMidX - baseContentX * scale);
+                    ty = clampTy(lastMidY - baseContentY * scale);
+                    emitTransform(out);
+                }
             }
-            startDist = lastDist;
-            startMidX = lastMidX;
-            startMidY = lastMidY;
         } else if (twoFingerMode == MODE_SCROLL) {
-            moveScroll(scrollId, pointerY(scrollId), out);
+            moveScroll(out);
         } else if (twoFingerMode == MODE_PAN) {
             tx = clampTx(tx + (lastMidX - startMidX));
             ty = clampTy(ty + (lastMidY - startMidY));
@@ -372,37 +450,20 @@ public final class TsumigeTouch {
         }
     }
 
-    private void moveScroll(int id, float y, List<Action> out) {
-        if (twoFingerMode != MODE_SCROLL || id != scrollId) {
+    private void moveScroll(List<Action> out) {
+        if (twoFingerMode != MODE_SCROLL) {
             return;
         }
+        float[] pos = pointers.get(scrollId);
+        if (pos == null) {
+            return;
+        }
+        float y = pos[1];
         float dy = y - scrollLastY;
         if (dy != 0) {
             out.add(new Scroll(Math.round(dy * SCROLL_SPEED)));
             scrollLastY = y;
-            gestureMoved = true;
         }
-    }
-
-    private void applyZoom(float pivotX, float pivotY, float wanted, List<Action> out) {
-        float next = Math.min(MAX_SCALE, Math.max(1.0f, wanted));
-        // Pinching below 1.05x snaps to 1x.
-        if (next < SNAP_SCALE) {
-            next = 1.0f;
-        }
-        if (next == 1.0f) {
-            scale = 1.0f;
-            tx = 0;
-            ty = 0;
-            emitTransform(out);
-            return;
-        }
-        float contentPivotX = (pivotX - tx) / scale;
-        float contentPivotY = (pivotY - ty) / scale;
-        scale = next;
-        tx = clampTx(pivotX - contentPivotX * scale);
-        ty = clampTy(pivotY - contentPivotY * scale);
-        emitTransform(out);
     }
 
     private void emitTransform(List<Action> out) {
@@ -419,39 +480,18 @@ public final class TsumigeTouch {
     }
 
     private void tapDownAt(int cx, int cy, int button, List<Action> out) {
-        // Nudge: one pixel off first, then the real spot, so a click on
-        // the spot the pointer already sits on still lands in some games.
         out.add(new Move(nudgeX(cx), cy));
         out.add(new Move(cx, cy));
         out.add(new Button(button, true));
-        if (button == BUTTON_LEFT) {
-            tapConfirmed = true;
-        } else {
-            longFired = true;
-        }
         heldButton = button;
     }
 
-    private void clickAt(int cx, int cy, List<Action> out) {
-        tapDownAt(cx, cy, BUTTON_LEFT, out);
-        out.add(new Button(BUTTON_LEFT, false));
-        tapConfirmed = false;
-        heldButton = 0;
-    }
-
-    private void releaseHeld(List<Action> out) {
-        if (tapConfirmed || longFired) {
+    private void releaseSingle(List<Action> out) {
+        if (singleState == SINGLE_DRAGGING || singleState == SINGLE_RIGHT) {
             out.add(new Button(heldButton, false));
         }
-        tapConfirmed = false;
-        longFired = false;
+        singleState = SINGLE_IDLE;
         heldButton = 0;
-    }
-
-    private void clearDeadlines() {
-        tapDeadline = -1;
-        longDeadline = -1;
-        quickUpDeadline = -1;
     }
 
     private void rebaseTwoFinger() {
@@ -511,7 +551,6 @@ public final class TsumigeTouch {
     }
 
     private float clampTx(float value) {
-        // The picture never leaves a gap at the edges.
         return Math.min(0, Math.max(viewWidth - scale * viewWidth, value));
     }
 

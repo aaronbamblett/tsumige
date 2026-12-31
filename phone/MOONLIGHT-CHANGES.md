@@ -35,7 +35,7 @@ itself is never edited.
    - **Why:** The screen stays on `Connecting to <PC>…` while later stages still reach the app.
    - **What:** `onStop` keeps `stopConnection`, the decoder-tombstone reset, and `finish`, but drops the dialog closes and the latency toast; when the stream was attempted it reports `onEnded("left", null, null)`, otherwise `onEnded("failed", "Stream closed before it started", null)`.
    - **Why:** Leaving (home, back, system finish) ends the stream but not the game: `left`. The tombstone reset is crash bookkeeping, not UI, so it stays.
-   - **What:** Finger touches route to our `TsumigeTouch` unless the touchpad switch is on, when Moonlight's relative touch runs; `streamView` listens for touches and zooms around its top-left corner; `onStop` releases any held button.
+   - **What:** Finger touches route to our `TsumigeTouch` unless the touchpad switch is on, when Moonlight's relative touch runs; a whole `MotionEvent` is converted with one zoom snapshot and fed in one call; the three-finger keyboard shortcut is gone; `onStop` releases any held button.
    - **Why:** Tap to click, hold for right click, drag, two-finger scroll, and pinch to zoom live in one tested place; pen, mouse, and controller input stay Moonlight's.
    - **What:** The connecting screen is now our own layout (blurred art, cover, title, spinner with `Connecting to <PC>…`, Cancel, back hint); back opens a game menu (title, close, keyboard, pan-and-zoom and touchpad switches, Disconnect, Quit game with confirm dialog) via `OnBackInvokedDispatcher` on Android 13 and `onBackPressed` below; quit runs `NvHTTP.quitApp` and maps the next termination to `quit`, resetting the flag on failure.
    - **Why:** Back plays the menu role; the picture keeps running behind it; touches on the menu never reach the PC; a failed quit still reports a later lost connection as a failure.
@@ -51,7 +51,7 @@ itself is never edited.
 ## New files (ours, not edited copies)
 
 - `phone/android/moonlight/overlay/java/com/limelight/TsumigePlayerListener.java` — the one small Java interface Moonlight calls: `onStage(text)`, `onConnected()`, `onEnded(end, message, code)`. Our Kotlin in the app module implements it; the app sets `Game.tsumigeListener` before opening the player.
-- `phone/android/moonlight/overlay/java/com/limelight/TsumigeTouch.java` — pure-logic finger gestures (tap with nudge, hold for right click, drag, two-finger scroll, pinch zoom with pan, 1x–4x, no edge gaps), fed from `Game` and covered by JVM tests. No Android types.
+- `phone/android/moonlight/overlay/java/com/limelight/TsumigeTouch.java` — pure-logic finger gestures (tap, hold, drag, pan, two-finger scroll, pinch zoom with pan, 1x–4x, no edge gaps, double tap, delayed click release), fed whole events from `Game` and covered by JVM tests. No Android types.
 - `phone/android/moonlight/overlay/java/com/limelight/TsumigeTheme.java` — look of the stream screens from the extra `play` values (cover/background paths, nine ARGB colors, two Inter font keys); missing values fall back to black, white, and the system font.
 - `phone/android/moonlight/overlay/java/com/limelight/TsumigeConnecting.java` — the connecting screen layout above, blurred with `RenderEffect` on Android 12 and a dark tint below.
 - `phone/android/moonlight/overlay/java/com/limelight/TsumigeMenu.java` — the in-game menu and quit confirm dialog above, with 48 dp touch areas, content descriptions, scrolling rows, and cutout insets.
