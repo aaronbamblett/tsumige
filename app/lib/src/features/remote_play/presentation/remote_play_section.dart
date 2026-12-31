@@ -18,9 +18,17 @@ import '../remote_play_controller.dart';
 import '../remote_play_qr.dart';
 
 const _pairSteps = [
-  'Open Tsumige on your phone',
-  'Tap Scan QR code',
-  'Point your phone at this screen',
+  TextSpan(text: 'Open Tsumige on your phone'),
+  TextSpan(
+    children: [
+      TextSpan(text: 'Tap '),
+      TextSpan(
+        text: 'Scan QR code',
+        style: TextStyle(fontWeight: FontWeight.bold),
+      ),
+    ],
+  ),
+  TextSpan(text: 'Point your phone at this screen'),
 ];
 
 String _expiryText(DateTime expiresAt) {
@@ -234,7 +242,7 @@ class _RemotePlaySectionState extends ConsumerState<RemotePlaySection> {
         ];
       case RemotePlayPhase.on:
         return [
-          _pairGroup(context, state, code: state.offline ? null : _code),
+          if (!state.offline) _pairGroup(context, state, code: _code),
           if (state.offline) ...[
             const SizedBox(height: 12),
             const Text(
@@ -270,22 +278,7 @@ class _RemotePlaySectionState extends ConsumerState<RemotePlaySection> {
     }
   }
 
-  Widget _stepText(int i) {
-    if (i == 1) {
-      return const Text.rich(
-        TextSpan(
-          children: [
-            TextSpan(text: 'Tap '),
-            TextSpan(
-              text: 'Scan QR code',
-              style: TextStyle(fontWeight: FontWeight.bold),
-            ),
-          ],
-        ),
-      );
-    }
-    return Text(_pairSteps[i]);
-  }
+  Widget _stepText(int i) => Text.rich(_pairSteps[i]);
 
   Widget _pairGroup(
     BuildContext context,
@@ -294,6 +287,11 @@ class _RemotePlaySectionState extends ConsumerState<RemotePlaySection> {
   }) {
     final theme = Theme.of(context);
     final muted = theme.colorScheme.onSurfaceVariant;
+    final navFill = BrandColors.of(context).navSelectedFill;
+    final numBg = navFill ?? theme.colorScheme.primaryContainer;
+    final numFg = navFill != null
+        ? theme.colorScheme.onSurface
+        : theme.colorScheme.primary;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -315,12 +313,12 @@ class _RemotePlaySectionState extends ConsumerState<RemotePlaySection> {
                           alignment: Alignment.center,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            color: theme.colorScheme.primary,
+                            color: numBg,
                           ),
                           child: Text(
                             '${i + 1}',
                             style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onPrimary,
+                              color: numFg,
                             ),
                           ),
                         ),

@@ -7,8 +7,12 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:qr/qr.dart';
 
-QrImage remotePlayQrImage(String text) =>
-    QrImage(QrCode(payload: QrPayload.fromString(text)));
+QrImage remotePlayQrImage(String text) => QrImage(
+  QrCode(
+    payload: QrPayload.fromString(text),
+    errorCorrectLevel: QrErrorCorrectLevel.low,
+  ),
+);
 
 class RemotePlayQr extends StatelessWidget {
   const RemotePlayQr({super.key, required this.text, this.size = 220});
@@ -20,9 +24,7 @@ class RemotePlayQr extends StatelessWidget {
   Widget build(BuildContext context) {
     final image = remotePlayQrImage(text);
     final side = image.moduleCount + 8;
-    // Even pixels per module, at least eight: the code still scans halved.
-    var px = ((size / side).ceil() / 2).ceil() * 2;
-    if (px < 8) px = 8;
+    final px = (size / side).ceil();
     final full = (px * side).toDouble();
     return Container(
       key: const Key('remote-play-qr'),
@@ -47,8 +49,7 @@ class RemotePlayQrPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final side = image.moduleCount + 8;
-    var cell = (size.shortestSide / side).floor();
-    if (cell < 1) cell = 1;
+    final cell = (size.shortestSide / side).floor();
     final px = cell.toDouble();
     final dx = (size.width - px * side) / 2;
     final dy = (size.height - px * side) / 2;
