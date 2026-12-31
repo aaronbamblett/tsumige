@@ -25,6 +25,9 @@ class MainActivity : FlutterActivity() {
             PlayerBridge.CHANNEL_NAME,
         )
         channel = methodChannel
+        bridge.dartQuitCall = { callback ->
+            methodChannel.invokeMethod("quit", null, callback)
+        }
         methodChannel.setMethodCallHandler { call, result ->
             bridge.handleCall(call, result)
         }

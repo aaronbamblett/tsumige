@@ -39,15 +39,25 @@ class PlayerSession(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
     private val sessionLock = Any()
+
+    companion object {
+        private const val QUIT_ANSWER_TIMEOUT_MS = 40000L
+        private const val QUIT_CLOSE_TIMEOUT_MS = 15000L
+    }
     private var open = false
     private var pendingResult: MethodChannel.Result? = null
     private val replied = AtomicBoolean(false)
     private val identityLock = Any()
     private var cachedUniqueId: String? = null
 
+    var dartQuitCall: ((MethodChannel.Result) -> Unit)? = null
+
     private val listener = object : TsumigePlayerListener {
         override fun onStage(text: String) {}
         override fun onConnected() {}
+        override fun onQuit() {
+            askDartToQuit()
+        }
         override fun onEnded(end: String, message: String?, code: Int?) {
             finishPlay(endResult(end, message, code))
         }
@@ -84,35 +94,76 @@ class PlayerSession(
         }
     }
 
-    fun quit(args: QuitArgs, result: MethodChannel.Result) {
-        Game.tsumigeQuitRequested = true
-        executor.execute {
-            try {
-                val cert = parseCert(args.serverCertificate)
-                val tuple = ComputerDetails.AddressTuple(args.address, args.httpPort)
-                val nvHttp = NvHTTP(
-                    tuple,
-                    args.httpsPort,
-                    uniqueId(),
-                    cert,
-                    PlatformBinding.getCryptoProvider(context),
-                )
-                nvHttp.quitApp()
-                mainHandler.post { result.success(true) }
-            } catch (e: PlayerArgException) {
-                Game.tsumigeQuitRequested = false
-                mainHandler.post { result.error(e.code, e.message, null) }
-            } catch (e: Exception) {
-                Game.tsumigeQuitRequested = false
-                val message = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
-                mainHandler.post { result.error("NATIVE_ERROR", message, null) }
+    fun dispose() {
+        executor.shutdownNow()
+        Game.tsumigeListener = null
+    }
+
+    private fun askDartToQuit() {
+        val call = dartQuitCall
+        if (call == null) {
+            failQuit()
+            return
+        }
+        val answered = AtomicBoolean(false)
+        val timeout = Runnable {
+            if (answered.compareAndSet(false, true)) {
+                failQuit()
+            }
+        }
+        mainHandler.postDelayed(timeout, QUIT_ANSWER_TIMEOUT_MS)
+        val callback = object : MethodChannel.Result {
+            override fun success(result: Any?) {
+                mainHandler.post {
+                    if (!answered.compareAndSet(false, true)) {
+                        return@post
+                    }
+                    mainHandler.removeCallbacks(timeout)
+                    if (result == true) {
+                        Game.tsumigeQuitRequested = true
+                        mainHandler.postDelayed({
+                            if (!replied.get()) {
+                                finishPlay(endResult("quit", null, null))
+                                Game.tsumigeCurrent?.finish()
+                            }
+                        }, QUIT_CLOSE_TIMEOUT_MS)
+                    } else {
+                        failQuit()
+                    }
+                }
+            }
+
+            override fun error(code: String, message: String?, details: Any?) {
+                mainHandler.post {
+                    if (answered.compareAndSet(false, true)) {
+                        mainHandler.removeCallbacks(timeout)
+                        failQuit()
+                    }
+                }
+            }
+
+            override fun notImplemented() {
+                mainHandler.post {
+                    if (answered.compareAndSet(false, true)) {
+                        mainHandler.removeCallbacks(timeout)
+                        failQuit()
+                    }
+                }
+            }
+        }
+        try {
+            call(callback)
+        } catch (_: Exception) {
+            if (answered.compareAndSet(false, true)) {
+                mainHandler.removeCallbacks(timeout)
+                failQuit()
             }
         }
     }
 
-    fun dispose() {
-        executor.shutdownNow()
-        Game.tsumigeListener = null
+    private fun failQuit() {
+        Game.tsumigeQuitRequested = false
+        Game.tsumigeCurrent?.tsumigeShowQuitFailed("Failed to quit")
     }
 
     private fun openStream(args: PlayArgs) {

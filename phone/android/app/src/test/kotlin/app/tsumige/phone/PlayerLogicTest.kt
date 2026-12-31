@@ -122,30 +122,6 @@ class PlayerLogicTest {
     }
 
     @Test
-    fun quitArgs() {
-        val parsed = parseQuitArgs(
-            mapOf(
-                "address" to "192.168.1.2",
-                "httpPort" to 47989,
-                "httpsPort" to 47984,
-                "serverCertificate" to byteArrayOf(1, 2, 3),
-            ),
-        )
-        assertEquals("192.168.1.2", parsed.address)
-        assertEquals(47984, parsed.httpsPort)
-        assertFailsWith<PlayerArgException> {
-            parseQuitArgs(
-                mapOf(
-                    "address" to "192.168.1.2",
-                    "httpPort" to 47989,
-                    "httpsPort" to 0,
-                    "serverCertificate" to byteArrayOf(1),
-                ),
-            )
-        }
-    }
-
-    @Test
     fun deviceNameFallback() {
         assertEquals("Pixel 8", displayDeviceName("Pixel 8", "Google", "Pixel 8"))
         assertEquals("Google Pixel 8", displayDeviceName(null, "Google", "Pixel 8"))

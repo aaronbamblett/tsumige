@@ -37,8 +37,8 @@ itself is never edited.
    - **Why:** Leaving (home, back, system finish) ends the stream but not the game: `left`. The tombstone reset is crash bookkeeping, not UI, so it stays.
    - **What:** Finger touches route to our `TsumigeTouch` unless the touchpad switch is on, when Moonlight's relative touch runs; a whole `MotionEvent` is converted with one zoom snapshot and fed in one call; the three-finger keyboard shortcut is gone; `onStop` releases any held button.
    - **Why:** Tap to click, hold for right click, drag, two-finger scroll, and pinch to zoom live in one tested place; pen, mouse, and controller input stay Moonlight's.
-   - **What:** The connecting screen is now our own layout (blurred art, cover, title, spinner with `Connecting to <PC>…`, Cancel, back hint); back opens a game menu (title, close, keyboard, pan-and-zoom and touchpad switches, Disconnect, Quit game with confirm dialog) via `OnBackInvokedDispatcher` on Android 13 and `onBackPressed` below; quit runs `NvHTTP.quitApp` and maps the next termination to `quit`, resetting the flag on failure.
-   - **Why:** Back plays the menu role; the picture keeps running behind it; touches on the menu never reach the PC; a failed quit still reports a later lost connection as a failure.
+   - **What:** The connecting screen is now our own layout (blurred art, cover, title, spinner with `Connecting to <PC>…`, Cancel, back hint); back opens a game menu (title, close, keyboard, pan-and-zoom and touchpad switches, Disconnect, Quit game with confirm dialog) via `OnBackInvokedDispatcher` on Android 13 and `onBackPressed` below; quit asks the Dart side through `onQuit`, and only its true answer marks the next termination as `quit`.
+   - **Why:** Back plays the menu role; the picture keeps running behind it; touches on the menu never reach the PC; ending the stream never closes somebody's game, and a failed quit still reports a later lost connection as a failure.
 
 2. `phone/android/moonlight/overlay/java/com/limelight/utils/Dialog.java`
    - **What:** Removed the `AlertDialog.BUTTON_NEUTRAL` ("Help") button in `Dialog.run()` that called `HelpLauncher.launchTroubleshooting(activity)`.

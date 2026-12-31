@@ -21,6 +21,12 @@ class PlayerBridge(
     private val executor = Executors.newCachedThreadPool()
     private val session = PlayerSession(activityProvider, context)
 
+    var dartQuitCall: ((MethodChannel.Result) -> Unit)?
+        get() = session.dartQuitCall
+        set(value) {
+            session.dartQuitCall = value
+        }
+
     fun handleCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "identity" -> runAsync(result) {
@@ -42,16 +48,6 @@ class PlayerBridge(
                     return
                 }
                 session.play(args, result)
-            }
-
-            "quit" -> {
-                val args = try {
-                    parseQuitArgs(call.arguments as? Map<String, Any?> ?: emptyMap())
-                } catch (e: PlayerArgException) {
-                    result.error(e.code, e.message, null)
-                    return
-                }
-                session.quit(args, result)
             }
 
             "discover" -> runAsync(result) {

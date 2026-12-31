@@ -7,5 +7,6 @@ package com.limelight;
 public interface TsumigePlayerListener {
     void onStage(String text);
     void onConnected();
+    void onQuit();
     void onEnded(String end, String message, Integer code);
 }

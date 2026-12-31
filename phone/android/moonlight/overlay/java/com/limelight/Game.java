@@ -178,15 +178,11 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     public static volatile TsumigePlayerListener tsumigeListener;
     public static volatile boolean tsumigeQuitRequested;
+    public static Game tsumigeCurrent;
     private boolean tsumigeEndReported;
     private android.view.View tsumigeConnectingView;
     private TsumigeTheme tsumigeTheme;
     private TsumigeMenu tsumigeMenu;
-    private String tsumigeQuitHost;
-    private int tsumigeQuitPort;
-    private int tsumigeQuitHttpsPort;
-    private String tsumigeQuitUniqueId;
-    private java.security.cert.X509Certificate tsumigeQuitCert;
     private android.window.OnBackInvokedCallback tsumigeBackCallback;
     private final TsumigeMenu.Host tsumigeMenuHost = new TsumigeMenu.Host() {
         @Override
@@ -410,12 +406,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         } catch (CertificateException e) {
             e.printStackTrace();
         }
-        tsumigeQuitHost = host;
-        tsumigeQuitPort = port;
-        tsumigeQuitHttpsPort = httpsPort;
-        tsumigeQuitUniqueId = uniqueId;
-        tsumigeQuitCert = serverCert;
-
+        tsumigeCurrent = this;
         if (appId == StreamConfiguration.INVALID_APP_ID) {
             finish();
             return;
@@ -686,33 +677,20 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     }
 
     private void tsumigeQuitGame() {
-        tsumigeQuitRequested = true;
-        new Thread(new Runnable() {
+        if (tsumigeListener != null) {
+            tsumigeListener.onQuit();
+        }
+    }
+
+    public void tsumigeShowQuitFailed(final String message) {
+        runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                try {
-                    ComputerDetails.AddressTuple tuple =
-                            new ComputerDetails.AddressTuple(tsumigeQuitHost, tsumigeQuitPort);
-                    NvHTTP http = new NvHTTP(tuple, tsumigeQuitHttpsPort,
-                            tsumigeQuitUniqueId, tsumigeQuitCert,
-                            PlatformBinding.getCryptoProvider(Game.this));
-                    http.quitApp();
-                } catch (Exception e) {
-                    // A failed quit must not turn a later lost connection into quit.
-                    tsumigeQuitRequested = false;
-                    final String message =
-                            getResources().getString(R.string.applist_quit_fail);
-                    runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            if (tsumigeMenu != null) {
-                                tsumigeMenu.setQuitFailed(message);
-                            }
-                        }
-                    });
+                if (tsumigeMenu != null) {
+                    tsumigeMenu.setQuitFailed(message);
                 }
             }
-        }).start();
+        });
     }
 
     private void tsumigeStage(String text) {
@@ -1267,6 +1245,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
         // Destroy the capture provider
         inputCaptureProvider.destroy();
+
+        if (tsumigeCurrent == this) {
+            tsumigeCurrent = null;
+        }
     }
 
     @Override

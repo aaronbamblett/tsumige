@@ -21,13 +21,6 @@ data class PlayArgs(
     val fontSemibold: String?,
 )
 
-data class QuitArgs(
-    val address: String,
-    val httpPort: Int,
-    val httpsPort: Int,
-    val serverCertificate: ByteArray,
-)
-
 private fun requiredText(args: Map<String, Any?>, key: String): String {
     val value = args[key] as? String
     if (value.isNullOrBlank()) {
@@ -87,14 +80,6 @@ private fun parseColors(value: Any?): Map<String, Int> {
     }
     return out
 }
-
-fun parseQuitArgs(args: Map<String, Any?>): QuitArgs =
-    QuitArgs(
-        address = requiredText(args, "address"),
-        httpPort = requiredPort(args, "httpPort"),
-        httpsPort = requiredPort(args, "httpsPort"),
-        serverCertificate = requiredCert(args),
-    )
 
 fun endResult(end: String, message: String?, code: Int?): Map<String, Any?> {
     require(end == "left" || end == "quit" || end == "ended" || end == "failed") {
