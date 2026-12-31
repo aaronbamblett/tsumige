@@ -18,7 +18,7 @@ die() {
 }
 
 usage() {
-  die "Usage: phone-screen.sh check | up W H | run W H -- CMD... | finish | attach | release | close" 2
+  die "Usage: phone-screen.sh check | up W H | run W H -- CMD... | finish | attach | release | close | hook stop|post [UNIT]" 2
 }
 
 tick() {
@@ -38,8 +38,9 @@ poll() {
 state_dir() {
   [ -n "${XDG_RUNTIME_DIR:-}" ] || die "XDG_RUNTIME_DIR is not set, so the state folder cannot be found."
   STATE=$XDG_RUNTIME_DIR/tsumige-phone
+  # Every use of the state folder is quoted, so only a newline is refused.
   case $STATE in
-    *[!A-Za-z0-9/._-]*) die "The state folder path contains characters this script does not allow." ;;
+    *$'\n'*) die "The state folder path contains a newline, which this script does not allow." ;;
   esac
   mkdir -p "$STATE" || die "Could not create the state folder $STATE."
   chmod 700 "$STATE"
@@ -275,8 +276,12 @@ cmd_up() {
     unit_arg=$TSUMIGE_SUNSHINE_UNIT
     extra+=(-p "BindsTo=$TSUMIGE_SUNSHINE_UNIT" -p "After=$TSUMIGE_SUNSHINE_UNIT")
   fi
-  extra+=(-p "ExecStopPost=/bin/sh -c 'if [ ! -e \"\$\$0/live\" ]; then exit 0; fi; rm -f \"\$\$0/live\"; S=\"\$\$0\"; exec 9>\"\$\$S/run.lock\" 2>/dev/null; i=0; while [ \$\$i -lt 250 ]; do if flock -n 9 2>/dev/null; then break; fi; if [ \"\$\$(cat \"\$\$S/phase\" 2>/dev/null)\" = released ]; then break; fi; sleep 0.1; i=\$\$((i+1)); done; if [ -n \"\$\$1\" ]; then systemctl --user stop --no-block \"\$\$1\"; fi' $STATE $unit_arg")
-  extra+=(-p "ExecStop=/bin/sh -c 'if [ -z \"\$\$MAINPID\" ]; then exit 0; fi; if [ ! -e \"\$\$0/live\" ]; then exit 0; fi; rm -f \"\$\$0/live\"; S=\"\$\$0\"; exec 9>\"\$\$S/run.lock\" 2>/dev/null; i=0; while [ \$\$i -lt 250 ]; do if flock -n 9 2>/dev/null; then break; fi; if [ \"\$\$(cat \"\$\$S/phase\" 2>/dev/null)\" = released ]; then break; fi; sleep 0.1; i=\$\$((i+1)); done; if [ -n \"\$\$1\" ]; then systemctl --user stop --no-block \"\$\$1\"; fi' $STATE $unit_arg")
+  # The script path travels in the unit environment, so no path is escaped into the hooks.
+  local self=$0
+  case $self in /*) ;; *) self=$PWD/$self ;; esac
+  extra+=(-E "TSUMIGE_PHONE_SCRIPT=$self")
+  extra+=(-p "ExecStopPost=/bin/sh -c 'exec \"\$\$TSUMIGE_PHONE_SCRIPT\" hook post \"\$\$1\"' hook-sh $unit_arg")
+  extra+=(-p "ExecStop=/bin/sh -c 'exec \"\$\$TSUMIGE_PHONE_SCRIPT\" hook stop \"\$\$1\"' hook-sh $unit_arg")
 
   lock_session
   rm -f "$STATE/live"
@@ -329,7 +334,10 @@ cmd_run() {
   [ $# -ge 1 ] || usage
   state_dir
   exec 9>"$STATE/run.lock" || die "Could not open the run lock $STATE/run.lock."
-  flock -n 9 || die "A phone game is already running." 125
+  # Probes take the lock for a moment; wait them out instead of refusing.
+  flock -n 9 || poll 20 0.1 flock -n 9 2>/dev/null || die "A phone game is already running." 125
+  rm -f "$STATE/close"
+  write_phase starting
   wayland_display || die "WAYLAND_DISPLAY is unknown, so nothing was started." 125
   local want origin child sig t cur code
   want=
@@ -337,8 +345,6 @@ cmd_run() {
   [ -n "$want" ] || die "No phone session is live, so nothing was started." 125
   origin=$(virtual_origin)
   [[ $origin =~ ^-?[0-9]+,-?[0-9]+$ ]] || die "The virtual screen position ${origin:-unknown} is not valid, so nothing was started." 125
-  rm -f "$STATE/close"
-  write_phase starting
   sig=0
   trap 'sig=143' TERM
   trap 'sig=130' INT
@@ -443,6 +449,8 @@ cmd_run() {
         if [[ $attempt_origin =~ ^-?[0-9]+,-?[0-9]+$ ]]; then
           attempt_start=$i
           seen_ticks=0
+          # Placing is unsettled, so up and finish wait for the unload below.
+          write_phase "placing $attempt_token"
           if load_place "$child" "$place_name" "$place_js" >/dev/null 2>&1; then
             place_loaded=1
           else
@@ -456,6 +464,7 @@ cmd_run() {
         if [ "$cur" != "$attempt_token" ]; then
           unload_place "$place_name"
           place_loaded=0
+          write_phase released
           attempt_token=
         else
           if [ "$place_loaded" -eq 0 ] && [ $((i % 3)) -eq 0 ]; then
@@ -501,20 +510,28 @@ cmd_attach() {
   [ $# -eq 0 ] || usage
   state_dir
   local want phase cur waited t
+  t=$(tick 0.1)
   want=$(read_live)
   [ -n "$want" ] || die "No phone session is live." 125
-  game_running || die "No phone game is running." 125
-  t=$(tick 0.1)
+  # The app calls attach before run exists; wait for its lock.
   waited=0
-  while true; do
+  while ! game_running; do
     want=$(read_live)
     [ -n "$want" ] || die "No phone session is live." 125
-    game_running || exit 0
+    [ "$waited" -ge 300 ] && die "No phone game is running." 125
+    sleep "$t"
+    waited=$((waited + 1))
+  done
+  waited=0
+  while true; do
+    game_running || exit 3
+    want=$(read_live)
+    [ -n "$want" ] || die "No phone session is live." 125
     phase=$(read_phase)
     if [ "$phase" = "placed $want" ]; then
       break
     fi
-    if [ "$phase" = "starting" ] || [ -z "$phase" ]; then
+    if [ "$phase" = "starting" ] || [ -z "$phase" ] || [ "$phase" = "placing $want" ]; then
       sleep "$t"
       continue
     fi
@@ -524,7 +541,7 @@ cmd_attach() {
   done
   while true; do
     sleep "$t"
-    game_running || exit 0
+    game_running || exit 3
     cur=$(read_live)
     if [ "$cur" != "$want" ]; then
       exit 0
@@ -536,7 +553,23 @@ cmd_release() {
   [ $# -eq 0 ] || usage
   state_dir
   rm -f "$STATE/live"
+  wait_settled 9>&- || die "A phone game is still running, so the screen stays up." 125
+  exit 0
+}
+
+# Both unit stop hooks share this: clear live, wait for settled, stop Sunshine.
+cmd_hook() {
+  [ $# -ge 1 ] || usage
+  local mode=$1 unit=${2:-}
+  case $mode in stop|post) ;; *) usage ;; esac
+  [ "$mode" = stop ] && [ -z "${MAINPID:-}" ] && exit 0
+  state_dir
+  [ -e "$STATE/live" ] || exit 0
+  rm -f "$STATE/live"
   wait_settled 9>&- || true
+  if [ -n "$unit" ]; then
+    systemctl --user stop --no-block "$unit" 9>&- >/dev/null 2>&1 || true
+  fi
   exit 0
 }
 
@@ -568,5 +601,6 @@ case $cmd in
   attach) cmd_attach "$@" ;;
   release) cmd_release "$@" ;;
   close) cmd_close "$@" ;;
+  hook) cmd_hook "$@" ;;
   *) usage ;;
 esac

@@ -22,6 +22,7 @@ const _stubNames = [
 
 const _realTools = [
   'awk',
+  'bash',
   'sed',
   'grep',
   'head',
@@ -108,8 +109,8 @@ String kscreen(List<(String, int, String, String)> outputs) {
 }
 
 class Phone {
-  Phone({Set<String> omit = const {}}) {
-    root = Directory.systemTemp.createTempSync('tsumige_phone_');
+  Phone({Set<String> omit = const {}, String? prefix}) {
+    root = Directory.systemTemp.createTempSync(prefix ?? 'tsumige_phone_');
     addTearDown(() {
       try {
         root.deleteSync(recursive: true);
@@ -360,7 +361,12 @@ Future<ProcessResult> _runUnitCommand(
   return Process.run(
     '/bin/sh',
     ['-c', command.replaceAll(r'$$', r'$')],
-    environment: {...f.env, ...?extraEnv},
+    environment: {
+      ...f.env,
+      // systemd hands the unit hooks the script path through -E.
+      'TSUMIGE_PHONE_SCRIPT': scriptPath,
+      ...?extraEnv,
+    },
     includeParentEnvironment: false,
   );
 }
@@ -438,7 +444,8 @@ void main() {
       expect(run, contains('TimeoutStopSec=30'));
       expect(run.any((a) => a.startsWith('ExecStop=')), isTrue);
       expect(run.any((a) => a.startsWith('ExecStopPost=')), isTrue);
-      expect(hookOf(run), contains('live'));
+      expect(hookOf(run), contains('TSUMIGE_PHONE_SCRIPT'));
+      expect(hookOf(run, 'ExecStop'), contains('TSUMIGE_PHONE_SCRIPT'));
 
       final password = run[run.indexOf('--password') + 1];
       expect(password.length, greaterThanOrEqualTo(20));
@@ -602,7 +609,8 @@ void main() {
       final run = without.callsTo('systemd-run').single;
       expect(run.any((a) => a.startsWith('BindsTo=')), isFalse);
       expect(run.any((a) => a.startsWith('After=')), isFalse);
-      expect(hookOf(run), contains('live'));
+      expect(hookOf(run), contains('TSUMIGE_PHONE_SCRIPT'));
+      expect(hookOf(run, 'ExecStop'), contains('TSUMIGE_PHONE_SCRIPT'));
     });
 
     test('the recorded ExecStopPost stops Sunshine when the end was unexpected', () async {
@@ -1472,6 +1480,294 @@ void main() {
         f.callsTo('systemctl').where((a) => a.contains('sunshine')),
         isEmpty,
       );
+    });
+
+    test('attach waits for a supervisor that starts a second later', () async {
+      final f = Phone();
+      f.put('kscreen.txt', kscreenAfter('1280x720'));
+      _writeLive(f, 'token-1');
+      _useExecGamescope(f);
+      final attach = await _startRun(f, ['attach']);
+      addTearDown(() {
+        try {
+          attach.kill(ProcessSignal.sigkill);
+        } catch (_) {}
+      });
+      await Future<void>.delayed(const Duration(seconds: 1));
+      expect(await _isAlive(attach), isTrue);
+      final run = await _startRun(f, ['run', '1280', '720', '--', 'sleep', '30']);
+      addTearDown(() => _killRunAndGame(run, f));
+      await _waitForLog(f, 'CALL gamescope');
+      const uuid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+      _placeWindow(f, _gamescopePid(f), uuid);
+      await _waitForPhase(f, 'placed token-1');
+      expect(await _isAlive(attach), isTrue);
+      File(p.join(f.stateDir, 'live')).deleteSync();
+      expect(await attach.exitCode.timeout(const Duration(seconds: 10)), 0);
+      expect(await _isAlive(run), isTrue);
+    });
+
+    test('finish waits while a fresh run still reports starting', () async {
+      final f = Phone();
+      f.put('kscreen.txt', kscreenAfter('1280x720'));
+      File(p.join(f.bin.path, 'kscreen-doctor')).writeAsStringSync(
+        '$_stubHeader'
+        r'case " $* " in *" -o "*) sleep 2;; esac'
+        '\n'
+        '${_stubBodies['kscreen-doctor']}',
+      );
+      _writeLive(f, 'token-1');
+      File(p.join(f.stateDir, 'phase')).writeAsStringSync('released\n');
+      _useExecGamescope(f);
+      final run = await _startRun(f, ['run', '1280', '720', '--', 'sleep', '30']);
+      addTearDown(() {
+        try {
+          run.kill(ProcessSignal.sigkill);
+        } catch (_) {}
+      });
+      for (var i = 0; i < 250; i++) {
+        final probe = await Process.run(
+          'flock',
+          ['-n', p.join(f.stateDir, 'run.lock'), 'true'],
+          environment: f.env,
+          includeParentEnvironment: false,
+        );
+        if (probe.exitCode != 0) break;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(_readPhase(f), 'starting');
+      final watch = Stopwatch()..start();
+      final finish = await f.script(['finish']);
+      watch.stop();
+      expect(finish.exitCode, 0, reason: '${finish.stderr}');
+      expect(
+        watch.elapsed,
+        greaterThanOrEqualTo(const Duration(seconds: 1)),
+      );
+      expect(await run.exitCode.timeout(const Duration(seconds: 10)), 125);
+    });
+
+    test('a retrying second placement reports placing until it unloads',
+        () async {
+      final f = Phone();
+      f.put('kscreen.txt', kscreenAfter('1280x720'));
+      _writeLive(f, 'token-1');
+      _useExecGamescope(f);
+      final run = await _startRun(f, ['run', '1280', '720', '--', 'sleep', '30']);
+      addTearDown(() => _killRunAndGame(run, f));
+      await _waitForLog(f, 'CALL gamescope');
+      const uuid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+      _placeWindow(f, _gamescopePid(f), uuid);
+      await _waitForQuiescent(f);
+      expect(_readPhase(f), 'placed token-1');
+      File(p.join(f.stateDir, 'live')).deleteSync();
+      await _waitForPhase(f, 'released');
+      _placeWindow(f, _gamescopePid(f), uuid, position: '"x" i 0 "y" i 0');
+      _writeLive(f, 'token-2');
+      await _waitForPhase(f, 'placing token-2');
+      _placeWindow(f, _gamescopePid(f), uuid);
+      await _waitForPhase(f, 'placed token-2');
+      expect(await _isAlive(run), isTrue);
+    });
+
+    test('attach waits while its own token is placing', () async {
+      final f = Phone();
+      Directory(f.stateDir).createSync(recursive: true);
+      final holder = await Process.start(
+        'flock',
+        [p.join(f.stateDir, 'run.lock'), 'sleep', '30'],
+        environment: f.env,
+        includeParentEnvironment: false,
+      );
+      addTearDown(() {
+        try {
+          holder.kill(ProcessSignal.sigkill);
+        } catch (_) {}
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      _writeLive(f, 'token-1');
+      File(p.join(f.stateDir, 'phase')).writeAsStringSync('placing token-1\n');
+      final attach = await _startRun(f, ['attach']);
+      addTearDown(() {
+        try {
+          attach.kill(ProcessSignal.sigkill);
+        } catch (_) {}
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 1500));
+      expect(await _isAlive(attach), isTrue);
+      File(p.join(f.stateDir, 'phase')).writeAsStringSync('placed token-1\n');
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(await _isAlive(attach), isTrue);
+      File(p.join(f.stateDir, 'live')).deleteSync();
+      expect(await attach.exitCode.timeout(const Duration(seconds: 10)), 0);
+      holder.kill(ProcessSignal.sigkill);
+    });
+
+    test('up during a retry waits for the placement script to unload',
+        () async {
+      final f = Phone();
+      f.put('kscreen.txt', kscreenBefore());
+      f.put('kscreen-after.txt', kscreenAfter('1920x1080'));
+      f.put('kscreen-restored.txt', kscreenRestored());
+      final first = await f.script(['up', '1920', '1080']);
+      expect(first.exitCode, 0, reason: '${first.stderr}');
+      final live1 = _readLive(f);
+      _useExecGamescope(f);
+      final run = await _startRun(f, ['run', '1920', '1080', '--', 'sleep', '30']);
+      addTearDown(() => _killRunAndGame(run, f));
+      await _waitForLog(f, 'CALL gamescope');
+      const uuid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+      _placeWindow(f, _gamescopePid(f), uuid);
+      await _waitForQuiescent(f);
+      expect(_readPhase(f), 'placed $live1');
+      final busctl = File(p.join(f.bin.path, 'busctl'));
+      busctl.writeAsStringSync(
+        busctl.readAsStringSync().replaceFirst(
+              r'*" org.kde.KWin /Scripting org.kde.kwin.Scripting unloadScript "*) ;;',
+              r'''*" org.kde.KWin /Scripting org.kde.kwin.Scripting unloadScript "*)
+    sleep 0.5
+    printf 'UNLOADED\n' >> "$TSUMIGE_TEST_LOG" ;;''',
+            ).replaceFirst(
+              r'*" org.kde.KWin /KWin org.kde.KWin getWindowInfo "*)',
+              r'*" org.kde.KWin /KWin org.kde.KWin getWindowInfo "*) sleep 0.2; ',
+            ),
+      );
+      File(p.join(f.stateDir, 'live')).deleteSync();
+      await _waitForPhase(f, 'released');
+      _placeWindow(f, _gamescopePid(f), uuid, position: '"x" i 0 "y" i 0');
+      _writeLive(f, 'token-2');
+      await _waitForPhase(f, 'placing token-2');
+      f.log.writeAsStringSync('');
+      final up = await _startRun(f, ['up', '1920', '1080']);
+      addTearDown(() {
+        try {
+          up.kill(ProcessSignal.sigkill);
+        } catch (_) {}
+      });
+      expect(await up.exitCode.timeout(const Duration(seconds: 20)), 0);
+      final lines = f.log.readAsLinesSync();
+      final unloadedAt = lines.indexWhere((l) => l == 'UNLOADED');
+      var stopAt = -1;
+      for (var i = 0; i < lines.length; i++) {
+        if (lines[i] != 'CALL systemctl') continue;
+        final args = <String>[];
+        var j = i + 1;
+        while (j < lines.length && lines[j].startsWith('ARG ')) {
+          args.add(lines[j].substring(4));
+          j++;
+        }
+        if (args.contains('stop') &&
+            args.contains('tsumige-screen.service')) {
+          stopAt = i;
+          break;
+        }
+      }
+      expect(unloadedAt, isNonNegative);
+      expect(stopAt, isNonNegative);
+      expect(stopAt, greaterThan(unloadedAt));
+    });
+
+    test('run waits for a lock probe to finish instead of refusing', () async {
+      final f = Phone();
+      f.put('kscreen.txt', kscreenAfter('1280x720'));
+      _writeLive(f, 'token-1');
+      _useExecGamescope(f);
+      final holder = await Process.start(
+        'flock',
+        [p.join(f.stateDir, 'run.lock'), 'sleep', '0.1'],
+        environment: f.env,
+        includeParentEnvironment: false,
+      );
+      addTearDown(() {
+        try {
+          holder.kill(ProcessSignal.sigkill);
+        } catch (_) {}
+      });
+      final run = await _startRun(f, ['run', '1280', '720', '--', 'sleep', '30']);
+      addTearDown(() => _killRunAndGame(run, f));
+      await _waitForLog(f, 'CALL gamescope');
+      expect(await _isAlive(run), isTrue);
+      expect(_readPhase(f), 'starting');
+    });
+
+    test('release exits 125 when the game does not settle', () async {
+      final f = Phone();
+      _writeLive(f, 'token-1');
+      final holder = await Process.start(
+        'flock',
+        [p.join(f.stateDir, 'run.lock'), 'sleep', '30'],
+        environment: f.env,
+        includeParentEnvironment: false,
+      );
+      addTearDown(() {
+        try {
+          holder.kill(ProcessSignal.sigkill);
+        } catch (_) {}
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      final release = await f.script(['release']);
+      expect(release.exitCode, 125);
+      expect(_readLive(f), isNull);
+      holder.kill(ProcessSignal.sigkill);
+    });
+
+    test('a game ending during attach reports 3', () async {
+      final f = Phone();
+      f.put('kscreen.txt', kscreenAfter('1280x720'));
+      _writeLive(f, 'token-1');
+      _useExecGamescope(f);
+      final run = await _startRun(f, ['run', '1280', '720', '--', 'sleep', '30']);
+      addTearDown(() => _killRunAndGame(run, f));
+      await _waitForLog(f, 'CALL gamescope');
+      const uuid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+      _placeWindow(f, _gamescopePid(f), uuid);
+      await _waitForQuiescent(f);
+      expect(_readPhase(f), 'placed token-1');
+      final attach = await _startRun(f, ['attach']);
+      addTearDown(() {
+        try {
+          attach.kill(ProcessSignal.sigkill);
+        } catch (_) {}
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(await _isAlive(attach), isTrue);
+      Process.killPid(_gamescopePid(f));
+      expect(await attach.exitCode.timeout(const Duration(seconds: 10)), 3);
+      expect(await run.exitCode.timeout(const Duration(seconds: 10)), 143);
+    });
+
+    test('hooks work when folders contain spaces, quotes, % and \$', () async {
+      final f = Phone(prefix: 'odd \'sq\' %pct% \$dol ');
+      f.put('kscreen.txt', kscreenBefore());
+      f.put('kscreen-after.txt', kscreenAfter('1920x1080'));
+      f.put('kscreen-restored.txt', kscreenRestored());
+      final r = await f.script(
+        ['up', '1920', '1080'],
+        extraEnv: {'TSUMIGE_SUNSHINE_UNIT': 'sunshine.service'},
+      );
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      final run = f.callsTo('systemd-run').single;
+      expect(run.any((a) => a.startsWith('ExecStop=')), isTrue);
+      expect(run.any((a) => a.startsWith('ExecStopPost=')), isTrue);
+      expect(run.any((a) => a.contains('TSUMIGE_PHONE_SCRIPT')), isTrue);
+      expect(run.any((a) => a.contains(f.stateDir)), isFalse);
+      for (final name in ['ExecStopPost', 'ExecStop']) {
+        _writeLive(f, 'token-1');
+        final hookResult = await _runUnitCommand(
+          f,
+          hookOf(run, name),
+          extraEnv: {'MAINPID': '4242'},
+        );
+        expect(hookResult.exitCode, 0, reason: '${hookResult.stderr}');
+        expect(_readLive(f), isNull);
+        expect(
+          f.callsTo('systemctl').single,
+          containsAllInOrder(
+              ['--user', 'stop', '--no-block', 'sunshine.service']),
+        );
+        f.log.writeAsStringSync('');
+      }
     });
 
     test('up waits for the old game before stopping the old screen', () async {
