@@ -94,9 +94,7 @@ flutter:
   assets:
     - assets/linux/phone-screen.sh
 
-  # The Inter files live in the shared package under lib/fonts: an
-  # app-side `packages/` font asset resolves against the package's lib/
-  # directory, so the family stays plain `Inter` with no package prefix.
+  # Inter files live in the shared package, so the family stays plain `Inter`.
   fonts:
     - family: Inter
       fonts:
