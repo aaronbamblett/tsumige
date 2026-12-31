@@ -240,9 +240,52 @@ void main() {
   });
 
   group('start', () {
+    test('start without Sunshine installed fails before writing', () async {
+      final runner = _FakeRunner(handler: notRunning);
+      final host = makeHost(
+        runner: runner,
+        httpClient: MockClient((_) async => http.Response('{}', 200)),
+      );
+      await expectLater(
+        host.start(_screenScript),
+        throwsA(
+          isA<PhoneHostException>().having(
+            (e) => e.message,
+            'message',
+            'Sunshine is not installed.',
+          ),
+        ),
+      );
+      expect(hostDirOf(temp).existsSync(), isFalse);
+      expect(
+        runner.calls.where((call) => call.executable == 'systemd-run'),
+        isEmpty,
+      );
+    });
+
     test('command carries the private folder and never touches sudo', () async {
       fakeInstalled(temp);
-      final runner = _FakeRunner(handler: notRunning);
+      final runner = _FakeRunner(
+        handler: (executable, args, {workingDirectory, environment}) async {
+          if (executable == 'systemctl' && args.contains('is-active')) {
+            return ProcessResult(0, 3, '', '');
+          }
+          if (args.contains('--creds')) {
+            final state = File(
+              p.join(
+                temp.path,
+                'phone',
+                'host',
+                'sunshine',
+                'sunshine_state.json',
+              ),
+            );
+            await state.parent.create(recursive: true);
+            await state.writeAsString('{"username":"u"}');
+          }
+          return ProcessResult(0, 0, '', '');
+        },
+      );
       final host = makeHost(
         runner: runner,
         httpClient: MockClient((_) async => http.Response('{}', 200)),
@@ -284,6 +327,11 @@ void main() {
 
     test('settings file holds the exact keys and the home address', () async {
       fakeInstalled(temp);
+      final state = File(
+        p.join(temp.path, 'phone', 'host', 'sunshine', 'sunshine_state.json'),
+      );
+      state.parent.createSync(recursive: true);
+      state.writeAsStringSync('{"username":"u"}');
       final runner = _FakeRunner(handler: notRunning);
       final host = makeHost(
         runner: runner,
@@ -314,12 +362,12 @@ void main() {
       final entry = (apps['apps'] as List).single as Map<String, dynamic>;
       final hostPath = p.join(temp.path, 'phone', 'host');
       expect(entry['name'], 'Tsumige');
-      expect(entry['cmd'], "'${p.join(hostPath, 'sunshine-play.sh')}'");
+      expect(entry['cmd'], '"${p.join(hostPath, 'sunshine-play.sh')}"');
       expect(
         (entry['prep-cmd'] as List).single,
         {
-          'do': "'${p.join(hostPath, 'sunshine-prep.sh')}'",
-          'undo': "'${p.join(hostPath, 'sunshine-finish.sh')}'",
+          'do': '"${p.join(hostPath, 'sunshine-prep.sh')}"',
+          'undo': '"${p.join(hostPath, 'sunshine-finish.sh')}"',
         },
       );
       expect(entry['auto-detach'], isFalse);
@@ -352,6 +400,11 @@ void main() {
 
     test('start timeout stops the unit and throws', () async {
       fakeInstalled(temp);
+      final seeded = File(
+        p.join(temp.path, 'phone', 'host', 'sunshine', 'sunshine_state.json'),
+      );
+      seeded.parent.createSync(recursive: true);
+      seeded.writeAsStringSync('{"username":"u"}');
       final runner = _FakeRunner(handler: notRunning);
       final host = makeHost(
         runner: runner,
@@ -376,22 +429,50 @@ void main() {
   test('address lookup picks the default route and skips tunnels', () {
     const table =
         'Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n'
-        'tailscale0\t00000000\t00000000\t0003\t0\t0\t1000\t00000000\t0\t0\t0\n'
+        'tailscale0\t00000000\t00000000\t0003\t0\t0\t10\t00000000\t0\t0\t0\n'
         'docker0\t00000000\t010011AC\t0003\t0\t0\t2000\t00000000\t0\t0\t0\n'
         'eth0\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0\n'
         'eth0\t0001A8C0\t00000000\t0001\t0\t0\t100\t00FFFFFF\t0\t0\t0\n';
+    const types = {'tailscale0': 65534, 'docker0': 1, 'eth0': 1};
     expect(
       pickBindAddress(table, {
         'tailscale0': ['100.64.0.2'],
         'docker0': ['172.17.0.1'],
         'eth0': ['192.168.1.10', 'fe80::1'],
-      }),
+      }, types),
       '192.168.1.10',
     );
     expect(pickBindAddress('Iface\tDestination\n', const {}), isNull);
     expect(
-      pickBindAddress(table, const {'eth0': ['127.0.0.1']}),
+      pickBindAddress(table, const {
+        'eth0': ['127.0.0.1'],
+      }, types),
       isNull,
+    );
+  });
+
+  test('address lookup ignores VPN masks and link-local addresses', () {
+    const table =
+        'Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n'
+        'vpn0\t00000000\t00000000\t0003\t0\t0\t5\t00000080\t0\t0\t0\n'
+        'tun0\t00000000\t00000000\t0003\t0\t0\t6\t00000000\t0\t0\t0\n'
+        'eth0\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0\n';
+    const types = {'vpn0': 1, 'tun0': 65534, 'eth0': 1};
+    expect(
+      pickBindAddress(table, const {
+        'vpn0': ['10.8.0.2'],
+        'tun0': ['10.9.0.2'],
+        'eth0': ['169.254.5.6'],
+      }, types),
+      isNull,
+    );
+    expect(
+      pickBindAddress(table, const {
+        'vpn0': ['10.8.0.2'],
+        'tun0': ['10.9.0.2'],
+        'eth0': ['169.254.5.6', '192.168.1.11'],
+      }, types),
+      '192.168.1.11',
     );
   });
 
@@ -414,6 +495,11 @@ void main() {
       );
     }
     fakeInstalled(tricky);
+    final trickyState = File(
+      p.join(tricky.path, 'phone', 'host', 'sunshine', 'sunshine_state.json'),
+    );
+    trickyState.parent.createSync(recursive: true);
+    trickyState.writeAsStringSync('{"username":"u"}');
     final runner = _FakeRunner(handler: notRunning);
     final host = makeHost(
       root: tricky,
@@ -461,10 +547,88 @@ void main() {
         ),
       ),
     );
+    final quoted = makeHost(root: Directory(p.join(temp.path, 'a"b')));
+    await expectLater(
+      quoted.start(_screenScript),
+      throwsA(
+        isA<PhoneHostException>().having(
+          (e) => e.message,
+          'message',
+          contains('double quote'),
+        ),
+      ),
+    );
+  });
+
+  List<String> splitBoostCommands(String command) {
+    final parts = <String>[];
+    final current = StringBuffer();
+    var inQuotes = false;
+    var hasCurrent = false;
+    for (var i = 0; i < command.length; i++) {
+      final char = command[i];
+      if (char == '"') {
+        inQuotes = !inQuotes;
+        hasCurrent = true;
+        continue;
+      }
+      if (char == ' ' && !inQuotes) {
+        if (hasCurrent) {
+          parts.add(current.toString());
+          current.clear();
+          hasCurrent = false;
+        }
+        continue;
+      }
+      current.write(char);
+      hasCurrent = true;
+    }
+    if (hasCurrent) parts.add(current.toString());
+    return parts;
+  }
+
+  test('apps file commands split into one existing file', () async {
+    final tricky = Directory(p.join(temp.path, "a b'c"))..createSync();
+    fakeInstalled(tricky);
+    final state = File(
+      p.join(tricky.path, 'phone', 'host', 'sunshine', 'sunshine_state.json'),
+    );
+    state.parent.createSync(recursive: true);
+    state.writeAsStringSync('{"username":"u"}');
+    final runner = _FakeRunner(handler: notRunning);
+    final host = makeHost(
+      root: tricky,
+      runner: runner,
+      httpClient: MockClient((_) async => http.Response('{}', 200)),
+    );
+    await host.start(_screenScript);
+    final apps =
+        jsonDecode(
+              File(
+                p.join(tricky.path, 'phone', 'host', 'sunshine', 'apps.json'),
+              ).readAsStringSync(),
+            )
+            as Map<String, dynamic>;
+    final entry = (apps['apps'] as List).single as Map<String, dynamic>;
+    final commands = [
+      entry['cmd'] as String,
+      ...((entry['prep-cmd'] as List).single as Map<String, dynamic>).values
+          .cast<String>(),
+    ];
+    for (final command in commands) {
+      final parts = splitBoostCommands(command);
+      expect(parts, hasLength(1));
+      expect(File(parts.single).existsSync(), isTrue);
+    }
   });
 
   test('flatpak runs host commands through flatpak-spawn', () async {
     fakeInstalled(temp);
+    final flatpakState = File(
+      p.join(temp.path, 'phone', 'host', 'sunshine', 'sunshine_state.json'),
+    );
+    flatpakState.parent.createSync(recursive: true);
+    flatpakState.writeAsStringSync('{"username":"u"}');
     Future<ProcessResult> flatpakNotRunning(
       String executable,
       List<String> args, {
@@ -574,11 +738,114 @@ void main() {
       expect(await host.phones(), hasLength(1));
     });
 
+    test('stop failure throws and leaves the phone list alone', () async {
+      seedState({
+        'root': {
+          'uniqueid': 'r1',
+          'named_devices': [
+            {'name': 'A', 'cert': _certA, 'uuid': 'id-a', 'enabled': true},
+          ],
+        },
+      });
+      Future<ProcessResult> alwaysActive(
+        String executable,
+        List<String> args, {
+        String? workingDirectory,
+        Map<String, String>? environment,
+      }) async {
+        return ProcessResult(0, 0, '', '');
+      }
+
+      final runner = _FakeRunner(handler: alwaysActive);
+      final host = makeHost(
+        runner: runner,
+        httpClient: MockClient((_) async => http.Response('{}', 200)),
+      );
+      await expectLater(
+        host.stop(),
+        throwsA(
+          isA<PhoneHostException>().having(
+            (e) => e.message,
+            'message',
+            'Could not stop Sunshine.',
+          ),
+        ),
+      );
+      final before = readState();
+      await expectLater(
+        host.addPhone('New', _certB),
+        throwsA(
+          isA<PhoneHostException>().having(
+            (e) => e.message,
+            'message',
+            'Could not stop Sunshine.',
+          ),
+        ),
+      );
+      expect(readState()['root'], before['root']);
+      expect(
+        runner.calls.where((call) => call.executable == 'systemd-run'),
+        isEmpty,
+      );
+    });
+
+    test('edit restart rewrites the settings with the current address', () async {
+      seedState({
+        'username': 'u',
+        'root': {'uniqueid': 'r1', 'named_devices': []},
+      });
+      var active = true;
+      Future<ProcessResult> flapping(
+        String executable,
+        List<String> args, {
+        String? workingDirectory,
+        Map<String, String>? environment,
+      }) async {
+        if (executable == 'systemctl' && args.contains('is-active')) {
+          return ProcessResult(0, active ? 0 : 3, '', '');
+        }
+        if (executable == 'systemctl' && args.contains('stop')) {
+          active = false;
+          return ProcessResult(0, 0, '', '');
+        }
+        if (executable == 'systemd-run') {
+          active = true;
+          return ProcessResult(0, 0, '', '');
+        }
+        return ProcessResult(0, 0, '', '');
+      }
+
+      final runner = _FakeRunner(handler: flapping);
+      final host = makeHost(
+        runner: runner,
+        httpClient: MockClient((_) async => http.Response('{}', 200)),
+        addressLookup: () async => '192.168.1.99',
+      );
+      await host.addPhone('Pixel', _certA);
+      expect(await host.phones(), hasLength(1));
+      final launched = runner.calls.lastWhere(
+        (call) => call.executable == 'systemd-run',
+      );
+      expect(
+        launched.args,
+        contains(
+          '--setenv=CONFIGURATION_DIRECTORY=${p.join(temp.path, 'phone', 'host')}',
+        ),
+      );
+      expect(
+        File(
+          p.join(temp.path, 'phone', 'host', 'sunshine', 'sunshine.conf'),
+        ).readAsStringSync(),
+        contains('bind_address = 192.168.1.99\n'),
+      );
+    });
+
     test('edits stop first, start after, even when the edit fails', () async {
       seedState({
         'username': 'u',
         'root': {'uniqueid': 'r1', 'named_devices': []},
       });
+      var active = true;
       Future<ProcessResult> running(
         String executable,
         List<String> args, {
@@ -586,6 +853,14 @@ void main() {
         Map<String, String>? environment,
       }) async {
         if (executable == 'systemctl' && args.contains('is-active')) {
+          return ProcessResult(0, active ? 0 : 3, '', '');
+        }
+        if (executable == 'systemctl' && args.contains('stop')) {
+          active = false;
+          return ProcessResult(0, 0, '', '');
+        }
+        if (executable == 'systemd-run') {
+          active = true;
           return ProcessResult(0, 0, '', '');
         }
         return ProcessResult(0, 0, '', '');
@@ -647,6 +922,9 @@ void main() {
     final order = <String>[];
     final runner = _FakeRunner(
       handler: (executable, args, {workingDirectory, environment}) async {
+        if (executable == 'systemctl' && args.contains('is-active')) {
+          return ProcessResult(0, 3, '', '');
+        }
         order.add('begin');
         await Future<void>.delayed(const Duration(milliseconds: 30));
         order.add('end');

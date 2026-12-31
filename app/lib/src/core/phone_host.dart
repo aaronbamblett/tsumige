@@ -11,6 +11,7 @@ import 'dart:math';
 
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
+import 'package:uuid/uuid.dart';
 
 import 'app_update.dart';
 import 'host_platform.dart';
@@ -43,14 +44,17 @@ typedef PhoneHostCommandRunner =
 
 String? pickBindAddress(
   String routeTable,
-  Map<String, List<String>> addressesByInterface,
-) {
+  Map<String, List<String>> addressesByInterface, [
+  Map<String, int>? interfaceTypes,
+]) {
   String? bestIface;
   int? bestMetric;
   for (final line in const LineSplitter().convert(routeTable)) {
     final cols = line.trim().split(RegExp(r'\s+'));
-    if (cols.length < 7) continue;
+    if (cols.length < 8) continue;
     if (cols[1] == 'Destination' || cols[1] != '00000000') continue;
+    if (cols[7] != '00000000') continue;
+    if (interfaceTypes != null && interfaceTypes[cols[0]] != 1) continue;
     final metric = int.tryParse(cols[6]);
     if (metric == null) continue;
     if (bestMetric == null || metric < bestMetric) {
@@ -69,16 +73,13 @@ String? pickBindAddress(
 
 bool _isUsableIPv4(String address) {
   if (address.startsWith('127.')) return false;
-  final parts = address.split('.');
-  if (parts.length != 4) return false;
-  for (final part in parts) {
-    final value = int.tryParse(part);
-    if (value == null || value < 0 || value > 255) return false;
-  }
+  if (address.startsWith('169.254.')) return false;
   return true;
 }
 
 String _shQuote(String value) => "'${value.replaceAll("'", r"'\''")}'";
+
+String _dq(String value) => '"$value"';
 
 String _cleanPhoneName(String name) {
   var clean = name.trim().replaceAll(RegExp(r'[\x00-\x1F\x7F]'), '');
@@ -103,15 +104,7 @@ String? _singleCertificate(String pem) {
   return text;
 }
 
-String _newUuid() {
-  final random = Random.secure();
-  final bytes = List<int>.generate(16, (_) => random.nextInt(256));
-  bytes[6] = (bytes[6] & 0x0F) | 0x40;
-  bytes[8] = (bytes[8] & 0x3F) | 0x80;
-  final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
-  return '${hex.substring(0, 8)}-${hex.substring(8, 12)}'
-      '-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
-}
+String _newUuid() => const Uuid().v4();
 
 String _randomToken() {
   const chars =
@@ -326,7 +319,16 @@ class PhoneHost {
         for (final item in interfaces)
           item.name: [for (final a in item.addresses) a.address],
       };
-      return pickBindAddress(table, byName);
+      final types = <String, int>{};
+      for (final item in interfaces) {
+        try {
+          final text = await File(
+            '/sys/class/net/${item.name}/type',
+          ).readAsString();
+          types[item.name] = int.parse(text.trim());
+        } catch (_) {}
+      }
+      return pickBindAddress(table, byName, types);
     } catch (_) {
       return null;
     }
@@ -359,10 +361,15 @@ class PhoneHost {
     return _runner('flatpak-spawn', wrapped);
   }
 
-  void _throwIfDollar() {
+  void _throwIfBadDataDir() {
     if (dir.root.contains(r'$')) {
       throw const PhoneHostException(
         'The data folder path cannot contain "\$".',
+      );
+    }
+    if (dir.root.contains('"')) {
+      throw const PhoneHostException(
+        'The data folder path cannot contain a double quote.',
       );
     }
   }
@@ -381,7 +388,7 @@ class PhoneHost {
         'Phone play is not supported on this computer.',
       );
     }
-    _throwIfDollar();
+    _throwIfBadDataDir();
     if (isInstalled) return;
     await _ensureHostDir();
     final target = File(
@@ -438,6 +445,7 @@ class PhoneHost {
       if (!File(_stagedBinary(staged)).existsSync()) {
         throw const PhoneHostException('Could not install Sunshine.');
       }
+      if (cancelled) throw const AppUpdateCancelled();
       await staged.rename(_appDir.path);
       staged = null;
       await file.delete();
@@ -480,7 +488,10 @@ class PhoneHost {
         'Phone play is not supported on this computer.',
       );
     }
-    _throwIfDollar();
+    _throwIfBadDataDir();
+    if (!isInstalled) {
+      throw const PhoneHostException('Sunshine is not installed.');
+    }
     if (await isRunning) return;
     await _ensureHostDir();
     final address = await _addressLookup();
@@ -535,6 +546,9 @@ class PhoneHost {
     try {
       await _runHost('systemctl', ['--user', 'stop', unitService]);
     } catch (_) {}
+    if (await isRunning) {
+      throw const PhoneHostException('Could not stop Sunshine.');
+    }
   }
 
   Future<void> _writeSettings(String address) async {
@@ -596,11 +610,11 @@ class PhoneHost {
           'name': 'Tsumige',
           'prep-cmd': [
             {
-              'do': _shQuote(_prepPath),
-              'undo': _shQuote(_finishPath),
+              'do': _dq(_prepPath),
+              'undo': _dq(_finishPath),
             },
           ],
-          'cmd': _shQuote(_playPath),
+          'cmd': _dq(_playPath),
           'auto-detach': false,
           'wait-all': true,
           'exit-timeout': 15,
@@ -611,18 +625,22 @@ class PhoneHost {
     await writeFileAtomically(_appsFile, jsonEncode(apps));
   }
 
-  Future<void> _ensureLogin() async {
-    var hasUsername = false;
+  Future<bool> _hasUsername() async {
     try {
       final data = jsonDecode(await _stateFile.readAsString());
       if (data is Map) {
         final username = data['username'];
-        hasUsername = username is String && username.isNotEmpty;
+        return username is String && username.isNotEmpty;
       }
     } catch (_) {}
-    if (hasUsername) return;
+    return false;
+  }
+
+  Future<void> _ensureLogin() async {
+    if (await _hasUsername()) return;
+    ProcessResult result;
     try {
-      await _runHost(_sunshineBinary, [
+      result = await _runHost(_sunshineBinary, [
         '--creds',
         _randomToken(),
         _randomToken(),
@@ -631,6 +649,9 @@ class PhoneHost {
         'SUNSHINE_MIGRATE_CONFIG': '0',
       });
     } catch (_) {
+      throw const PhoneHostException('Could not start Sunshine.');
+    }
+    if (result.exitCode != 0 || !await _hasUsername()) {
       throw const PhoneHostException('Could not start Sunshine.');
     }
   }
@@ -673,6 +694,8 @@ class PhoneHost {
   ) async {
     final wasRunning = await isRunning;
     if (wasRunning) await _stop();
+    Object? editError;
+    StackTrace? editStack;
     try {
       Map<String, dynamic> state;
       try {
@@ -697,16 +720,27 @@ class PhoneHost {
       }
       mutate(rootMap);
       await _writeState(state);
-    } finally {
-      if (wasRunning) {
+    } catch (error, stack) {
+      editError = error;
+      editStack = stack;
+    }
+    if (wasRunning) {
+      try {
         final address = await _addressLookup();
         if (address == null || address.isEmpty) {
           throw const PhoneHostException(
             'This PC is not connected to a network.',
           );
         }
+        await _writeSettings(address);
         await _launch(address);
+      } catch (_) {
+        if (editError != null) {
+          Error.throwWithStackTrace(editError, editStack!);
+        }
+        rethrow;
       }
     }
+    if (editError != null) Error.throwWithStackTrace(editError, editStack!);
   }
 }
