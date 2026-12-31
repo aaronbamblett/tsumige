@@ -5,7 +5,9 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 import 'dart:io';
+import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -83,12 +85,86 @@ ImageProvider coverArtImage({
   required String version,
   int? cacheWidth,
   int? cacheHeight,
-}) => ResizeImage(
-  VersionedFileImage(file, version: version),
-  width: cacheWidth,
-  height: cacheHeight,
-  policy: ResizeImagePolicy.fit,
+}) => CoverArtImage(
+  file: file,
+  version: version,
+  boxWidth: cacheWidth,
+  boxHeight: cacheHeight,
 );
+
+// Decodes only what the box shows: cover-fit from the picture's own size.
+@immutable
+class CoverArtImage extends ImageProvider<CoverArtImage> {
+  const CoverArtImage({
+    required this.file,
+    required this.version,
+    this.boxWidth,
+    this.boxHeight,
+  });
+
+  final File file;
+  final String version;
+  final int? boxWidth;
+  final int? boxHeight;
+
+  @override
+  Future<CoverArtImage> obtainKey(ImageConfiguration configuration) =>
+      SynchronousFuture<CoverArtImage>(this);
+
+  @override
+  ImageStreamCompleter loadImage(
+    CoverArtImage key,
+    ImageDecoderCallback decode,
+  ) => MultiFrameImageStreamCompleter(
+    codec: _loadAsync(key, decode),
+    scale: 1.0,
+    debugLabel: key.file.path,
+  );
+
+  static Future<ui.Codec> _loadAsync(
+    CoverArtImage key,
+    ImageDecoderCallback decode,
+  ) async {
+    final buffer = await ui.ImmutableBuffer.fromUint8List(
+      await key.file.readAsBytes(),
+    );
+    return decode(
+      buffer,
+      getTargetSize: (intrinsicWidth, intrinsicHeight) {
+        var scale = 1.0;
+        if (key.boxWidth != null) {
+          scale = key.boxWidth! / intrinsicWidth;
+        }
+        if (key.boxHeight != null) {
+          final heightScale = key.boxHeight! / intrinsicHeight;
+          scale = key.boxWidth == null
+              ? heightScale
+              : (heightScale > scale ? heightScale : scale);
+        }
+        if (scale >= 1) {
+          return const ui.TargetImageSize();
+        }
+        final targetWidth = (intrinsicWidth * scale).round();
+        final targetHeight = (intrinsicHeight * scale).round();
+        return ui.TargetImageSize(
+          width: targetWidth < 1 ? 1 : targetWidth,
+          height: targetHeight < 1 ? 1 : targetHeight,
+        );
+      },
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is CoverArtImage &&
+      other.file.path == file.path &&
+      other.version == version &&
+      other.boxWidth == boxWidth &&
+      other.boxHeight == boxHeight;
+
+  @override
+  int get hashCode => Object.hash(file.path, version, boxWidth, boxHeight);
+}
 
 class _ArtImage extends StatelessWidget {
   const _ArtImage({
@@ -124,17 +200,3 @@ class _ArtImage extends StatelessWidget {
   }
 }
 
-class VersionedFileImage extends FileImage {
-  const VersionedFileImage(super.file, {required this.version});
-
-  final String version;
-
-  @override
-  bool operator ==(Object other) =>
-      other is VersionedFileImage &&
-      other.file.path == file.path &&
-      other.version == version;
-
-  @override
-  int get hashCode => Object.hash(file.path, version);
-}

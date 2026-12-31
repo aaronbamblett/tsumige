@@ -14,6 +14,7 @@ import '../link/link_cache.dart';
 import '../link/link_models.dart';
 import '../link/link_providers.dart';
 import '../link/link_service.dart';
+import '../phone_theme.dart';
 import 'player.dart';
 
 const _fontRegular = 'packages/tsumige_shared/fonts/Inter-Regular.ttf';
@@ -26,15 +27,11 @@ Map<String, int> playerColors(ColorScheme scheme) => {
   'accent': scheme.primary.toARGB32(),
   'accentBright': brandBrightAccent(scheme).toARGB32(),
   'danger': scheme.error.toARGB32(),
-  'onDanger': scheme.onError.toARGB32(),
+  'onDanger': phoneOnDanger.toARGB32(),
   'border': scheme.outlineVariant.toARGB32(),
 };
 
-ColorScheme _defaultScheme() => buildAppTheme(
-  theme: kDefaultAppTheme,
-  brightness: Brightness.dark,
-  customSeed: const Color(0xFF7C7BFF),
-).colorScheme;
+ColorScheme _defaultScheme() => phoneTheme().colorScheme;
 
 class ChannelPlayer implements PlayerClient {
   ChannelPlayer({
@@ -58,22 +55,17 @@ class ChannelPlayer implements PlayerClient {
   }
 
   Future<dynamic> _onCall(MethodCall call) async {
-    try {
-      if (call.method == 'quit') {
-        final gameId = _currentGameId;
-        if (gameId == null) return false;
-        try {
-          await playController.quit(gameId);
-          return true;
-        } catch (_) {
-          return false;
-        }
+    if (call.method == 'quit') {
+      final gameId = _currentGameId;
+      if (gameId == null) return false;
+      try {
+        await playController.quit(gameId);
+        return true;
+      } catch (_) {
+        return false;
       }
-      return null;
-    } catch (_) {
-      if (call.method == 'quit') return false;
-      return null;
     }
+    return null;
   }
 
   Future<String?> _artPath(LinkGame game, bool background) async {
@@ -101,7 +93,7 @@ class ChannelPlayer implements PlayerClient {
     if (pc == null) {
       return const PlayResult(PlayEnd.failed, 'Not paired');
     }
-    _currentGameId = game.id;
+    _currentGameId ??= game.id;
     try {
       final args = <String, dynamic>{
         'address': pc.address,
@@ -137,16 +129,13 @@ class ChannelPlayer implements PlayerClient {
       }
       return PlayResult(end, message);
     } on PlatformException catch (error) {
-      if (error.code == '401') {
-        try {
-          await onNotPaired?.call();
-        } catch (_) {}
-      }
       return PlayResult(PlayEnd.failed, error.message ?? error.code);
     } catch (error) {
       return PlayResult(PlayEnd.failed, '$error');
     } finally {
-      _currentGameId = null;
+      if (_currentGameId == game.id) {
+        _currentGameId = null;
+      }
     }
   }
 }

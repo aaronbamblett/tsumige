@@ -4,15 +4,10 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-// Shot capture for /var/tmp/tsumige-work/phone-ui/; run with TSUMIGE_SHOTS=1.
+// Shot capture; run with TSUMIGE_SHOTS=<folder>.
 
 import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
-import 'dart:ui' as ui;
 
-import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/misc.dart';
 import 'package:material_ui/material_ui.dart';
@@ -25,27 +20,8 @@ import 'package:tsumige_phone/src/setup/scan_screen.dart';
 import 'package:tsumige_phone/src/setup/settings_screen.dart';
 import 'package:tsumige_phone/src/setup/setup_routes.dart';
 
+import '../shot_support.dart';
 import 'test_app.dart';
-
-bool get _shotsEnabled => Platform.environment['TSUMIGE_SHOTS'] == '1';
-
-const _builtDir = '/var/tmp/tsumige-work/phone-ui/built';
-
-Future<void> _capture(WidgetTester tester, String name) async {
-  await tester.pumpAndSettle();
-  await tester.runAsync(() async {
-    final boundary =
-        find.byKey(const ValueKey('shot')).evaluate().single.renderObject
-            as RenderRepaintBoundary;
-    final image = await boundary.toImage(pixelRatio: 2);
-    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-    final dir = Directory(_builtDir);
-    await dir.create(recursive: true);
-    await File('${dir.path}/$name.png').writeAsBytes(
-      bytes!.buffer.asUint8List(),
-    );
-  });
-}
 
 Future<void> _pumpShot(
   WidgetTester tester, {
@@ -98,26 +74,12 @@ Future<PackageInfo> _testPackageInfo() async => PackageInfo(
 );
 
 void main() {
-  setUpAll(() async {
-    TestWidgetsFlutterBinding.ensureInitialized();
-    final manifest = await rootBundle.loadStructuredData<List<dynamic>>(
-      'FontManifest.json',
-      (json) async => jsonDecode(json) as List<dynamic>,
-    );
-    for (final entry in manifest) {
-      final family = entry as Map<String, dynamic>;
-      final loader = FontLoader(family['family'] as String);
-      for (final font in family['fonts'] as List<dynamic>) {
-        loader.addFont(rootBundle.load((font as Map)['asset'] as String));
-      }
-      await loader.load();
-    }
-  });
+  setUpAll(loadShotFonts);
 
   testWidgets(
     'setup',
     tags: const ['shots'],
-    skip: !_shotsEnabled,
+    skip: !shotsEnabled,
     (tester) async {
       await _pumpShot(
         tester,
@@ -125,14 +87,14 @@ void main() {
         initialLocation: SetupPaths.setup,
       );
       expect(find.text('Scan QR code'), findsOneWidget);
-      await _capture(tester, 'setup');
+      await captureShot(tester, 'setup');
     },
   );
 
   testWidgets(
     'setup-not-paired',
     tags: const ['shots'],
-    skip: !_shotsEnabled,
+    skip: !shotsEnabled,
     (tester) async {
       final pairing = FakePairing(initial: testPairedPc());
       await _pumpShot(
@@ -149,14 +111,14 @@ void main() {
         find.text('This phone is no longer paired with your computer.'),
         findsOneWidget,
       );
-      await _capture(tester, 'setup-not-paired');
+      await captureShot(tester, 'setup-not-paired');
     },
   );
 
   testWidgets(
     'scan',
     tags: const ['shots'],
-    skip: !_shotsEnabled,
+    skip: !shotsEnabled,
     (tester) async {
       await _pumpShot(
         tester,
@@ -180,14 +142,14 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Scan the QR code'), findsOneWidget);
-      await _capture(tester, 'scan');
+      await captureShot(tester, 'scan');
     },
   );
 
   testWidgets(
     'scan-no-camera',
     tags: const ['shots'],
-    skip: !_shotsEnabled,
+    skip: !shotsEnabled,
     (tester) async {
       await _pumpShot(
         tester,
@@ -206,14 +168,14 @@ void main() {
       );
       await tester.pump();
       expect(find.textContaining('camera is needed'), findsOneWidget);
-      await _capture(tester, 'scan-no-camera');
+      await captureShot(tester, 'scan-no-camera');
     },
   );
 
   testWidgets(
     'code',
     tags: const ['shots'],
-    skip: !_shotsEnabled,
+    skip: !shotsEnabled,
     (tester) async {
       final pairing = FakePairing();
       pairing.pairBehavior = () async => testPairedPc();
@@ -228,14 +190,14 @@ void main() {
         tester.widget<TextField>(find.byType(TextField)).controller!.text,
         'K7QX 3MPD',
       );
-      await _capture(tester, 'code');
+      await captureShot(tester, 'code');
     },
   );
 
   testWidgets(
     'connecting',
     tags: const ['shots'],
-    skip: !_shotsEnabled,
+    skip: !shotsEnabled,
     (tester) async {
       final pairing = FakePairing();
       pairing.pairBehavior = () => Completer<PairedPc>().future;
@@ -252,25 +214,14 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.text('Connecting to your PC…'), findsOneWidget);
-      await tester.runAsync(() async {
-        final boundary =
-            find.byKey(const ValueKey('shot')).evaluate().single.renderObject
-                as RenderRepaintBoundary;
-        final image = await boundary.toImage(pixelRatio: 2);
-        final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-        final dir = Directory(_builtDir);
-        await dir.create(recursive: true);
-        await File('${dir.path}/connecting.png').writeAsBytes(
-          bytes!.buffer.asUint8List(),
-        );
-      });
+      await captureShot(tester, 'connecting', settle: false);
     },
   );
 
   testWidgets(
     'code-expired',
     tags: const ['shots'],
-    skip: !_shotsEnabled,
+    skip: !shotsEnabled,
     (tester) async {
       final pairing = FakePairing();
       pairing.pairBehavior = () async => throw const LinkCodeExpired();
@@ -284,14 +235,14 @@ void main() {
       await tester.tap(find.text('Connect'));
       await tester.pumpAndSettle();
       expect(find.text('That code has expired.'), findsOneWidget);
-      await _capture(tester, 'code-expired');
+      await captureShot(tester, 'code-expired');
     },
   );
 
   testWidgets(
     'settings',
     tags: const ['shots'],
-    skip: !_shotsEnabled,
+    skip: !shotsEnabled,
     (tester) async {
       final pairing = FakePairing(initial: testPairedPc(pcName: 'My PC'));
       await _pumpShot(
@@ -304,7 +255,7 @@ void main() {
         initialLocation: SetupPaths.settings,
       );
       expect(find.text('My PC'), findsOneWidget);
-      await _capture(tester, 'settings');
+      await captureShot(tester, 'settings');
     },
   );
 }

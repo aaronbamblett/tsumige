@@ -79,7 +79,8 @@ class _Hero extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    final capped = MediaQuery.sizeOf(context).height * 0.6;
+    final size = MediaQuery.sizeOf(context);
+    final capped = size.height * 0.6;
     final height = capped < 430 ? capped : 430.0;
     return SizedBox(
       height: height,
@@ -89,7 +90,7 @@ class _Hero extends StatelessWidget {
           GameArt(
             game: game,
             background: true,
-            cacheWidth: (412 * dpr).round(),
+            cacheWidth: (size.width * dpr).round(),
             cacheHeight: (height * dpr).round(),
           ),
           Container(

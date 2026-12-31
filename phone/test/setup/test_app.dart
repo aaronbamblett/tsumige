@@ -13,12 +13,12 @@ import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:hooks_riverpod/misc.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tsumige_phone/src/phone_theme.dart';
 import 'package:tsumige_phone/src/link/link_error.dart';
 import 'package:tsumige_phone/src/link/link_providers.dart';
 import 'package:tsumige_phone/src/link/paired_pc.dart';
 import 'package:tsumige_phone/src/setup/scan_screen.dart';
 import 'package:tsumige_phone/src/setup/setup_routes.dart';
-import 'package:tsumige_shared/tsumige_shared.dart';
 
 /// QR text in our own format, pointing at a private address.
 String testQrText({String address = '192.168.1.2'}) {
@@ -211,11 +211,7 @@ class FakeLibrary extends LibraryNotifier {
   LibraryState build() => fixed;
 }
 
-ThemeData testTheme() => buildAppTheme(
-  theme: kDefaultAppTheme,
-  brightness: Brightness.dark,
-  customSeed: const Color(0xFF7C7BFF),
-);
+ThemeData testTheme() => phoneTheme();
 
 /// Setup routes plus a stub library at `/`, redirecting without navigation.
 Widget testApp({

@@ -13,7 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:hooks_riverpod/misc.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:tsumige_phone/main.dart';
 import 'package:tsumige_phone/src/library/router.dart';
 import 'package:tsumige_phone/src/link/link_cache.dart';
 import 'package:tsumige_phone/src/link/link_error.dart';
@@ -22,7 +22,6 @@ import 'package:tsumige_phone/src/link/link_providers.dart';
 import 'package:tsumige_phone/src/link/link_service.dart';
 import 'package:tsumige_phone/src/link/paired_pc.dart';
 import 'package:tsumige_phone/src/player/player.dart';
-import 'package:tsumige_shared/tsumige_shared.dart';
 
 LinkGame game({
   required String id,
@@ -96,6 +95,27 @@ class FakeLibraryNotifier extends LibraryNotifier {
     _state = next;
     state = next;
   }
+}
+
+class FakePairedPc extends PairedPcNotifier {
+  FakePairedPc([PairedPc? pc]) : _pc = pc ?? _dummyPc;
+
+  final PairedPc? _pc;
+
+  static PairedPc get _dummyPc => PairedPc(
+    phoneId: 'test-phone',
+    secret: 'test-secret',
+    certificateDer: Uint8List.fromList(const [0]),
+    address: '127.0.0.1',
+    port: 48170,
+    pcName: 'My PC',
+    streamHttpPort: 8080,
+    streamHttpsPort: 8443,
+    streamApp: 'Desktop',
+  );
+
+  @override
+  PairedPc? build() => _pc;
 }
 
 class FakePlayerClient implements PlayerClient {
@@ -173,14 +193,10 @@ Future<({GoRouter router, FakeLibraryNotifier library})> pumpPhone(
 }) async {
   final fakeLibrary = FakeLibraryNotifier(libraryState);
   final router = buildPhoneRouter();
-  final theme = buildAppTheme(
-    theme: kDefaultAppTheme,
-    brightness: Brightness.dark,
-    customSeed: const Color(0xFF7C7BFF),
-  );
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
+        pairedPcProvider.overrideWith(() => FakePairedPc()),
         libraryProvider.overrideWith(() => fakeLibrary),
         artProvider.overrideWith(
           (ref, request) => Future<File?>.value(art?.call(request)),
@@ -189,12 +205,7 @@ Future<({GoRouter router, FakeLibraryNotifier library})> pumpPhone(
         playProvider.overrideWithValue(play ?? FakePlay()),
         ...extraOverrides,
       ],
-      child: MaterialApp.router(
-        routerConfig: router,
-        theme: theme,
-        darkTheme: theme,
-        themeMode: ThemeMode.dark,
-      ),
+      child: TsumigePhoneApp(router: router),
     ),
   );
   await tester.pumpAndSettle();

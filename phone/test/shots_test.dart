@@ -6,29 +6,23 @@
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' as ui;
 
-import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tsumige_phone/src/phone_theme.dart';
 import 'package:tsumige_phone/src/library/cover_image.dart';
 import 'package:tsumige_phone/src/library/router.dart';
 import 'package:tsumige_phone/src/player/player.dart';
 import 'package:tsumige_phone/src/link/link_cache.dart';
 import 'package:tsumige_phone/src/link/link_models.dart';
 import 'package:tsumige_phone/src/link/link_providers.dart';
-import 'package:tsumige_shared/tsumige_shared.dart';
 
+import 'shot_support.dart';
 import 'test_support.dart';
 
-bool get _shotsEnabled => Platform.environment['TSUMIGE_SHOTS'] == '1';
-
 const _shotKey = ValueKey('shot');
-
-const _artDir = '/var/tmp/tsumige-work/phone-ui/art';
-const _builtDir = '/var/tmp/tsumige-work/phone-ui/built';
 
 File? _shotArt(ArtRequest request) {
   String name;
@@ -40,7 +34,7 @@ File? _shotArt(ArtRequest request) {
   } else {
     name = request.gameId;
   }
-  final file = File('$_artDir/$name.jpg');
+  final file = File('${shotsArtDir.path}/$name.jpg');
   return file.existsSync() ? file : null;
 }
 
@@ -158,15 +152,12 @@ Future<GoRouter> _pumpShot(
   LibraryState state,
 ) async {
   final router = buildPhoneRouter();
-  final theme = buildAppTheme(
-    theme: kDefaultAppTheme,
-    brightness: Brightness.dark,
-    customSeed: const Color(0xFF7C7BFF),
-  );
+  final theme = phoneTheme();
   await tester.pumpWidget(
     ProviderScope(
       key: ValueKey('shot-$tag'),
       overrides: [
+        pairedPcProvider.overrideWith(() => FakePairedPc()),
         libraryProvider.overrideWith(() => FakeLibraryNotifier(state)),
         artProvider.overrideWith(
           (ref, request) => Future<File?>.value(_shotArt(request)),
@@ -211,7 +202,7 @@ Future<void> _warmArt(WidgetTester tester) async {
     }
 
     Future<void> load(String name, String version, int width, int height) async {
-      final file = File('$_artDir/$name.jpg');
+      final file = File('${shotsArtDir.path}/$name.jpg');
       if (!await file.exists()) return;
       await loadProvider(
         coverArtImage(
@@ -240,9 +231,9 @@ Future<void> _warmArt(WidgetTester tester) async {
     for (final id in covers) {
       await load(id, 'cover-v1', 237, 356);
     }
-    await load('tsukihime-hero', 'bg-v1', 824, 344);
+    await load('tsukihime-hero', 'bg-v1', 760, 344);
     await load('tsukihime-hero', 'bg-v1', 824, 860);
-    await load('tsukihime-hero', 'bg-v1', 412, 247);
+    await load('tsukihime-hero', 'bg-v1', 915, 247);
     await loadProvider(
       const AssetImage(
         'packages/tsumige_shared/assets/icon/tsumige_mark.png',
@@ -252,33 +243,13 @@ Future<void> _warmArt(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> _capture(
-  WidgetTester tester,
-  String name, {
-  double pixelRatio = 2,
-}) async {
-  await tester.pumpAndSettle();
-  await tester.runAsync(() async {
-    final boundary =
-        find.byKey(_shotKey).evaluate().single.renderObject
-            as RenderRepaintBoundary;
-    final image = await boundary.toImage(pixelRatio: pixelRatio);
-    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-    final dir = Directory(_builtDir);
-    await dir.create(recursive: true);
-    await File('${dir.path}/$name.png').writeAsBytes(
-      bytes!.buffer.asUint8List(),
-    );
-  });
-}
-
 void main() {
-  setUpAll(loadTestFonts);
+  setUpAll(loadShotFonts);
 
   testWidgets(
     'shots',
     tags: ['shots'],
-    skip: !_shotsEnabled,
+    skip: !shotsEnabled,
     (tester) async {
       tester.view.physicalSize = const Size(824, 1830);
       tester.view.devicePixelRatio = 2.0;
@@ -293,16 +264,16 @@ void main() {
         'library',
         LibraryState(library: _shotLibrary(), online: true),
       );
-      await _capture(tester, 'library');
+      await captureShot(tester, 'library');
 
       router.go('/game/tsukihime');
       await tester.pumpAndSettle();
-      await _capture(tester, 'game');
+      await captureShot(tester, 'game');
 
       tester.view.physicalSize = const Size(915, 412);
       tester.view.devicePixelRatio = 1.0;
       await tester.pumpAndSettle();
-      await _capture(tester, 'game-landscape', pixelRatio: 1);
+      await captureShot(tester, 'game-landscape', pixelRatio: 1);
       tester.view.physicalSize = const Size(824, 1830);
       tester.view.devicePixelRatio = 2.0;
       await tester.pumpAndSettle();
@@ -319,14 +290,14 @@ void main() {
       );
       router.go('/game/tsukihime');
       await tester.pumpAndSettle();
-      await _capture(tester, 'running');
+      await captureShot(tester, 'running');
 
       await _pumpShot(
         tester,
         'offline',
         LibraryState(library: _shotLibrary(), online: false),
       );
-      await _capture(tester, 'offline');
+      await captureShot(tester, 'offline');
 
       router = await _pumpShot(
         tester,
@@ -342,7 +313,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Play'));
       await tester.pumpAndSettle();
-      await _capture(tester, 'switch');
+      await captureShot(tester, 'switch');
     },
   );
 }

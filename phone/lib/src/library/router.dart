@@ -12,16 +12,8 @@ import 'game_page.dart';
 import 'group_page.dart';
 import 'library_screen.dart';
 
-String? _safeRedirect(BuildContext context, GoRouterState state) {
-  try {
-    return setupRedirect(context, state);
-  } catch (_) {
-    return null;
-  }
-}
-
 GoRouter buildPhoneRouter({Listenable? refresh}) => GoRouter(
-  redirect: _safeRedirect,
+  redirect: setupRedirect,
   refreshListenable: refresh,
   routes: [
     GoRoute(

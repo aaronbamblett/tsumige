@@ -13,6 +13,7 @@ import 'package:tsumige_shared/tsumige_shared.dart';
 import 'src/library/library_preferences.dart';
 import 'src/library/router.dart';
 import 'src/link/link_providers.dart';
+import 'src/phone_theme.dart';
 import 'src/player/channel_player.dart';
 import 'src/player/player.dart';
 import 'src/setup/setup_routes.dart';
@@ -22,110 +23,60 @@ const _playerChannel = MethodChannel('tsumige/player');
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   registerFontLicenses();
-  final identity = await _playerChannel.invokeMethod<Map>('identity');
+  runApp(await buildPhoneApp());
+}
+
+// Everything between reading the identity and runApp; tests start here too.
+Future<Widget> buildPhoneApp({
+  MethodChannel channel = _playerChannel,
+  LinkEnvironment? environment,
+}) async {
+  final identity = await channel.invokeMethod<Map>('identity');
   final certificatePem = identity?['certificatePem'] as String? ?? '';
   final deviceName = identity?['deviceName'] as String? ?? '';
-  final environment = await loadDefaultLinkEnvironment(
-    deviceName: deviceName,
-    certificatePem: certificatePem,
-    discover: () async {
-      final found = await _playerChannel.invokeMethod<List>('discover');
-      return [for (final entry in found ?? []) if (entry is String) entry];
-    },
-  );
+  final env =
+      environment ??
+      await loadDefaultLinkEnvironment(
+        deviceName: deviceName,
+        certificatePem: certificatePem,
+        discover: () async {
+          final found = await channel.invokeMethod<List>('discover');
+          return [for (final entry in found ?? []) if (entry is String) entry];
+        },
+      );
   final container = ProviderContainer(
     overrides: [
       ...await libraryPreferenceOverrides(),
-      linkEnvironmentProvider.overrideWithValue(environment),
+      linkEnvironmentProvider.overrideWithValue(env),
+      playerClientProvider.overrideWith((ref) {
+        final player = ChannelPlayer(
+          channel: channel,
+          service: ref.watch(linkServiceProvider),
+          playController: ref.watch(playProvider),
+          onNotPaired: () => ref.read(libraryProvider.notifier).refresh(),
+        );
+        player.bind();
+        return player;
+      }),
     ],
   );
-  final player = ChannelPlayer(
-    channel: _playerChannel,
-    service: container.read(linkServiceProvider),
-    playController: container.read(playProvider),
-    onNotPaired: () => container.read(libraryProvider.notifier).refresh(),
-  );
-  player.bind();
-  container.updateOverrides([
-    playerClientProvider.overrideWithValue(player),
-  ]);
+  container.read(playerClientProvider);
   final refresh = SetupRefreshListenable(container);
   final router = buildPhoneRouter(refresh: refresh);
-  runApp(
-    UncontrolledProviderScope(
-      container: container,
-      child: _PhoneApp(router: router),
-    ),
+  return UncontrolledProviderScope(
+    container: container,
+    child: TsumigePhoneApp(router: router),
   );
 }
 
-class TsumigePhoneApp extends StatefulWidget {
-  const TsumigePhoneApp({super.key});
-
-  @override
-  State<TsumigePhoneApp> createState() => _TsumigePhoneAppState();
-}
-
-class _TsumigePhoneAppState extends State<TsumigePhoneApp> {
-  GoRouter? _router;
-  SetupRefreshListenable? _refresh;
-  ProviderContainer? _container;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final container = ProviderScope.containerOf(context);
-    if (_container != container) {
-      _refresh?.dispose();
-      _router?.dispose();
-      _container = container;
-      SetupRefreshListenable? refresh;
-      try {
-        refresh = SetupRefreshListenable(container);
-      } catch (_) {
-        refresh = null;
-      }
-      _refresh = refresh;
-      _router = buildPhoneRouter(refresh: refresh);
-    }
-  }
-
-  @override
-  void dispose() {
-    _router?.dispose();
-    _refresh?.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = buildAppTheme(
-      theme: kDefaultAppTheme,
-      brightness: Brightness.dark,
-      customSeed: const Color(0xFF7C7BFF),
-    );
-    return MaterialApp.router(
-      title: 'Tsumige',
-      theme: theme,
-      darkTheme: theme,
-      themeMode: ThemeMode.dark,
-      routerConfig: _router ??= buildPhoneRouter(),
-    );
-  }
-}
-
-class _PhoneApp extends StatelessWidget {
-  const _PhoneApp({required this.router});
+class TsumigePhoneApp extends StatelessWidget {
+  const TsumigePhoneApp({super.key, required this.router});
 
   final GoRouter router;
 
   @override
   Widget build(BuildContext context) {
-    final theme = buildAppTheme(
-      theme: kDefaultAppTheme,
-      brightness: Brightness.dark,
-      customSeed: const Color(0xFF7C7BFF),
-    );
+    final theme = phoneTheme();
     return MaterialApp.router(
       title: 'Tsumige',
       theme: theme,

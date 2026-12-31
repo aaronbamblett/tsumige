@@ -95,6 +95,13 @@ class _ScanScreenState extends ConsumerState<ScanScreen>
   Future<void> _leaveFor(Future<dynamic> Function() push) async {
     try {
       await _camera.pause();
+    } catch (_) {
+      // A failing pause must not swallow a good scan.
+    }
+    if (!mounted) {
+      return;
+    }
+    try {
       await push();
     } finally {
       try {

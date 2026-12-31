@@ -422,6 +422,7 @@ class _HeroCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
     final dpr = MediaQuery.devicePixelRatioOf(context);
+    final width = MediaQuery.sizeOf(context).width - 32;
     return GestureDetector(
       onTap: () => context.push('/game/${game.id}'),
       child: Container(
@@ -437,7 +438,7 @@ class _HeroCard extends ConsumerWidget {
             GameArt(
               game: game,
               background: true,
-              cacheWidth: (412 * dpr).round(),
+              cacheWidth: (width * dpr).round(),
               cacheHeight: (172 * dpr).round(),
             ),
             Container(

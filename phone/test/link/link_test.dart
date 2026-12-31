@@ -1131,5 +1131,50 @@ void main() {
       }
     });
   });
+
+  group('art cache', () {
+    test('cover and background of different versions coexist', () async {
+      final root = await Directory.systemTemp.createTemp('tsumige-art-cache');
+      final cache = LinkCache(root);
+      await cache.saveArt(
+        'g1',
+        ArtKind.cover512,
+        'cover-v1',
+        Uint8List.fromList([1, 2, 3]),
+      );
+      await cache.saveArt(
+        'g1',
+        ArtKind.background,
+        'bg-v1',
+        Uint8List.fromList([4, 5, 6]),
+      );
+      expect(
+        await cache.artFile('g1', ArtKind.cover512, 'cover-v1').exists(),
+        isTrue,
+      );
+      expect(
+        await cache.artFile('g1', ArtKind.background, 'bg-v1').exists(),
+        isTrue,
+      );
+      await cache.saveArt(
+        'g1',
+        ArtKind.cover512,
+        'cover-v2',
+        Uint8List.fromList([7, 8, 9]),
+      );
+      expect(
+        await cache.artFile('g1', ArtKind.cover512, 'cover-v2').exists(),
+        isTrue,
+      );
+      expect(
+        await cache.artFile('g1', ArtKind.cover512, 'cover-v1').exists(),
+        isFalse,
+      );
+      expect(
+        await cache.artFile('g1', ArtKind.background, 'bg-v1').exists(),
+        isTrue,
+      );
+    });
+  });
 }
 

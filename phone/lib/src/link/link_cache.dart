@@ -92,6 +92,21 @@ class LinkCache {
   String _safeSegment(String value) =>
       PairingCodeCrypto.encodeUnpadded(utf8.encode(value));
 
+// Cover and background carry their own versions; only same-kind files go.
+Future<void> _removeSameKind(Directory versionDir, ArtKind kind) async {
+  try {
+    final sibling = File(p.join(versionDir.path, kind.fileName));
+    if (await sibling.exists()) {
+      await sibling.delete();
+    }
+    if (await versionDir.list().isEmpty) {
+      await versionDir.delete();
+    }
+  } on PathNotFoundException {
+    return;
+  }
+}
+
   File artFile(String gameId, ArtKind kind, String version) => File(
     p.joinAll([
       directory.path,
@@ -120,7 +135,7 @@ class LinkCache {
     try {
       await for (final entry in gameDir.list()) {
         if (entry is Directory && entry.path != file.parent.path) {
-          await entry.delete(recursive: true);
+          await _removeSameKind(entry, kind);
         }
       }
     } on PathNotFoundException {

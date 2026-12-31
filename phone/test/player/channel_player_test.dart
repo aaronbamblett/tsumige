@@ -15,9 +15,9 @@ import 'package:tsumige_phone/src/link/link_models.dart';
 import 'package:tsumige_phone/src/link/link_providers.dart';
 import 'package:tsumige_phone/src/link/link_service.dart';
 import 'package:tsumige_phone/src/link/paired_pc.dart';
+import 'package:tsumige_phone/src/phone_theme.dart';
 import 'package:tsumige_phone/src/player/channel_player.dart';
 import 'package:tsumige_phone/src/player/player.dart';
-import 'package:tsumige_shared/tsumige_shared.dart';
 
 LinkGame _game() => LinkGame(
   id: 'g1',
@@ -89,11 +89,7 @@ Future<LinkService> _service() async {
   return service;
 }
 
-ColorScheme _scheme() => buildAppTheme(
-  theme: kDefaultAppTheme,
-  brightness: Brightness.dark,
-  customSeed: const Color(0xFF7C7BFF),
-).colorScheme;
+ColorScheme _scheme() => phoneTheme().colorScheme;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

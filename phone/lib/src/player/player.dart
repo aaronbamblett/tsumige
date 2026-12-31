@@ -14,6 +14,7 @@ import 'package:tsumige_shared/tsumige_shared.dart';
 
 import '../library/library_preferences.dart';
 import '../link/link_error.dart';
+import '../phone_theme.dart';
 import '../link/link_models.dart';
 import '../link/link_providers.dart';
 
@@ -382,7 +383,7 @@ class _PhoneDialogButton extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
-                  color: Color(0xFF0A0A12),
+                  color: phoneOnDanger,
                   fontWeight: FontWeight.w600,
                   fontSize: 14,
                 ),

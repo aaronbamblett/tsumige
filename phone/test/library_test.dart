@@ -11,9 +11,7 @@ import 'dart:ui' as ui;
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:tsumige_phone/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tsumige_phone/src/library/cover_image.dart';
 import 'package:tsumige_phone/src/library/library_preferences.dart';
@@ -30,11 +28,21 @@ void main() {
   setUpAll(loadTestFonts);
   setUpAll(() => SharedPreferences.setMockInitialValues({}));
 
-  testWidgets('app without providers fails loudly', (tester) async {
-    await tester.pumpWidget(const ProviderScope(child: TsumigePhoneApp()));
-    await tester.pump();
-    expect(find.text('Tsumige'), findsNothing);
-    expect(tester.takeException(), isNotNull);
+  testWidgets('the app widget builds with the shared test overrides', (
+    tester,
+  ) async {
+    await pumpPhone(
+      tester,
+      libraryState: LibraryState(
+        library: library(
+          games: [game(id: 'tsu', title: 'Tsukihime')],
+        ),
+        online: true,
+      ),
+    );
+    expect(find.text('Tsumige'), findsOneWidget);
+    expect(find.text('Tsukihime'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('library online shows header, hero and grid', (tester) async {
@@ -641,6 +649,55 @@ void main() {
       fail('no image decoded');
     }
     expect(decoded.width / decoded.height, closeTo(3.0, 0.01));
+  });
+
+  testWidgets('a 1600x900 picture in a 400x400 box keeps 400 high', (
+    tester,
+  ) async {
+    final provider = await tester.runAsync(() async {
+      final dir = await Directory.systemTemp.createTemp('tall-box');
+      final file = File('${dir.path}/wide.png');
+      final recorder = ui.PictureRecorder();
+      Canvas(recorder).drawRect(
+        const Rect.fromLTWH(0, 0, 1600, 900),
+        Paint()..color = const Color(0xFF336699),
+      );
+      final picture = recorder.endRecording();
+      final snapshot = await picture.toImage(1600, 900);
+      final bytes = await snapshot.toByteData(
+        format: ui.ImageByteFormat.png,
+      );
+      await file.writeAsBytes(bytes!.buffer.asUint8List());
+      snapshot.dispose();
+      picture.dispose();
+      return coverArtImage(
+        file: file,
+        version: 'v',
+        cacheWidth: 400,
+        cacheHeight: 400,
+      );
+    });
+    final decoded = await tester.runAsync(() async {
+      const config = ImageConfiguration();
+      final stream = provider!.resolve(config);
+      final completer = Completer<Size>();
+      late final ImageStreamListener listener;
+      listener = ImageStreamListener((info, _) {
+        completer.complete(
+          Size(
+            info.image.width.toDouble(),
+            info.image.height.toDouble(),
+          ),
+        );
+        stream.removeListener(listener);
+      });
+      stream.addListener(listener);
+      return completer.future;
+    });
+    if (decoded == null) {
+      fail('no image decoded');
+    }
+    expect(decoded.height, greaterThanOrEqualTo(400));
   });
 
   testWidgets('no overflow at 360x640 with large text', (tester) async {
