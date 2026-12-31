@@ -13,7 +13,6 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'src/constants/app_theme.dart';
 import 'src/core/http_overrides.dart';
 import 'src/core/legacy_migration.dart';
 import 'src/features/library/data/library_repository.dart';
@@ -30,7 +29,7 @@ import 'src/utils/font_licenses.dart';
 import 'src/utils/platform/platform_runtime.dart';
 import 'src/utils/prefs/prefs_mixin.dart';
 import 'src/utils/startup_time.dart';
-import 'src/utils/theme/app_theme_builder.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 import 'src/widgets/app_error_app.dart';
 import 'src/widgets/desktop/linux_window_frame.dart';
 import 'src/widgets/tsumige_logo.dart';

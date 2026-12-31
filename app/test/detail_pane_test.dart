@@ -35,7 +35,7 @@ import 'package:tsumige/src/features/library/presentation/widgets/game_detail_pa
 import 'package:tsumige/src/widgets/clamped_wrap.dart';
 import 'package:tsumige/src/utils/prefs/app_prefs.dart';
 import 'package:tsumige/src/utils/prefs/prefs_mixin.dart';
-import 'package:tsumige/src/utils/theme/brand.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 
 class DetailFakeRepository implements LibraryRepository {
   DetailFakeRepository(this.games);

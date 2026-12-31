@@ -6,9 +6,7 @@
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:tsumige/src/constants/app_theme.dart';
-import 'package:tsumige/src/utils/theme/app_theme_builder.dart';
-import 'package:tsumige/src/utils/theme/brand.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 
 ThemeData _theme() => buildAppTheme(
   theme: AppTheme.royal,

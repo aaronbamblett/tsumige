@@ -8,9 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:shimmer/shimmer.dart';
 
-import '../constants/app_theme.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 import '../features/settings/presentation/appearance/widgets/app_theme_selector/app_theme_providers.dart';
-import '../utils/theme/app_theme_builder.dart';
 
 const _markAsset = 'assets/icon/tsumige_mark.png';
 const _onLightAsset = 'assets/icon/tsumige_mark_on_light.png';

@@ -32,7 +32,7 @@ import 'package:tsumige/src/features/library/presentation/add_game/add_game_dial
 import 'package:tsumige/src/features/library/presentation/add_game/import_folder_dialog.dart';
 import 'package:tsumige/src/utils/platform/platform_runtime.dart';
 import 'package:tsumige/src/features/settings/presentation/sections/settings_widgets.dart';
-import 'package:tsumige/src/utils/theme/brand.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 import 'package:tsumige/src/utils/prefs/prefs_mixin.dart';
 
 class _FakeRepository implements LibraryRepository {

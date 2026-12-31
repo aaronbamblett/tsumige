@@ -11,7 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tsumige/main.dart';
-import 'package:tsumige/src/constants/app_theme.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 import 'package:tsumige/src/core/model.dart' as core;
 import 'package:tsumige/src/core/paths.dart' as core;
 import 'package:tsumige/src/features/library/data/library_repository.dart';

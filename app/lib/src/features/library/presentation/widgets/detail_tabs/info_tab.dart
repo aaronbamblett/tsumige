@@ -15,7 +15,7 @@ import '../../../../../core/format.dart';
 import '../../../../../core/model.dart';
 import '../../../../../utils/prefs/app_prefs.dart'
     show detailFieldsProvider, tagIncludeProvider;
-import '../../../../../utils/theme/brand.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 import '../../../../../widgets/clamped_wrap.dart';
 import '../../../domain/cover_source.dart';
 import '../../../domain/game_editor.dart';

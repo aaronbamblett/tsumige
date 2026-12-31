@@ -1,0 +1,25 @@
+# Copyright (c) 2026 Aaron Bamblett
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+name: tsumige_shared
+description: "Shared colours, theme and buttons for Tsumige's desktop and phone apps."
+publish_to: 'none'
+version: 0.1.0
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  fluentui_system_icons: ^1.1.273
+  material_color_utilities: ^0.13.0
+  material_ui: ^1.8.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0

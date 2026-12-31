@@ -9,9 +9,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:tsumige/src/constants/app_theme.dart';
 import 'package:tsumige/src/utils/font_licenses.dart';
-import 'package:tsumige/src/utils/theme/app_theme_builder.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 
 ThemeData themeFor(Brightness brightness) => buildAppTheme(
       theme: kDefaultAppTheme,
