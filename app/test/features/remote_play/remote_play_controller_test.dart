@@ -25,6 +25,7 @@ class _FakeHost implements PhoneHost {
   bool installed = true;
   bool running = false;
   String? address = '192.168.1.20';
+  bool oldAddressExists = true;
   Completer<void>? gateInstall;
   bool cancelInstallCalled = false;
   Object? failInstall;
@@ -112,6 +113,10 @@ class _FakeHost implements PhoneHost {
 
   @override
   Future<String?> lookupAddress() async => address;
+
+  @override
+  Future<bool> hasAddress(String address) async =>
+      address == this.address || oldAddressExists;
 
   @override
   Future<List<PhoneDevice>> phones() async => List.of(devices);
@@ -401,6 +406,35 @@ void main() {
     expect(link.boundAddress, '192.168.1.99');
   });
 
+  test('a phone game whose address is gone reconnects on the new one', () async {
+    final events = <String>[];
+    final host = _FakeHost(events);
+    final link = _FakeLink(events);
+    final actions = _FakeLaunchActions();
+    final container = await _container(
+      host: host,
+      link: link,
+      actions: actions,
+    );
+    final controller = _controller(container);
+    RemotePlayState state() => container.read(remotePlayControllerProvider);
+
+    await controller.enable();
+    actions.phoneGameId = 'g1';
+    host
+      ..address = null
+      ..oldAddressExists = false;
+    await controller.recheckAddress();
+    expect(state().offline, isTrue);
+    expect(host.startCalls, 1);
+
+    host.address = '192.168.1.99';
+    await controller.recheckAddress();
+    expect(state().offline, isFalse);
+    expect(host.startCalls, 2);
+    expect(link.boundAddress, '192.168.1.99');
+  });
+
   test('no network stays on and says so', () async {
     final events = <String>[];
     final host = _FakeHost(events);
@@ -662,6 +696,42 @@ void main() {
     await controller.recheckAddress();
     expect(state().phase, RemotePlayPhase.on);
     expect(state().message, isNull);
+  });
+
+  test('three failed checks in a row wait for Retry or a new address', () async {
+    final events = <String>[];
+    final host = _FakeHost(events);
+    final link = _FakeLink(events);
+    final container = await _container(host: host, link: link);
+    final controller = _controller(container);
+    Future<int> attempts() async {
+      final before = host.startCalls;
+      for (var i = 0; i < 5; i++) {
+        await controller.recheckAddress();
+      }
+      return host.startCalls - before;
+    }
+
+    await controller.enable();
+    host.failStart = const PhoneHostException('Could not start Sunshine.');
+    host.address = '192.168.1.31';
+    expect(await attempts(), 3);
+    expect(
+      container.read(remotePlayControllerProvider).message,
+      'Could not start Sunshine.',
+    );
+
+    host.address = '192.168.1.32';
+    expect(await attempts(), 3);
+
+    await controller.retry();
+    expect(await attempts(), 3);
+
+    host.failStart = null;
+    await controller.retry();
+    host.running = false;
+    host.failStart = const PhoneHostException('Could not start Sunshine.');
+    expect(await attempts(), 3);
   });
 
   test('a failed first switch-on waits for Retry', () async {

@@ -278,6 +278,20 @@ class PhoneHost {
 
   Future<String?> lookupAddress() => _addressLookup();
 
+  /// Whether a network interface still holds [address]; true when unreadable.
+  Future<bool> hasAddress(String address) async {
+    try {
+      final interfaces = await NetworkInterface.list(
+        type: InternetAddressType.IPv4,
+      );
+      return interfaces.any(
+        (item) => item.addresses.any((a) => a.address == address),
+      );
+    } catch (_) {
+      return true;
+    }
+  }
+
   /// For quitting: skips the queue and does not wait for Sunshine to end.
   Future<void> stopSoon() async {
     _stops++;

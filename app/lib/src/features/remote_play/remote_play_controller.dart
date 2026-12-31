@@ -81,6 +81,10 @@ class RemotePlayController extends Notifier<RemotePlayState> {
   StreamSubscription<PhoneDevice>? _pairedSub;
   bool _everRan = false;
   String? _address;
+  String? _checkedAddress;
+  int _failedChecks = 0;
+
+  static const _maxFailedChecks = 3;
 
   PhoneHost get _host => ref.read(remotePlayHostProvider);
 
@@ -156,6 +160,9 @@ class RemotePlayController extends Notifier<RemotePlayState> {
       return;
     }
     await _run(_check);
+    _failedChecks = state.phase == RemotePlayPhase.failed
+        ? _failedChecks + 1
+        : 0;
   }
 
   Future<void> _begin() async {
@@ -164,6 +171,7 @@ class RemotePlayController extends Notifier<RemotePlayState> {
     }
     _session = Object();
     _everRan = true;
+    _failedChecks = 0;
     state = _starting;
     _pairedSub ??= _link.paired.listen((_) => refreshPhones());
     _checkTimer ??= Timer.periodic(
@@ -211,15 +219,26 @@ class RemotePlayController extends Notifier<RemotePlayState> {
     final address = await _host.lookupAddress();
     final sunshineRuns = await _host.isRunning;
     if (!current()) return;
-    if (sunshineRuns && ref.read(launchActionsProvider).phoneGameId != null) {
-      return;
-    }
-    if (address == null) {
+    if (address != _checkedAddress) _failedChecks = 0;
+    _checkedAddress = address;
+    final inUse = _address;
+    final playing =
+        sunshineRuns && ref.read(launchActionsProvider).phoneGameId != null;
+    final keep = playing && inUse != null
+        ? await _host.hasAddress(inUse)
+        : sunshineRuns && _link.isRunning && address == inUse;
+    if (!current()) return;
+    if (keep) {
+      if (state.offline) {
+        state = RemotePlayState(
+          phase: RemotePlayPhase.on,
+          phones: state.phones,
+        );
+      }
+    } else if (address == null) {
       state = _offline;
-    } else if (!sunshineRuns || !_link.isRunning || address != _address) {
+    } else if (_failedChecks < _maxFailedChecks) {
       await _connect(current);
-    } else if (state.offline) {
-      state = RemotePlayState(phase: RemotePlayPhase.on, phones: state.phones);
     }
   }
 
