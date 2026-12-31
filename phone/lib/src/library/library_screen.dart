@@ -162,7 +162,7 @@ class _Header extends ConsumerWidget {
             _HeaderButton(
               tooltip: 'Settings',
               icon: FluentIcons.settings_24_regular,
-              onPressed: () {},
+              onPressed: () => context.push('/settings'),
             ),
           ],
         ),

@@ -4,13 +4,25 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import 'package:flutter/widgets.dart';
 import 'package:go_router/go_router.dart';
 
+import '../setup/setup_routes.dart';
 import 'game_page.dart';
 import 'group_page.dart';
 import 'library_screen.dart';
 
-GoRouter buildPhoneRouter() => GoRouter(
+String? _safeRedirect(BuildContext context, GoRouterState state) {
+  try {
+    return setupRedirect(context, state);
+  } catch (_) {
+    return null;
+  }
+}
+
+GoRouter buildPhoneRouter({Listenable? refresh}) => GoRouter(
+  redirect: _safeRedirect,
+  refreshListenable: refresh,
   routes: [
     GoRoute(
       path: '/',
@@ -26,5 +38,6 @@ GoRouter buildPhoneRouter() => GoRouter(
       builder: (context, state) =>
           GroupPage(groupId: state.pathParameters['id']!),
     ),
+    ...setupRoutes(),
   ],
 );
