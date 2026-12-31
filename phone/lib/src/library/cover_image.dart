@@ -17,7 +17,7 @@ import '../link/link_providers.dart';
 
 Alignment _alignmentOf(ArtAlignment? value, Alignment fallback) => value == null
     ? fallback
-    : Alignment(value.x * 2 - 1, value.y * 2 - 1);
+    : Alignment(value.x, value.y);
 
 ArtRequest? artRequestOf(LinkGame game, {required bool background}) {
   if (background) {

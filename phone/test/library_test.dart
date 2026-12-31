@@ -11,6 +11,7 @@ import 'dart:ui' as ui;
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tsumige_phone/src/library/cover_image.dart';
@@ -253,27 +254,51 @@ void main() {
   });
 
   testWidgets('search filters the grid and clears', (tester) async {
+    final now = DateTime.now();
+    final yesterday = DateTime(
+      now.year,
+      now.month,
+      now.day,
+    ).subtract(const Duration(hours: 12));
     await pumpPhone(
       tester,
       libraryState: LibraryState(
         library: library(
           games: [
-            game(id: 'g1', title: 'Tsukihime', rating: 9.0),
+            game(
+              id: 'g1',
+              title: 'Tsukihime',
+              rating: 9.0,
+              lastPlayedAt: yesterday.toIso8601String(),
+            ),
             game(id: 'g2', title: 'Umineko', rating: 8.0),
           ],
         ),
         online: true,
       ),
     );
+    expect(find.text('Recently played'), findsOneWidget);
     await tester.tap(find.byIcon(FluentIcons.search_24_regular));
     await tester.pumpAndSettle();
+    final field = tester.widget<TextField>(find.byType(TextField));
+    expect(field.autocorrect, isFalse);
+    expect(field.enableSuggestions, isFalse);
     await tester.enterText(find.byType(TextField), 'tsuki');
     await tester.pumpAndSettle();
     expect(find.text('Tsukihime'), findsOneWidget);
     expect(find.text('Umineko'), findsNothing);
+    expect(find.text('Recently played'), findsNothing);
+    expect(find.text('No games match'), findsNothing);
+    await tester.enterText(find.byType(TextField), 'zzz-no-such-game');
+    await tester.pumpAndSettle();
+    expect(find.text('Tsukihime'), findsNothing);
+    expect(find.text('Recently played'), findsNothing);
+    expect(find.text('No games match'), findsOneWidget);
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
     expect(find.text('Umineko'), findsOneWidget);
+    expect(find.text('Recently played'), findsOneWidget);
+    expect(find.text('No games match'), findsNothing);
   });
 
   testWidgets('game page play runs choose, play and refresh', (tester) async {
@@ -605,7 +630,7 @@ void main() {
   });
 
   testWidgets('wide art keeps its proportions', (tester) async {
-    final provider = await tester.runAsync(() async {
+    final record = await tester.runAsync(() async {
       final dir = await Directory.systemTemp.createTemp('wide-art');
       final file = File('${dir.path}/wide.png');
       final recorder = ui.PictureRecorder();
@@ -621,16 +646,20 @@ void main() {
       await file.writeAsBytes(bytes!.buffer.asUint8List());
       snapshot.dispose();
       picture.dispose();
-      return coverArtImage(
-        file: file,
-        version: 'v',
-        cacheWidth: 150,
-        cacheHeight: 150,
+      return (
+        coverArtImage(
+          file: file,
+          version: 'v',
+          cacheWidth: 150,
+          cacheHeight: 150,
+        ),
+        file,
       );
     });
+    final (provider, file) = record!;
     final decoded = await tester.runAsync(() async {
       const config = ImageConfiguration();
-      final stream = provider!.resolve(config);
+      final stream = provider.resolve(config);
       final completer = Completer<Size>();
       late final ImageStreamListener listener;
       listener = ImageStreamListener((info, _) {
@@ -649,6 +678,26 @@ void main() {
       fail('no image decoded');
     }
     expect(decoded.width / decoded.height, closeTo(3.0, 0.01));
+    const alignments = [
+      (ArtAlignment(0, 0), Alignment.center),
+      (ArtAlignment(0, 1), Alignment.bottomCenter),
+    ];
+    for (final (value, expected) in alignments) {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            artProvider.overrideWith(
+              (ref, request) => Future<File?>.value(file),
+            ),
+          ],
+          child: MaterialApp(
+            home: GameArt(game: game(id: 'art', coverAlignment: value)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.widget<Image>(find.byType(Image)).alignment, expected);
+    }
   });
 
   testWidgets('a 1600x900 picture in a 400x400 box keeps 400 high', (

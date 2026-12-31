@@ -113,6 +113,8 @@ class _Header extends ConsumerWidget {
               Expanded(
                 child: TextField(
                   autofocus: true,
+                  autocorrect: false,
+                  enableSuggestions: false,
                   decoration: const InputDecoration(
                     hintText: 'Search',
                     border: InputBorder.none,
@@ -261,7 +263,11 @@ class _LibraryBody extends ConsumerWidget {
         ? const <LibraryTile>[]
         : applyGroupedQuery(library!, query);
     final adult = ref.watch(adultFilterProvider);
-    final recent = library == null ? null : recentGame(library!, adult);
+    final recent = library == null || query.search.isNotEmpty
+        ? null
+        : recentGame(library!, adult);
+    final noMatch =
+        games.isEmpty && (library?.games.isNotEmpty ?? false);
     return LayoutBuilder(
       builder: (context, constraints) {
         final columns = columnsFor(constraints.maxWidth);
@@ -294,31 +300,36 @@ class _LibraryBody extends ConsumerWidget {
             ),
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 40),
-              sliver: SliverGrid(
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: columns,
-                  crossAxisSpacing: 12,
-                  mainAxisSpacing: 14,
-                  childAspectRatio:
-                      tileWidth / (tileWidth * 1.5 + 40 * textScale),
-                ),
-                delegate: SliverChildBuilderDelegate(
-                  (context, index) {
-                    final tile = games[index];
-                    return CoverTile(
-                      tile: tile,
-                      onTap: () {
-                        if (tile is GroupTile) {
-                          context.push('/group/${tile.group.id}');
-                        } else {
-                          context.push('/game/${tile.key}');
-                        }
-                      },
-                    );
-                  },
-                  childCount: games.length,
-                ),
-              ),
+              sliver: noMatch
+                  ? const SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: Center(child: Text('No games match')),
+                    )
+                  : SliverGrid(
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: columns,
+                        crossAxisSpacing: 12,
+                        mainAxisSpacing: 14,
+                        childAspectRatio:
+                            tileWidth / (tileWidth * 1.5 + 40 * textScale),
+                      ),
+                      delegate: SliverChildBuilderDelegate(
+                        (context, index) {
+                          final tile = games[index];
+                          return CoverTile(
+                            tile: tile,
+                            onTap: () {
+                              if (tile is GroupTile) {
+                                context.push('/group/${tile.group.id}');
+                              } else {
+                                context.push('/game/${tile.key}');
+                              }
+                            },
+                          );
+                        },
+                        childCount: games.length,
+                      ),
+                    ),
             ),
           ],
         );

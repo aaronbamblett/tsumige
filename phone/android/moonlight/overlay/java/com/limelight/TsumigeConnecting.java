@@ -98,6 +98,8 @@ public final class TsumigeConnecting {
         texts.setGravity(Gravity.START);
         TextView titleView = TsumigeTheme.label(context, theme, title, 24, true, theme.text);
         titleView.setMaxWidth(TsumigeTheme.dp(context, 360));
+        titleView.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         texts.addView(titleView);
 
         LinearLayout status = new LinearLayout(context);
