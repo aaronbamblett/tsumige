@@ -18,6 +18,12 @@ dependencies:
   material_ui: ^1.8.0
   path: ^1.9.0
   path_provider: ^2.1.0
+  qr_code_scanner_plus: ^2.5.0
+  app_settings: ^9.1.0
+  package_info_plus: ^10.2.2
+  url_launcher: ^6.3.3
+  tsumige_shared:
+    path: ../packages/tsumige_shared
 
 dev_dependencies:
   flutter_test:
@@ -26,3 +32,20 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - LICENSE
+    - assets/licenses/fluent_icons_mit.txt
+  # The Inter files live in the shared package under lib/fonts: an
+  # app-side `packages/` font asset resolves against the package's lib/
+  # directory, so the family stays plain `Inter` with no package prefix.
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: packages/tsumige_shared/fonts/Inter-Regular.ttf
+          weight: 400
+        - asset: packages/tsumige_shared/fonts/Inter-Medium.ttf
+          weight: 500
+        - asset: packages/tsumige_shared/fonts/Inter-SemiBold.ttf
+          weight: 600
+        - asset: packages/tsumige_shared/fonts/Inter-Bold.ttf
+          weight: 700
