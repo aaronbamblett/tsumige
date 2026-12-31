@@ -31,6 +31,8 @@ itself is never edited.
    - **Why:** First picture replaces `Connecting to …`; the app marks the session live.
    - **What:** `stageStarting`, `displayMessage`, `displayTransientMessage`, and the poor-connection branch of `connectionStatusUpdate` call `tsumigeStage(text)` instead of touching the spinner, a toast, or the notification overlay.
    - **Why:** Every remaining Moonlight message in the stream screen goes through the interface; there is no other on-screen text of ours after the first picture.
+   - **What:** `tsumigeStage` forwards stage texts to `tsumigeListener` only and never rewrites the connecting line.
+   - **Why:** The screen stays on `Connecting to <PC>…` while later stages still reach the app.
    - **What:** `onStop` keeps `stopConnection`, the decoder-tombstone reset, and `finish`, but drops the dialog closes and the latency toast; when the stream was attempted it reports `onEnded("left", null, null)`, otherwise `onEnded("failed", "Stream closed before it started", null)`.
    - **Why:** Leaving (home, back, system finish) ends the stream but not the game: `left`. The tombstone reset is crash bookkeeping, not UI, so it stays.
 

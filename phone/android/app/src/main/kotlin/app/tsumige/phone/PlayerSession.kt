@@ -4,7 +4,6 @@
 
 package app.tsumige.phone
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -12,7 +11,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.preference.PreferenceManager
-import android.util.DisplayMetrics
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import com.limelight.Game
 import com.limelight.TsumigePlayerListener
 import com.limelight.binding.PlatformBinding
@@ -98,8 +98,10 @@ class PlayerSession(
                 nvHttp.quitApp()
                 mainHandler.post { result.success(true) }
             } catch (e: PlayerArgException) {
+                Game.tsumigeQuitRequested = false
                 mainHandler.post { result.error(e.code, e.message, null) }
             } catch (e: Exception) {
+                Game.tsumigeQuitRequested = false
                 val message = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
                 mainHandler.post { result.error("NATIVE_ERROR", message, null) }
             }
@@ -137,6 +139,12 @@ class PlayerSession(
             failPlay("Activity is not available", null)
             return
         }
+        val started = (activity as? LifecycleOwner)?.lifecycle?.currentState
+            ?.isAtLeast(Lifecycle.State.STARTED) == true
+        if (!started) {
+            finishPlay(endResult("left", null, null))
+            return
+        }
         val (width, height) = landscapeSize(activity)
         writeStreamPrefs(width, height)
         val intent = Intent(activity, Game::class.java).apply {
@@ -148,7 +156,7 @@ class PlayerSession(
             putExtra(Game.EXTRA_APP_HDR, false)
             putExtra(Game.EXTRA_UNIQUEID, uniqueId)
             putExtra(Game.EXTRA_PC_UUID, details.uuid)
-            putExtra(Game.EXTRA_PC_NAME, details.name)
+            putExtra(Game.EXTRA_PC_NAME, args.pcName)
             putExtra(Game.EXTRA_SERVER_CERT, cert.encoded)
             putExtra(Game.EXTRA_TITLE, args.title)
         }
@@ -199,23 +207,15 @@ class PlayerSession(
         }
     }
 
-    @SuppressLint("NewApi", "DiscouragedApi")
     @Suppress("DEPRECATION")
     private fun landscapeSize(activity: Activity): Pair<Int, Int> {
-        val (a, b) = when {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
-                val bounds = activity.windowManager.maximumWindowMetrics.bounds
-                bounds.width() to bounds.height()
-            }
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.M -> {
-                val mode = activity.windowManager.defaultDisplay.mode
-                mode.physicalWidth to mode.physicalHeight
-            }
-            else -> {
-                val metrics = DisplayMetrics()
-                activity.windowManager.defaultDisplay.getRealMetrics(metrics)
-                metrics.widthPixels to metrics.heightPixels
-            }
+        // minSdk is 24, past M, so only R+ and older splits remain.
+        val (a, b) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = activity.windowManager.maximumWindowMetrics.bounds
+            bounds.width() to bounds.height()
+        } else {
+            val mode = activity.windowManager.defaultDisplay.mode
+            mode.physicalWidth to mode.physicalHeight
         }
         return landscapeEvenSize(a, b)
     }

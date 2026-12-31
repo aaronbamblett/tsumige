@@ -577,9 +577,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     }
 
     private void tsumigeStage(String text) {
-        if (tsumigeStageView != null) {
-            tsumigeStageView.setText(text);
-        }
+        // The screen keeps "Connecting to <PC>…"; stages go to the listener only.
         if (tsumigeListener != null) {
             tsumigeListener.onStage(text);
         }
