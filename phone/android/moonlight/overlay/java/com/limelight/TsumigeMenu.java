@@ -5,7 +5,6 @@ import android.content.Context;
 import android.graphics.PorterDuff;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
-import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -17,9 +16,6 @@ import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-// The in-game menu: title, close, keyboard, pan-and-zoom and touchpad
-// switches, disconnect, and quit with a confirm dialog. The stream keeps
-// running behind it; every view here consumes its own touches.
 public final class TsumigeMenu {
     public interface Host {
         void onMenuClosed();
@@ -36,6 +32,7 @@ public final class TsumigeMenu {
     private final TsumigeTheme theme;
     private final Host host;
     private final FrameLayout root;
+    private final FrameLayout panel;
     private final LinearLayout rows;
     private final View quitOverlay;
     private Button quitButton;
@@ -83,7 +80,7 @@ public final class TsumigeMenu {
         });
         root.addView(dim);
 
-        FrameLayout panel = new FrameLayout(context);
+        panel = new FrameLayout(context);
         FrameLayout.LayoutParams panelParams = new FrameLayout.LayoutParams(
                 TsumigeTheme.dp(context, 336), ViewGroup.LayoutParams.MATCH_PARENT,
                 Gravity.END);
@@ -113,7 +110,7 @@ public final class TsumigeMenu {
         LinearLayout head = new LinearLayout(context);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        TextView name = menuLabel(title, 15, true, theme.text);
+        TextView name = TsumigeTheme.label(context, theme, title, 15, true, theme.text);
         LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
         nameParams.setMarginStart(TsumigeTheme.dp(context, 10));
@@ -139,14 +136,14 @@ public final class TsumigeMenu {
         head.addView(close);
         rows.addView(head);
 
-        addRow(R.drawable.tsumige_keyboard, theme.text, "Show keyboard", null,
+        addRow(R.drawable.tsumige_keyboard, theme.accent, theme.text, "Show keyboard", null,
                 false, "Show keyboard", new Runnable() {
                     @Override
                     public void run() {
                         host.onShowKeyboard();
                     }
                 });
-        panZoomRow = addRow(R.drawable.tsumige_zoom, theme.text, "Pan and zoom",
+        panZoomRow = addRow(R.drawable.tsumige_zoom, theme.accent, theme.text, "Pan and zoom",
                 "Pinch to zoom, drag to move", true, "Pan and zoom",
                 new Runnable() {
                     @Override
@@ -155,7 +152,7 @@ public final class TsumigeMenu {
                         syncSwitches();
                     }
                 });
-        touchpadRow = addRow(R.drawable.tsumige_touchpad, theme.text, "Touchpad",
+        touchpadRow = addRow(R.drawable.tsumige_touchpad, theme.accent, theme.text, "Touchpad",
                 "Drag to move the pointer", true, "Touchpad",
                 new Runnable() {
                     @Override
@@ -175,14 +172,14 @@ public final class TsumigeMenu {
         divider.setBackgroundColor(theme.border);
         rows.addView(divider);
 
-        addRow(R.drawable.tsumige_disconnect, theme.text, "Disconnect",
+        addRow(R.drawable.tsumige_disconnect, theme.accent, theme.text, "Disconnect",
                 "The game keeps running", false, "Disconnect", new Runnable() {
                     @Override
                     public void run() {
                         host.onDisconnect();
                     }
                 });
-        addRow(R.drawable.tsumige_quit, theme.danger, "Quit game", null,
+        addRow(R.drawable.tsumige_quit, theme.danger, theme.danger, "Quit game", null,
                 false, "Quit game", new Runnable() {
                     @Override
                     public void run() {
@@ -201,7 +198,9 @@ public final class TsumigeMenu {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
                         && insets.getDisplayCutout() != null) {
                     android.view.DisplayCutout cutout = insets.getDisplayCutout();
-                    v.setPadding(cutout.getSafeInsetLeft(), cutout.getSafeInsetTop(),
+                    panel.setPadding(0, cutout.getSafeInsetTop(),
+                            cutout.getSafeInsetRight(), cutout.getSafeInsetBottom());
+                    quitOverlay.setPadding(cutout.getSafeInsetLeft(), cutout.getSafeInsetTop(),
                             cutout.getSafeInsetRight(), cutout.getSafeInsetBottom());
                 }
                 return insets;
@@ -224,6 +223,7 @@ public final class TsumigeMenu {
 
     public void show() {
         syncSwitches();
+        panel.setVisibility(View.VISIBLE);
         quitOverlay.setVisibility(View.GONE);
         root.setVisibility(View.VISIBLE);
     }
@@ -231,10 +231,12 @@ public final class TsumigeMenu {
     public void hide() {
         root.setVisibility(View.GONE);
         quitOverlay.setVisibility(View.GONE);
+        panel.setVisibility(View.VISIBLE);
     }
 
     public void hideQuit() {
         quitOverlay.setVisibility(View.GONE);
+        panel.setVisibility(View.VISIBLE);
     }
 
     public void setQuitBusy(boolean busy) {
@@ -257,20 +259,7 @@ public final class TsumigeMenu {
         setRowOn(touchpadRow, host.isTouchpadOn(), "Touchpad");
     }
 
-    private TextView menuLabel(String text, float sp, boolean strong, int color) {
-        TextView view = new TextView(context);
-        view.setText(text);
-        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        view.setTextColor(color);
-        if (strong && theme.semibold != null) {
-            view.setTypeface(theme.semibold);
-        } else if (!strong && theme.regular != null) {
-            view.setTypeface(theme.regular);
-        }
-        return view;
-    }
-
-    private Row addRow(int icon, int color, String title, final String sub,
+    private Row addRow(int icon, int iconColor, int titleColor, String title, final String sub,
             boolean toggle, String description, final Runnable onTap) {
         LinearLayout row = new LinearLayout(context);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -280,28 +269,28 @@ public final class TsumigeMenu {
         row.setPadding(hPad, 0, hPad, 0);
         row.setClickable(true);
         row.setFocusable(true);
-        TypedValue ripple = new TypedValue();
+        android.util.TypedValue ripple = new android.util.TypedValue();
         if (context.getTheme().resolveAttribute(
                 android.R.attr.selectableItemBackground, ripple, true)) {
             row.setBackgroundResource(ripple.resourceId);
         }
         ImageView image = new ImageView(context);
         LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(
-                TsumigeTheme.dp(context, 24), TsumigeTheme.dp(context, 24));
+                TsumigeTheme.dp(context, 22), TsumigeTheme.dp(context, 22));
         iconParams.setMarginEnd(TsumigeTheme.dp(context, 16));
         image.setLayoutParams(iconParams);
         image.setImageResource(icon);
-        image.setColorFilter(color, PorterDuff.Mode.SRC_IN);
+        image.setColorFilter(iconColor, PorterDuff.Mode.SRC_IN);
         row.addView(image);
         LinearLayout texts = new LinearLayout(context);
         texts.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams textsParams = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
         texts.setLayoutParams(textsParams);
-        TextView titleView = menuLabel(title, 15, false, color);
+        TextView titleView = TsumigeTheme.label(context, theme, title, 15, false, titleColor);
         texts.addView(titleView);
         if (sub != null) {
-            TextView subView = menuLabel(sub, 12.5f, false, theme.mutedText);
+            TextView subView = TsumigeTheme.label(context, theme, sub, 12.5f, false, theme.mutedText);
             texts.addView(subView);
         }
         row.addView(texts);
@@ -342,17 +331,16 @@ public final class TsumigeMenu {
         GradientDrawable trackBg = new GradientDrawable();
         trackBg.setCornerRadius(TsumigeTheme.dp(context, 13));
         if (on) {
-            trackBg.setColors(new int[] { theme.gradientStart, theme.gradientEnd });
-            trackBg.setOrientation(GradientDrawable.Orientation.LEFT_RIGHT);
+            trackBg.setColor(TsumigeTheme.withAlpha(theme.accent, 0.45f));
         } else {
-            trackBg.setColor(0x00000000);
+            trackBg.setColor(TsumigeTheme.withAlpha(theme.mutedText, 0.25f));
             trackBg.setStroke(
                     TsumigeTheme.dp(context, 2), theme.mutedText);
         }
         row.track.setBackground(trackBg);
         GradientDrawable thumbBg = new GradientDrawable();
         thumbBg.setShape(GradientDrawable.OVAL);
-        thumbBg.setColor(on ? theme.onGradient : theme.mutedText);
+        thumbBg.setColor(on ? theme.accent : theme.mutedText);
         int size = TsumigeTheme.dp(context, on ? 20 : 14);
         FrameLayout.LayoutParams thumbParams = new FrameLayout.LayoutParams(size, size);
         if (on) {
@@ -396,9 +384,9 @@ public final class TsumigeMenu {
         card.setBackground(cardBg);
         int pad = TsumigeTheme.dp(context, 24);
         card.setPadding(pad, pad, pad, pad);
-        TextView title = menuLabel("Quit game", 20, true, theme.text);
+        TextView title = TsumigeTheme.label(context, theme, "Quit game", 20, true, theme.text);
         card.addView(title);
-        TextView message = menuLabel(
+        TextView message = TsumigeTheme.label(context, theme,
                 "Are you sure you want to quit the running game? "
                         + "All unsaved data will be lost.",
                 15, false, theme.mutedText);
@@ -409,7 +397,7 @@ public final class TsumigeMenu {
         message.setLayoutParams(messageParams);
         message.setLineSpacing(0, 1.5f);
         card.addView(message);
-        quitFail = menuLabel("", 14, false, theme.danger);
+        quitFail = TsumigeTheme.label(context, theme, "", 14, false, theme.danger);
         LinearLayout.LayoutParams failParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         failParams.bottomMargin = TsumigeTheme.dp(context, 12);
@@ -435,8 +423,8 @@ public final class TsumigeMenu {
         quitButton = new Button(context);
         quitButton.setText("Quit game");
         quitButton.setAllCaps(false);
-        quitButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        quitButton.setTextColor(theme.onGradient);
+        quitButton.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15);
+        quitButton.setTextColor(theme.onDanger);
         if (theme.semibold != null) {
             quitButton.setTypeface(theme.semibold);
         }
@@ -444,9 +432,7 @@ public final class TsumigeMenu {
         quitBg.setCornerRadius(TsumigeTheme.dp(context, 14));
         quitBg.setColor(theme.danger);
         quitButton.setBackground(quitBg);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            quitButton.setStateListAnimator(null);
-        }
+        quitButton.setStateListAnimator(null);
         LinearLayout.LayoutParams quitParams = new LinearLayout.LayoutParams(
                 0, TsumigeTheme.dp(context, 48), 1);
         quitButton.setLayoutParams(quitParams);
@@ -476,6 +462,7 @@ public final class TsumigeMenu {
     private void showQuit() {
         setQuitBusy(false);
         quitFail.setVisibility(View.GONE);
+        panel.setVisibility(View.GONE);
         quitOverlay.setVisibility(View.VISIBLE);
     }
 }

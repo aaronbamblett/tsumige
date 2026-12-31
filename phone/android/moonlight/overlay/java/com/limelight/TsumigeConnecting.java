@@ -6,7 +6,6 @@ import android.graphics.Bitmap;
 import android.graphics.PorterDuff;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
-import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -17,9 +16,6 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
-// The connecting screen: blurred art, cover, title, spinner, Cancel, and
-// the back hint at the bottom. The status line stays on Connecting to
-// <PC> while later stage texts go to the listener only.
 public final class TsumigeConnecting {
     private TsumigeConnecting() {}
 
@@ -27,8 +23,8 @@ public final class TsumigeConnecting {
         Button button = new Button(context);
         button.setText(label);
         button.setAllCaps(false);
-        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        button.setTextColor(theme.accent);
+        button.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15);
+        button.setTextColor(theme.accentBright);
         if (theme.semibold != null) {
             button.setTypeface(theme.semibold);
         }
@@ -37,26 +33,10 @@ public final class TsumigeConnecting {
         bg.setColor(0x0DF3EEFB);
         bg.setStroke(TsumigeTheme.dp(context, 1), theme.border);
         button.setBackground(bg);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            button.setStateListAnimator(null);
-        }
+        button.setStateListAnimator(null);
         button.setMinHeight(TsumigeTheme.dp(context, 48));
         button.setMinimumWidth(TsumigeTheme.dp(context, 150));
         return button;
-    }
-
-    private static TextView label(Context context, TsumigeTheme theme, String text,
-            float sp, boolean strong, int color) {
-        TextView view = new TextView(context);
-        view.setText(text);
-        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        view.setTextColor(color);
-        if (strong && theme.semibold != null) {
-            view.setTypeface(theme.semibold);
-        } else if (!strong && theme.regular != null) {
-            view.setTypeface(theme.regular);
-        }
-        return view;
     }
 
     public static View build(Activity activity, TsumigeTheme theme,
@@ -76,8 +56,9 @@ public final class TsumigeConnecting {
             bg.setScaleType(ImageView.ScaleType.CENTER_CROP);
             bg.setImageBitmap(art);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                int radius = TsumigeTheme.dp(context, 22);
                 bg.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(
-                        22, 22, android.graphics.Shader.TileMode.CLAMP));
+                        radius, radius, android.graphics.Shader.TileMode.CLAMP));
             }
             root.addView(bg);
             View scrim = new View(context);
@@ -113,7 +94,7 @@ public final class TsumigeConnecting {
         LinearLayout texts = new LinearLayout(context);
         texts.setOrientation(LinearLayout.VERTICAL);
         texts.setGravity(Gravity.START);
-        TextView titleView = label(context, theme, title, 24, true, theme.text);
+        TextView titleView = TsumigeTheme.label(context, theme, title, 24, true, theme.text);
         titleView.setMaxWidth(TsumigeTheme.dp(context, 360));
         texts.addView(titleView);
 
@@ -133,7 +114,7 @@ public final class TsumigeConnecting {
         spinner.getIndeterminateDrawable().setColorFilter(theme.accent, PorterDuff.Mode.SRC_IN);
         spinner.setContentDescription(null);
         status.addView(spinner);
-        status.addView(label(context, theme, "Connecting to " + pcName + "…", 15, false, 0xFFD9D1EA));
+        status.addView(TsumigeTheme.label(context, theme, "Connecting to " + pcName + "…", 15, false, 0xFFD9D1EA));
         texts.addView(status);
 
         Button cancel = glassButton(context, theme, "Cancel");
@@ -163,10 +144,12 @@ public final class TsumigeConnecting {
         iconParams.setMarginEnd(TsumigeTheme.dp(context, 8));
         backIcon.setLayoutParams(iconParams);
         hint.addView(backIcon);
-        hint.addView(label(context, theme,
-                "Go back to bring up the menu. The game keeps running.", 13.5f, false, 0xFFD9D1EA));
+        hint.addView(TsumigeTheme.label(context, theme,
+                "During the game, go back to bring up the menu.", 13.5f, false, 0xFFD9D1EA));
         root.addView(hint, hintParams);
 
+        final View content = center;
+        final View bottom = hint;
         root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override
             public android.view.WindowInsets onApplyWindowInsets(View v,
@@ -174,7 +157,9 @@ public final class TsumigeConnecting {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
                         && insets.getDisplayCutout() != null) {
                     android.view.DisplayCutout cutout = insets.getDisplayCutout();
-                    v.setPadding(cutout.getSafeInsetLeft(), cutout.getSafeInsetTop(),
+                    content.setPadding(cutout.getSafeInsetLeft(), cutout.getSafeInsetTop(),
+                            cutout.getSafeInsetRight(), cutout.getSafeInsetBottom());
+                    bottom.setPadding(cutout.getSafeInsetLeft(), 0,
                             cutout.getSafeInsetRight(), cutout.getSafeInsetBottom());
                 }
                 return insets;

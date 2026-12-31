@@ -33,7 +33,7 @@ itself is never edited.
    - **Why:** Every remaining Moonlight message in the stream screen goes through the interface; there is no other on-screen text of ours after the first picture.
    - **What:** `tsumigeStage` forwards stage texts to `tsumigeListener` only and never rewrites the connecting line.
    - **Why:** The screen stays on `Connecting to <PC>…` while later stages still reach the app.
-   - **What:** `onStop` keeps `stopConnection`, the decoder-tombstone reset, and `finish`, but drops the dialog closes and the latency toast; when the stream was attempted it reports `onEnded("left", null, null)`, otherwise `onEnded("failed", "Stream closed before it started", null)`.
+   - **What:** `onStop` keeps `stopConnection`, the decoder-tombstone reset, and `finish`, but drops the dialog closes and the latency toast; leaving always reports `onEnded("left", null, null)` unless an end was already reported.
    - **Why:** Leaving (home, back, system finish) ends the stream but not the game: `left`. The tombstone reset is crash bookkeeping, not UI, so it stays.
    - **What:** Finger touches route to our `TsumigeTouch` unless the touchpad switch is on, when Moonlight's relative touch runs; a whole `MotionEvent` is converted with one zoom snapshot and fed in one call; the three-finger keyboard shortcut is gone; `onStop` releases any held button.
    - **Why:** Tap to click, hold for right click, drag, two-finger scroll, and pinch to zoom live in one tested place; pen, mouse, and controller input stay Moonlight's.
@@ -50,11 +50,11 @@ itself is never edited.
 
 ## New files (ours, not edited copies)
 
-- `phone/android/moonlight/overlay/java/com/limelight/TsumigePlayerListener.java` — the one small Java interface Moonlight calls: `onStage(text)`, `onConnected()`, `onEnded(end, message, code)`. Our Kotlin in the app module implements it; the app sets `Game.tsumigeListener` before opening the player.
+- `phone/android/moonlight/overlay/java/com/limelight/TsumigePlayerListener.java` — the one small Java interface Moonlight calls: `onStage(text)`, `onConnected()`, `onQuit()`, `onEnded(end, message, code)`. Our Kotlin in the app module implements it; the app sets `Game.tsumigeListener` before opening the player.
 - `phone/android/moonlight/overlay/java/com/limelight/TsumigeTouch.java` — pure-logic finger gestures (tap, hold, drag, pan, two-finger scroll, pinch zoom with pan, 1x–4x, no edge gaps, double tap, delayed click release), fed whole events from `Game` and covered by JVM tests. No Android types.
-- `phone/android/moonlight/overlay/java/com/limelight/TsumigeTheme.java` — look of the stream screens from the extra `play` values (cover/background paths, nine ARGB colors, two Inter font keys); missing values fall back to black, white, and the system font.
-- `phone/android/moonlight/overlay/java/com/limelight/TsumigeConnecting.java` — the connecting screen layout above, blurred with `RenderEffect` on Android 12 and a dark tint below.
-- `phone/android/moonlight/overlay/java/com/limelight/TsumigeMenu.java` — the in-game menu and quit confirm dialog above, with 48 dp touch areas, content descriptions, scrolling rows, and cutout insets.
+- `phone/android/moonlight/overlay/java/com/limelight/TsumigeTheme.java` — look of the stream screens from the extra `play` values (cover/background paths, eight ARGB colors, two Inter font keys, one shared text-view helper); missing values fall back to black, white, and the system font.
+- `phone/android/moonlight/overlay/java/com/limelight/TsumigeConnecting.java` — the connecting screen layout above, blurred in dp with `RenderEffect` on Android 12 and a dark tint below, dimming to the screen edges while content keeps clear of the cutout.
+- `phone/android/moonlight/overlay/java/com/limelight/TsumigeMenu.java` — the in-game menu and quit confirm dialog above, with accent 22 dp row icons, flat switches, the dialog over the dimmed game without the side panel, 48 dp touch areas, content descriptions, scrolling rows, and cutout-safe content.
 - `phone/android/moonlight/overlay/res/drawable/tsumige_*.xml` — the seven used 24 px regular Fluent icons as vector drawables; the MIT text sits beside them in `phone/android/moonlight/overlay/LICENSE-fluentui-system-icons.txt`.
 - `phone/android/moonlight/build.gradle.kts` — Android library module build config (`com.android.library`, `namespace = "com.limelight"`, `ndkVersion = "28.2.13676358"`, `compileSdk = 37`, `buildToolsVersion = "36.0.0"`, ABIs `arm64-v8a`, `armeabi-v7a` and `x86_64`, `ROOT_BUILD = false`, `PRODUCT_FLAVOR=nonRoot`, `ndkBuild` pointing straight at the submodule's `src/main/jni/Android.mk`).
 

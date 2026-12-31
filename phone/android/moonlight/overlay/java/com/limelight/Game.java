@@ -1291,13 +1291,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                         .apply();
             }
 
-            if (attemptedConnection) {
-                tsumigeEnd("left", null, null);
-            } else {
-                tsumigeEnd("failed", "Stream closed before it started", null);
-            }
+            tsumigeEnd("left", null, null);
         } else if (!tsumigeEndReported) {
-            tsumigeEnd("failed", "Stream closed before it started", null);
+            tsumigeEnd("left", null, null);
         }
 
         finish();

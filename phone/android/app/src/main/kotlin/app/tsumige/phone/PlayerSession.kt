@@ -226,11 +226,10 @@ class PlayerSession(
             putExtra(TsumigeTheme.EXTRA_COLOR_TEXT, args.colors["text"] ?: TsumigeTheme.DEFAULT_TEXT)
             putExtra(TsumigeTheme.EXTRA_COLOR_MUTED_TEXT, args.colors["mutedText"] ?: TsumigeTheme.DEFAULT_MUTED_TEXT)
             putExtra(TsumigeTheme.EXTRA_COLOR_ACCENT, args.colors["accent"] ?: TsumigeTheme.DEFAULT_ACCENT)
+            putExtra(TsumigeTheme.EXTRA_COLOR_ACCENT_BRIGHT, args.colors["accentBright"] ?: TsumigeTheme.DEFAULT_ACCENT_BRIGHT)
             putExtra(TsumigeTheme.EXTRA_COLOR_DANGER, args.colors["danger"] ?: TsumigeTheme.DEFAULT_DANGER)
+            putExtra(TsumigeTheme.EXTRA_COLOR_ON_DANGER, args.colors["onDanger"] ?: TsumigeTheme.DEFAULT_ON_DANGER)
             putExtra(TsumigeTheme.EXTRA_COLOR_BORDER, args.colors["border"] ?: TsumigeTheme.DEFAULT_BORDER)
-            putExtra(TsumigeTheme.EXTRA_COLOR_GRADIENT_START, args.colors["gradientStart"] ?: TsumigeTheme.DEFAULT_GRADIENT_START)
-            putExtra(TsumigeTheme.EXTRA_COLOR_GRADIENT_END, args.colors["gradientEnd"] ?: TsumigeTheme.DEFAULT_GRADIENT_END)
-            putExtra(TsumigeTheme.EXTRA_COLOR_ON_GRADIENT, args.colors["onGradient"] ?: TsumigeTheme.DEFAULT_ON_GRADIENT)
             putExtra(TsumigeTheme.EXTRA_FONT_REGULAR, args.fontRegular)
             putExtra(TsumigeTheme.EXTRA_FONT_SEMIBOLD, args.fontSemibold)
         }
