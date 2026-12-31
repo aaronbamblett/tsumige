@@ -801,7 +801,7 @@ void main() {
         await finish.exitCode.timeout(const Duration(seconds: 15)),
         0,
       );
-      expect(await run.exitCode.timeout(const Duration(seconds: 5)), 125);
+      expect(await run.exitCode.timeout(const Duration(seconds: 5)), 137);
       await _waitPidGone(pid);
       final sched = f.callsTo('systemd-run').single;
       expect(sched, contains('--on-active=3'));
@@ -926,7 +926,7 @@ void main() {
       expect(_pidAlive(pid), isTrue);
       expect(f.callsTo('systemctl'), isEmpty);
       expect(f.callsTo('systemd-run'), isEmpty);
-      expect(await run.exitCode.timeout(const Duration(seconds: 15)), 125);
+      expect(await run.exitCode.timeout(const Duration(seconds: 15)), 137);
       await _waitPidGone(pid);
       final upCode = await up.exitCode.timeout(const Duration(seconds: 15));
       expect(upCode, 0);

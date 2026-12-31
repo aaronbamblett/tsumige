@@ -88,7 +88,7 @@ wait_run_lock() {
   local i=0 t
   t=$(tick 0.1)
   while ! flock -n 9 2>/dev/null; do
-    [ "$i" -ge 150 ] && die "A phone game is still running, so the screen stays up." 125
+    [ "$i" -ge 250 ] && die "A phone game is still running, so the screen stays up." 125
     sleep "$t"
     i=$((i + 1))
   done
@@ -158,13 +158,12 @@ close_child() {
   if poll 50 0.2 pid_gone "$1"; then
     wait "$1" 2>/dev/null
     CLOSE_CODE=$?
-    return 0
+  else
+    kill -KILL "$1" 2>/dev/null || true
+    poll 50 0.1 pid_gone "$1" || true
+    wait "$1" 2>/dev/null
+    CLOSE_CODE=$?
   fi
-  kill -KILL "$1" 2>/dev/null || true
-  poll 50 0.1 pid_gone "$1" || true
-  wait "$1" 2>/dev/null
-  CLOSE_CODE=$?
-  return 1
 }
 
 cmd_check() {
@@ -259,10 +258,8 @@ cmd_run() {
     cur=
     read -r cur <"$STATE/live" 2>/dev/null || cur=
     if [ "$cur" != "$want" ]; then
-      if close_child "$child"; then
-        exit "$CLOSE_CODE"
-      fi
-      exit 125
+      close_child "$child"
+      exit "$CLOSE_CODE"
     fi
     if [ "$placed_ok" -eq 0 ] && [ $((i % 3)) -eq 0 ]; then
       move_windows "$child" >/dev/null 2>&1 || true
