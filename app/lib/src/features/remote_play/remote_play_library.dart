@@ -34,9 +34,13 @@ Future<File?> remotePlayArt(
 }) async {
   if (background) {
     final name = game.background;
-    if (!isSafeArtFilename(name)) return null;
-    final file = File(p.join(dir.coversBackground.path, name!));
-    return file.existsSync() ? file : null;
+    if (isSafeArtFilename(name)) {
+      final file = File(p.join(dir.coversBackground.path, name!));
+      if (file.existsSync()) return file;
+    }
+    if (!isSafeArtFilename(game.cover)) return null;
+    final cover = File(p.join(dir.coversOriginal.path, game.cover!));
+    return cover.existsSync() ? cover : null;
   }
   if (!isSafeArtFilename(game.cover)) return null;
   for (final candidate in thumbWidths) {

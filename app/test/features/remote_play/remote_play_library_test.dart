@@ -246,6 +246,38 @@ void main() {
       width: 256,
     );
     expect(absent, isNull);
+
+    final original = File(
+      p.join(temp.path, 'covers', 'original', 'cover.webp'),
+    );
+    await original.parent.create(recursive: true);
+    await original.writeAsBytes([4, 5, 6]);
+
+    final fallback = await view.art(
+      Game(id: 'g1', title: 'G', cover: 'cover.webp'),
+      background: true,
+      width: 256,
+    );
+    expect(fallback?.path, original.path);
+
+    final unsafeBackground = await view.art(
+      Game(
+        id: 'g1',
+        title: 'G',
+        background: '../evil.webp',
+        cover: 'cover.webp',
+      ),
+      background: true,
+      width: 256,
+    );
+    expect(unsafeBackground?.path, original.path);
+
+    final unsafeCover = await view.art(
+      Game(id: 'g1', title: 'G', cover: '../evil.webp'),
+      background: true,
+      width: 256,
+    );
+    expect(unsafeCover, isNull);
   });
 
   test('choose writes the phone selection', () async {
