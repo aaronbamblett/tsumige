@@ -24,6 +24,16 @@ class PairingInfo {
   final String token;
 
   static PairingInfo parse(String text, {bool allowLoopback = false}) {
+    try {
+      return _parse(text, allowLoopback: allowLoopback);
+    } on LinkError {
+      rethrow;
+    } catch (_) {
+      throw const LinkFailed();
+    }
+  }
+
+  static PairingInfo _parse(String text, {bool allowLoopback = false}) {
     final uri = Uri.tryParse(text.trim());
     if (uri == null ||
         uri.scheme != 'tsumige' ||

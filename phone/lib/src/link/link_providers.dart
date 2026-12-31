@@ -49,15 +49,17 @@ final linkEnvironmentProvider = Provider<LinkEnvironment>(
   (_) => throw UnimplementedError('linkEnvironmentProvider is not set.'),
 );
 
-LinkService linkServiceOf(Ref ref) {
+final linkServiceProvider = Provider<LinkService>((ref) {
   final env = ref.watch(linkEnvironmentProvider);
-  return LinkService(
+  final service = LinkService(
     store: PairedPcStore(env.filesDir),
     cache: LinkCache(env.cacheDir),
     discover: env.discover,
     allowLoopback: env.allowLoopback,
   );
-}
+  ref.onDispose(service.dispose);
+  return service;
+});
 
 final pairedPcProvider = NotifierProvider<PairedPcNotifier, PairedPc?>(
   PairedPcNotifier.new,
@@ -65,28 +67,40 @@ final pairedPcProvider = NotifierProvider<PairedPcNotifier, PairedPc?>(
 
 class PairedPcNotifier extends Notifier<PairedPc?> {
   @override
-  PairedPc? build() => linkServiceOf(ref).store.loadSync();
+  PairedPc? build() => ref.watch(linkServiceProvider).store.loadSync();
 
   Future<void> pairWithText(String text, String name, String certificatePem) async {
-    state = await linkServiceOf(ref).pairWithText(text, name, certificatePem);
+    state = await ref
+        .read(linkServiceProvider)
+        .pairWithText(text, name, certificatePem);
   }
 
   Future<void> pairWithCode(String code, String name, String certificatePem) async {
-    state = await linkServiceOf(ref).pairWithCode(code, name, certificatePem);
+    state = await ref
+        .read(linkServiceProvider)
+        .pairWithCode(code, name, certificatePem);
   }
 
   Future<void> forget() async {
-    await linkServiceOf(ref).store.forget();
+    await ref.read(linkServiceProvider).forget();
     state = null;
   }
 }
 
 class LibraryState {
-  const LibraryState({this.library, this.online, this.refreshing = false});
+  const LibraryState({
+    this.library,
+    this.online,
+    this.refreshing = false,
+    this.notPaired = false,
+  });
 
   final LinkLibrary? library;
   final bool? online;
   final bool refreshing;
+
+  /// 401 keeps the stored pairing; only forget or a new pairing clears it.
+  final bool notPaired;
 }
 
 final libraryProvider = NotifierProvider<LibraryNotifier, LibraryState>(
@@ -96,7 +110,7 @@ final libraryProvider = NotifierProvider<LibraryNotifier, LibraryState>(
 class LibraryNotifier extends Notifier<LibraryState> {
   @override
   LibraryState build() {
-    final service = linkServiceOf(ref);
+    final service = ref.watch(linkServiceProvider);
     if (service.store.loadSync() == null) {
       return const LibraryState();
     }
@@ -106,7 +120,7 @@ class LibraryNotifier extends Notifier<LibraryState> {
   }
 
   Future<void> refresh() async {
-    final service = linkServiceOf(ref);
+    final service = ref.read(linkServiceProvider);
     if (service.store.loadSync() == null) {
       state = const LibraryState();
       return;
@@ -115,14 +129,23 @@ class LibraryNotifier extends Notifier<LibraryState> {
       library: state.library,
       online: state.online,
       refreshing: true,
+      notPaired: state.notPaired,
     );
     try {
       final result = await service.refreshLibrary();
       state = LibraryState(library: result.library, online: true);
     } on LinkNotPaired {
-      state = const LibraryState();
+      state = LibraryState(
+        library: state.library,
+        online: state.online,
+        notPaired: true,
+      );
     } on LinkError {
-      state = LibraryState(library: state.library, online: false);
+      state = LibraryState(
+        library: state.library,
+        online: false,
+        notPaired: state.notPaired,
+      );
     }
   }
 }
@@ -149,7 +172,7 @@ final artProvider = FutureProvider.family<File?, ArtRequest>((
   ref,
   request,
 ) async {
-  final service = linkServiceOf(ref);
+  final service = ref.watch(linkServiceProvider);
   if (service.store.loadSync() == null) {
     return null;
   }
@@ -157,7 +180,7 @@ final artProvider = FutureProvider.family<File?, ArtRequest>((
 });
 
 final playProvider = Provider<PlayController>(
-  (ref) => PlayController(linkServiceOf(ref)),
+  (ref) => PlayController(ref.watch(linkServiceProvider)),
 );
 
 class PlayController {
@@ -166,6 +189,8 @@ class PlayController {
   final LinkService _service;
 
   Future<void> choose(String gameId) => _service.choose(gameId);
+
+  Future<void> quit(String gameId) => _service.quit(gameId);
 
   Future<LinkRunning?> status() => _service.status();
 }

@@ -4,6 +4,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -42,6 +43,46 @@ class LinkService {
 
   static const defaultPort = 48170;
   static const pairingTimeout = Duration(seconds: 40);
+  static const searchTimeout = Duration(seconds: 8);
+  static const quitTimeout = Duration(seconds: 40);
+
+  PinnedClient? _pooled;
+  String? _pooledKey;
+  Future<LibraryRefresh>? _refreshFlight;
+  Future<List<String>>? _discoverFlight;
+
+  /// Closes the kept client, if any. Safe to call more than once.
+  void dispose() {
+    _closePooled();
+  }
+
+  Future<void> forget() async {
+    _closePooled();
+    await store.forget();
+  }
+
+  PinnedClient _clientFor(PairedPc pc, String address, int port) {
+    final key =
+        '${pc.phoneId}.${pc.secret}.${PairingCodeCrypto.encodeUnpadded(pc.certificateDer)}@$address:$port';
+    final pooled = _pooled;
+    if (pooled != null && _pooledKey == key) {
+      return pooled;
+    }
+    _closePooled();
+    final client = PinnedClient(pin: _pinFor(pc));
+    _pooled = client;
+    _pooledKey = key;
+    return client;
+  }
+
+  void _closePooled() {
+    final pooled = _pooled;
+    _pooled = null;
+    _pooledKey = null;
+    try {
+      pooled?.close();
+    } catch (_) {}
+  }
 
   static String cleanDeviceName(String name) {
     final cleaned = name.trim().replaceAll(RegExp(r'[\x00-\x1F\x7F]'), '');
@@ -91,6 +132,7 @@ class LinkService {
         port: info.port,
       );
       await store.save(pc);
+      _closePooled();
       return pc;
     } finally {
       client.close();
@@ -116,114 +158,145 @@ class LinkService {
       if (target == null) {
         continue;
       }
-      final client = PinnedClient(requestTimeout: pairingTimeout);
+      final probe = PinnedClient(requestTimeout: pairingTimeout);
       try {
+        LinkResponse probeResponse;
         try {
-          await client.get(linkUri(target.address, target.port, '/v1/status'));
+          probeResponse = await probe.get(
+            linkUri(target.address, target.port, '/v1/status'),
+          );
         } on LinkError {
-          // The address may still answer the pair request below.
-        }
-        final seenHash = client.seenCertificateHash;
-        final seenDer = client.seenCertificateDer;
-        if (seenHash == null || seenDer == null) {
-          lastError = const LinkOffline();
+          // No answer on this address; try the next candidate.
           continue;
         }
+        final probeDer = probeResponse.certificateDer;
+        if (probeDer == null) {
+          continue;
+        }
+        final seenHash = PairingCodeCrypto.sha256Bytes(probeDer);
         final nonce = _randomBytes(16);
-        final response = await client.post(
-          linkUri(target.address, target.port, '/v1/pair-code'),
-          jsonBody: {
-            'name': cleanDeviceName(name),
-            'certificate': certificatePem,
-            'nonce': PairingCodeCrypto.encodeUnpadded(nonce),
-            'proof': PairingCodeCrypto.encodeUnpadded(
-              PairingCodeCrypto.phoneProof(
-                key: key,
-                seenCertificateHash: seenHash,
-                phoneCertificateHash: phoneHash,
-                nonce: nonce,
-              ),
-            ),
-          },
+        // Pin the proof to the probed certificate so a relay never sees it.
+        final client = PinnedClient(
+          pin: seenHash,
+          requestTimeout: pairingTimeout,
         );
-        if (response.status == 403) {
-          lastError = const LinkCodeExpired();
-          continue;
-        }
-        if (response.status != 200) {
-          lastError = const LinkFailed();
-          continue;
-        }
-        final body = _decodeMap(response.body);
-        final proofText = body['proof'];
-        if (proofText is! String) {
-          lastError = const LinkCodeExpired();
-          continue;
-        }
-        final expected = PairingCodeCrypto.pcProof(
-          key: key,
-          seenCertificateHash: seenHash,
-          phoneCertificateHash: phoneHash,
-          nonce: nonce,
-        );
-        Uint8List actual;
         try {
-          actual = Uint8List.fromList(base64Url.decode(_pad(proofText)));
-        } catch (_) {
-          lastError = const LinkCodeExpired();
-          continue;
+          final response = await client.post(
+            linkUri(target.address, target.port, '/v1/pair-code'),
+            jsonBody: {
+              'name': cleanDeviceName(name),
+              'certificate': certificatePem,
+              'nonce': PairingCodeCrypto.encodeUnpadded(nonce),
+              'proof': PairingCodeCrypto.encodeUnpadded(
+                PairingCodeCrypto.phoneProof(
+                  key: key,
+                  seenCertificateHash: seenHash,
+                  phoneCertificateHash: phoneHash,
+                  nonce: nonce,
+                ),
+              ),
+            },
+          );
+          if (response.status == 403) {
+            lastError = const LinkCodeExpired();
+            continue;
+          }
+          if (response.status != 200) {
+            lastError = const LinkFailed();
+            continue;
+          }
+          final body = _decodeMap(response.body);
+          final proofText = body['proof'];
+          if (proofText is! String) {
+            lastError = const LinkCodeExpired();
+            continue;
+          }
+          final expected = PairingCodeCrypto.pcProof(
+            key: key,
+            seenCertificateHash: seenHash,
+            phoneCertificateHash: phoneHash,
+            nonce: nonce,
+          );
+          Uint8List actual;
+          try {
+            actual = Uint8List.fromList(base64Url.decode(_pad(proofText)));
+          } catch (_) {
+            lastError = const LinkCodeExpired();
+            continue;
+          }
+          if (!PairingCodeCrypto.constantTimeEquals(expected, actual)) {
+            lastError = const LinkCodeExpired();
+            continue;
+          }
+          final pc = _pairedFromPairBody(
+            response.body,
+            certificateDer: probeDer,
+            address: target.address,
+            port: target.port,
+          );
+          await store.save(pc);
+          _closePooled();
+          return pc;
+        } on LinkOffline {
+          lastError = const LinkOffline();
+        } finally {
+          client.close();
         }
-        if (!PairingCodeCrypto.constantTimeEquals(expected, actual)) {
-          lastError = const LinkCodeExpired();
-          continue;
-        }
-        final pc = _pairedFromPairBody(
-          response.body,
-          certificateDer: seenDer,
-          address: target.address,
-          port: target.port,
-        );
-        await store.save(pc);
-        return pc;
-      } on LinkOffline {
-        lastError = const LinkOffline();
       } finally {
-        client.close();
+        probe.close();
       }
     }
     throw lastError ?? const LinkOffline();
   }
 
-  Future<LibraryRefresh> refreshLibrary() async {
+  Future<LibraryRefresh> refreshLibrary() {
+    final flight = _refreshFlight;
+    if (flight != null) {
+      return flight;
+    }
+    final next = _refreshLibraryNow();
+    _refreshFlight = next;
+    next
+        .whenComplete(() {
+          if (_refreshFlight == next) {
+            _refreshFlight = null;
+          }
+        })
+        .then<void>((_) {}, onError: (_) {});
+    return next;
+  }
+
+  Future<LibraryRefresh> _refreshLibraryNow() async {
     final pc = store.loadSync();
     if (pc == null) {
+      _closePooled();
       throw const LinkNotPaired();
     }
     final cached = cache.loadSync();
     final result = await _withRecovery<LibraryRefresh>(
       pc,
       (address, port) async {
-        final client = PinnedClient(pin: _pinFor(pc));
-        try {
-          final headers = _authHeaders(pc);
-          if (cached?.etag != null) {
-            headers['If-None-Match'] = cached!.etag!;
-          }
-          final response = await client.get(
-            linkUri(address, port, '/v1/library'),
-            headers: headers,
-          );
-          if (response.status == 304 && cached != null) {
-            return LibraryRefresh(library: cached.library, online: true);
-          }
-          _throwForStatus(response.status, response.body);
-          final json = _decodeMap(response.body);
-          final library = LinkLibrary.fromJson(json);
-          await cache.save(response.body, response.headers['etag']);
-          return LibraryRefresh(library: library, online: true);
-        } finally {
-          client.close();
+        final client = _clientFor(pc, address, port);
+        final headers = _authHeaders(pc);
+        if (cached?.etag != null) {
+          headers['If-None-Match'] = cached!.etag!;
         }
+        final response = await client.get(
+          linkUri(address, port, '/v1/library'),
+          headers: headers,
+        );
+        if (response.status == 304 && cached != null) {
+          return LibraryRefresh(library: cached.library, online: true);
+        }
+        _throwForStatus(response.status, response.body);
+        final json = _decodeMap(response.body);
+        final library = LinkLibrary.fromJson(json);
+        try {
+          await cache.save(response.body, response.headers['etag']);
+        } catch (_) {
+          // A full disk must not hide the library that just arrived.
+        }
+        return LibraryRefresh(library: library, online: true);
       },
     );
     return result;
@@ -232,6 +305,7 @@ class LinkService {
   Future<File?> artFile(String gameId, ArtKind kind, String version) async {
     final pc = store.loadSync();
     if (pc == null) {
+      _closePooled();
       return null;
     }
     final cached = cache.artFile(gameId, kind, version);
@@ -242,26 +316,22 @@ class LinkService {
     } catch (_) {
       return null;
     }
+    // Covers stay on the stored address and return null when silent.
     try {
-      final bytes = await _withRecovery<Uint8List>(pc, (address, port) async {
-        final client = PinnedClient(pin: _pinFor(pc));
-        try {
-          final response = await client.get(
-            linkUri(address, port, '${kind.path}/$gameId', kind.query),
-            headers: _authHeaders(pc),
-          );
-          _throwForStatus(response.status, response.body);
-          if (response.status != 200) {
-            throw const LinkFailed();
-          }
-          return response.body;
-        } finally {
-          client.close();
-        }
-      });
-      await cache.saveArt(gameId, kind, version, bytes);
+      final client = _clientFor(pc, pc.address, pc.port);
+      final response = await client.get(
+        linkUri(pc.address, pc.port, '${kind.path}/$gameId', kind.query),
+        headers: _authHeaders(pc),
+      );
+      _throwForStatus(response.status, response.body);
+      if (response.status != 200) {
+        throw const LinkFailed();
+      }
+      await cache.saveArt(gameId, kind, version, response.body);
       return cached;
     } on LinkError {
+      return null;
+    } on IOException {
       return null;
     }
   }
@@ -269,20 +339,47 @@ class LinkService {
   Future<void> choose(String gameId) async {
     final pc = store.loadSync();
     if (pc == null) {
+      _closePooled();
       throw const LinkNotPaired();
     }
     await _withRecovery<void>(pc, (address, port) async {
-      final client = PinnedClient(pin: _pinFor(pc));
+      final client = _clientFor(pc, address, port);
+      final response = await client.post(
+        linkUri(address, port, '/v1/play'),
+        headers: _authHeaders(pc),
+        jsonBody: {'gameId': gameId},
+      );
+      if (response.status == 204) {
+        return;
+      }
+      _throwForStatus(response.status, response.body);
+      throw const LinkFailed();
+    });
+  }
+
+  Future<void> quit(String gameId) async {
+    final pc = store.loadSync();
+    if (pc == null) {
+      _closePooled();
+      throw const LinkNotPaired();
+    }
+    await _withRecovery<void>(pc, (address, port) async {
+      final client = PinnedClient(
+        pin: _pinFor(pc),
+        requestTimeout: quitTimeout,
+      );
       try {
         final response = await client.post(
-          linkUri(address, port, '/v1/play'),
+          linkUri(address, port, '/v1/quit'),
           headers: _authHeaders(pc),
           jsonBody: {'gameId': gameId},
         );
         if (response.status == 204) {
           return;
         }
-        _throwForStatus(response.status, response.body);
+        if (response.status == 401) {
+          throw const LinkNotPaired();
+        }
         throw const LinkFailed();
       } finally {
         client.close();
@@ -293,36 +390,54 @@ class LinkService {
   Future<LinkRunning?> status() async {
     final pc = store.loadSync();
     if (pc == null) {
+      _closePooled();
       throw const LinkNotPaired();
     }
     return _withRecovery<LinkRunning?>(pc, (address, port) async {
-      final client = PinnedClient(pin: _pinFor(pc));
-      try {
-        final response = await client.get(
-          linkUri(address, port, '/v1/status'),
-          headers: _authHeaders(pc),
-        );
-        _throwForStatus(response.status, response.body);
-        if (response.status != 200) {
-          throw const LinkFailed();
-        }
-        final json = _decodeMap(response.body);
-        final running = json['running'];
-        if (running == null) {
-          return null;
-        }
-        if (running is! Map<String, dynamic>) {
-          throw const LinkFailed();
-        }
-        return LinkRunning.fromJson(running);
-      } finally {
-        client.close();
+      final client = _clientFor(pc, address, port);
+      final response = await client.get(
+        linkUri(address, port, '/v1/status'),
+        headers: _authHeaders(pc),
+      );
+      _throwForStatus(response.status, response.body);
+      if (response.status != 200) {
+        throw const LinkFailed();
       }
+      final json = _decodeMap(response.body);
+      final running = json['running'];
+      if (running == null) {
+        return null;
+      }
+      if (running is! Map<String, dynamic>) {
+        throw const LinkFailed();
+      }
+      return LinkRunning.fromJson(running);
     });
   }
 
   Uint8List _pinFor(PairedPc pc) =>
       PairingCodeCrypto.sha256Bytes(pc.certificateDer);
+
+  /// Concurrent callers share one running search.
+  Future<List<String>> _sharedDiscover() {
+    final flight = _discoverFlight;
+    if (flight != null) {
+      return flight;
+    }
+    final next = discover().timeout(
+      searchTimeout,
+      onTimeout: () => const <String>[],
+    );
+    _discoverFlight = next;
+    next
+        .whenComplete(() {
+          if (_discoverFlight == next) {
+            _discoverFlight = null;
+          }
+        })
+        .then<void>((_) {}, onError: (_) {});
+    return next;
+  }
 
   Future<T> _withRecovery<T>(
     PairedPc pc,
@@ -331,7 +446,7 @@ class LinkService {
     try {
       return await run(pc.address, pc.port);
     } on LinkOffline {
-      final candidates = await discover();
+      final candidates = await _sharedDiscover();
       LinkError lastError = const LinkOffline();
       for (final candidate in candidates) {
         final target = _parseCandidate(candidate);
@@ -383,11 +498,17 @@ class LinkService {
   }
 
   Map<String, dynamic> _decodeMap(Uint8List body) {
-    final json = jsonDecode(utf8.decode(body));
-    if (json is! Map<String, dynamic>) {
+    try {
+      final json = jsonDecode(utf8.decode(body));
+      if (json is! Map<String, dynamic>) {
+        throw const LinkFailed();
+      }
+      return json;
+    } on LinkError {
+      rethrow;
+    } catch (_) {
       throw const LinkFailed();
     }
-    return json;
   }
 
   PairedPc _pairedFromPairBody(
