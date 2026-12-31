@@ -26,7 +26,7 @@ import 'package:tsumige/src/features/library/domain/add_game.dart';
 import 'package:tsumige/src/features/library/domain/game_editor.dart';
 import 'package:tsumige/src/features/library/presentation/widgets/art_picker_dialog.dart';
 import 'package:tsumige/src/utils/prefs/prefs_mixin.dart';
-import 'package:tsumige/src/utils/theme/brand.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 import 'package:tsumige/src/widgets/tsumige_logo.dart';
 
 const _main = {

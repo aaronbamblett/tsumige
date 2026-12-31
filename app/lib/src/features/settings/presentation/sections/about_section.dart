@@ -13,7 +13,7 @@ import '../../../../constants/app_distribution.dart';
 import '../../../../core/app_update.dart';
 import '../../../../core/version.dart';
 import '../../../../utils/prefs/app_prefs.dart';
-import '../../../../utils/theme/brand.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 import '../../../../utils/toast.dart';
 import '../../../../widgets/tsumige_logo.dart';
 import 'app_update_dialog.dart';

@@ -9,14 +9,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:tsumige/src/constants/app_theme.dart';
 import 'package:tsumige/src/utils/desktop/desktop_fullscreen.dart';
 import 'package:tsumige/src/utils/desktop/linux_button_layout.dart';
 import 'package:tsumige/src/utils/prefs/prefs_mixin.dart';
-import 'package:tsumige/src/utils/theme/app_theme_builder.dart';
-import 'package:tsumige/src/utils/theme/brand.dart';
-import 'package:tsumige/src/utils/theme/oklch_contrast.dart';
 import 'package:tsumige/src/widgets/desktop/desktop_title_bar.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 
 void main() {
   group('LinuxButtonLayout parsing', () {

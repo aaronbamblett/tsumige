@@ -17,7 +17,7 @@ import '../../../../../core/model.dart';
 import '../../../../../core/paths.dart';
 import '../../../../../utils/platform/platform_runtime.dart';
 import '../../../../../utils/prefs/app_prefs.dart';
-import '../../../../../utils/theme/brand.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 import '../../../../../utils/toast.dart';
 import '../../../../settings/presentation/sections/settings_widgets.dart';
 import '../../../domain/game_editor.dart';

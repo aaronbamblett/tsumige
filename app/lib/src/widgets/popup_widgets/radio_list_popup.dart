@@ -7,7 +7,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../constants/app_sizes.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 import '../../utils/extensions/context.dart';
 import 'pop_button.dart';
 

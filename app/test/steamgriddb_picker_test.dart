@@ -26,7 +26,7 @@ import 'package:tsumige/src/features/library/presentation/widgets/art_picker_dia
 import 'package:tsumige/src/features/library/presentation/widgets/detail_tabs/related_tab.dart';
 import 'package:tsumige/src/utils/prefs/app_prefs.dart';
 import 'package:tsumige/src/utils/prefs/prefs_mixin.dart';
-import 'package:tsumige/src/utils/theme/brand.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 import 'package:tsumige/src/widgets/tsumige_logo.dart';
 
 const _sgdbCover = 'https://example.com/sgdb-cover.jpg';

@@ -13,7 +13,7 @@ import '../../../../core/model.dart' as core_model;
 import '../../../../core/steamgriddb.dart';
 import '../../../../core/store.dart' as core;
 import '../../../../utils/prefs/app_prefs.dart';
-import '../../../../utils/theme/brand.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 import '../../../../utils/toast.dart';
 import '../../../library/data/library_repository.dart';
 import '../../../library/domain/game_editor.dart';

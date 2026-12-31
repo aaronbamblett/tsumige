@@ -7,8 +7,6 @@
 
 import 'package:material_ui/material_ui.dart';
 
-import '../utils/extensions/l10n.dart';
-
 /// Tsumige's default theme. Tsumiru defaults to Indigo Night; Royal gives Tsumige
 /// its own look.
 const kDefaultAppTheme = AppTheme.royal;
@@ -62,21 +60,3 @@ enum AppTheme {
       };
 }
 
-extension AppThemeLabel on AppTheme {
-  String label(BuildContext context) => switch (this) {
-        AppTheme.indigoNight => context.l10n.appThemeIndigoNight,
-        AppTheme.carbon => context.l10n.appThemeCarbon,
-        AppTheme.plum => context.l10n.appThemePlum,
-        AppTheme.custom => context.l10n.appThemeCustom,
-        AppTheme.regression => 'Regression',
-        AppTheme.ember => 'Ember',
-        AppTheme.synthwave => 'Synthwave',
-        AppTheme.terminal => 'Terminal',
-        AppTheme.catppuccin => 'Catppuccin Mocha',
-        AppTheme.nord => 'Nord',
-        AppTheme.gruvbox => 'Gruvbox',
-        AppTheme.dracula => 'Dracula',
-        AppTheme.mono => 'Monochrome',
-        AppTheme.royal => 'Royal',
-      };
-}
