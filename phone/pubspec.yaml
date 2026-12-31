@@ -22,6 +22,7 @@ dependencies:
   permission_handler: ^13.1.1
   package_info_plus: ^10.2.2
   url_launcher: ^6.3.3
+  shared_preferences: ^2.5.3
   tsumige_shared:
     path: ../packages/tsumige_shared
 

@@ -4,6 +4,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -151,51 +152,6 @@ LinkLibrary _shotLibrary({LinkRunning? running}) {
   );
 }
 
-Future<void> _warmArt(WidgetTester tester) async {
-  await tester.runAsync(() async {
-    final cache = PaintingBinding.instance.imageCache;
-    Future<void> put(String name, String version, int width, int height) async {
-      final file = File('$_artDir/$name.jpg');
-      final bytes = await file.readAsBytes();
-      final codec = await ui.instantiateImageCodec(bytes);
-      final frame = await codec.getNextFrame();
-      final provider = ResizeImage(
-        VersionedFileImage(file, version: version),
-        width: width,
-        height: height,
-      );
-      final key = await provider.obtainKey(const ImageConfiguration());
-      cache.putIfAbsent(
-        key,
-        () => OneFrameImageStreamCompleter(
-          Future<ImageInfo>.value(ImageInfo(image: frame.image)),
-        ),
-      );
-    }
-
-    const covers = [
-      'tsukihime',
-      'umineko',
-      'higurashi',
-      'morgana',
-      'mahoyo',
-      'rewrite',
-      'summer',
-      'ever17',
-      's428',
-      'chaoschild',
-      'stella',
-      'sg0',
-    ];
-    for (final id in covers) {
-      await put(id, 'cover-v1', 237, 356);
-    }
-    await put('tsukihime-hero', 'bg-v1', 824, 344);
-    await put('tsukihime-hero', 'bg-v1', 824, 860);
-  });
-  await tester.pumpAndSettle();
-}
-
 Future<GoRouter> _pumpShot(
   WidgetTester tester,
   String tag,
@@ -234,13 +190,79 @@ Future<GoRouter> _pumpShot(
   return router;
 }
 
-Future<void> _capture(WidgetTester tester, String name) async {
+Future<void> _warmArt(WidgetTester tester) async {
+  const config = ImageConfiguration();
+  await tester.runAsync(() async {
+    Future<void> loadProvider(ImageProvider provider) async {
+      final stream = provider.resolve(config);
+      final completer = Completer<void>();
+      late final ImageStreamListener listener;
+      void done() {
+        stream.removeListener(listener);
+        if (!completer.isCompleted) completer.complete();
+      }
+
+      listener = ImageStreamListener(
+        (image, _) => done(),
+        onError: (error, stack) => done(),
+      );
+      stream.addListener(listener);
+      await completer.future;
+    }
+
+    Future<void> load(String name, String version, int width, int height) async {
+      final file = File('$_artDir/$name.jpg');
+      if (!await file.exists()) return;
+      await loadProvider(
+        coverArtImage(
+          file: file,
+          version: version,
+          cacheWidth: width,
+          cacheHeight: height,
+        ),
+      );
+    }
+
+    const covers = [
+      'tsukihime',
+      'umineko',
+      'higurashi',
+      'morgana',
+      'mahoyo',
+      'rewrite',
+      'summer',
+      'ever17',
+      's428',
+      'chaoschild',
+      'stella',
+      'sg0',
+    ];
+    for (final id in covers) {
+      await load(id, 'cover-v1', 237, 356);
+    }
+    await load('tsukihime-hero', 'bg-v1', 824, 344);
+    await load('tsukihime-hero', 'bg-v1', 824, 860);
+    await load('tsukihime-hero', 'bg-v1', 412, 247);
+    await loadProvider(
+      const AssetImage(
+        'packages/tsumige_shared/assets/icon/tsumige_mark.png',
+      ),
+    );
+  });
+  await tester.pumpAndSettle();
+}
+
+Future<void> _capture(
+  WidgetTester tester,
+  String name, {
+  double pixelRatio = 2,
+}) async {
   await tester.pumpAndSettle();
   await tester.runAsync(() async {
     final boundary =
         find.byKey(_shotKey).evaluate().single.renderObject
             as RenderRepaintBoundary;
-    final image = await boundary.toImage(pixelRatio: 2);
+    final image = await boundary.toImage(pixelRatio: pixelRatio);
     final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
     final dir = Directory(_builtDir);
     await dir.create(recursive: true);
@@ -276,6 +298,14 @@ void main() {
       router.go('/game/tsukihime');
       await tester.pumpAndSettle();
       await _capture(tester, 'game');
+
+      tester.view.physicalSize = const Size(915, 412);
+      tester.view.devicePixelRatio = 1.0;
+      await tester.pumpAndSettle();
+      await _capture(tester, 'game-landscape', pixelRatio: 1);
+      tester.view.physicalSize = const Size(824, 1830);
+      tester.view.devicePixelRatio = 2.0;
+      await tester.pumpAndSettle();
 
       router = await _pumpShot(
         tester,

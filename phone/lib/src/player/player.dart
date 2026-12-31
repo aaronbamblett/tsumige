@@ -4,6 +4,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import 'dart:async';
+
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:hooks_riverpod/legacy.dart';
@@ -26,8 +28,6 @@ class PlayResult {
 
 abstract class PlayerClient {
   Future<PlayResult> play(LinkGame game);
-
-  Future<void> quit();
 }
 
 final playerClientProvider = Provider<PlayerClient>(
@@ -36,86 +36,67 @@ final playerClientProvider = Provider<PlayerClient>(
 
 final playBusyProvider = StateProvider<bool>((_) => false);
 
-final onPhoneUnpairedProvider = Provider<void Function()? >((_) => null);
+const offlineTitle = 'Computer is offline';
 
-PlayerClient? _clientOf(WidgetRef ref) {
-  try {
-    return ref.read(playerClientProvider);
-  } catch (_) {
-    return null;
-  }
-}
+const offlineBody =
+    'Open Tsumige on your computer, and check that your phone is on the same network.';
 
-PlayController? _controllerOf(WidgetRef ref) {
-  try {
-    return ref.read(playProvider);
-  } catch (_) {
-    return null;
-  }
-}
-
-LinkLibrary? _libraryOf(WidgetRef ref) {
-  try {
-    return ref.read(libraryProvider).library;
-  } catch (_) {
-    return null;
-  }
-}
-
-String _titleOf(LinkLibrary? library, String gameId) {
-  final game = findGame(library, gameId);
-  return game?.title ?? gameId;
-}
+String offlineMessage() => '$offlineTitle\n$offlineBody';
 
 Future<void> playGame(
   WidgetRef ref,
   BuildContext context,
-  LinkGame game, {
-  bool resume = false,
-}) async {
+  LinkGame game,
+) async {
   if (ref.read(playBusyProvider)) return;
-  final library = _libraryOf(ref);
-  final running = library?.running;
-  if (!resume &&
-      running != null &&
-      running.onPhone &&
-      running.gameId != game.id) {
+  final running = ref.read(libraryProvider).library?.running;
+  if (running != null && running.onPhone && running.gameId != game.id) {
     if (!context.mounted) return;
     await showSwitchDialog(context, ref, game, running.gameId);
     return;
   }
-  final controller = _controllerOf(ref);
-  final client = _clientOf(ref);
-  if (controller == null || client == null) return;
+  final controller = ref.read(playProvider);
+  final client = ref.read(playerClientProvider);
   ref.read(playBusyProvider.notifier).state = true;
   PlayResult? result;
-  var refresh = true;
   try {
-    if (!resume) {
-      try {
-        await controller.choose(game.id);
-      } on LinkAlreadyRunning catch (error) {
-        if (error.onPhone && error.gameId != game.id) {
-          refresh = false;
-          if (context.mounted) {
-            await showSwitchDialog(context, ref, game, error.gameId);
-          }
-        }
-        return;
-      } on LinkNotPlayable catch (error) {
+    try {
+      await controller.choose(game.id);
+    } on LinkAlreadyRunning catch (error) {
+      if (error.onPhone && error.gameId != game.id) {
         if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(error.message)),
-          );
+          await showSwitchDialog(context, ref, game, error.gameId);
         }
-        return;
-      } on LinkNotPaired {
-        refresh = false;
-        ref.read(onPhoneUnpairedProvider)?.call();
-        return;
-      } on LinkError {
-        return;
+      } else if (!error.onPhone && context.mounted) {
+        final title =
+            findGame(ref.read(libraryProvider).library, error.gameId)?.title ??
+            game.title;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('$title is already running on this PC')),
+        );
       }
+      return;
+    } on LinkNotPlayable catch (error) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(error.message)),
+        );
+      }
+      return;
+    } on LinkOffline {
+      if (context.mounted) {
+        unawaited(showConnectionError(context, ref, game, offlineMessage()));
+      }
+      return;
+    } on LinkFailed catch (error) {
+      if (context.mounted) {
+        unawaited(showConnectionError(context, ref, game, '$error'));
+      }
+      return;
+    } on LinkNotPaired {
+      return;
+    } on LinkError {
+      return;
     }
     try {
       result = await client.play(game);
@@ -124,10 +105,10 @@ Future<void> playGame(
     }
   } finally {
     ref.read(playBusyProvider.notifier).state = false;
-    if (refresh) await refreshLibrary(ref);
+    unawaited(refreshLibrary(ref));
   }
   if (result.end == PlayEnd.failed && context.mounted) {
-    await showConnectionError(context, ref, game, result.message, resume);
+    await showConnectionError(context, ref, game, result.message);
   }
 }
 
@@ -137,21 +118,34 @@ Future<void> quitAndStart(
   LinkGame game,
 ) async {
   if (ref.read(playBusyProvider)) return;
-  final client = _clientOf(ref);
-  if (client == null) return;
   ref.read(playBusyProvider.notifier).state = true;
-  try {
-    await client.quit();
-  } catch (error) {
-    ref.read(playBusyProvider.notifier).state = false;
+  final runningId = ref.read(libraryProvider).library?.running?.gameId;
+  var stopped = runningId == null;
+  Object? failure;
+  if (!stopped) {
+    try {
+      await ref.read(playProvider).quit(runningId);
+      stopped = true;
+    } on LinkNotPaired {
+      ref.read(playBusyProvider.notifier).state = false;
+      await refreshLibrary(ref);
+      return;
+    } catch (error) {
+      failure = error;
+    }
     await refreshLibrary(ref);
+    if (!stopped) {
+      final running = ref.read(libraryProvider).library?.running;
+      stopped = running == null || running.gameId != runningId;
+    }
+  }
+  ref.read(playBusyProvider.notifier).state = false;
+  if (!stopped) {
     if (context.mounted) {
-      await showConnectionError(context, ref, game, '$error', false);
+      await showConnectionError(context, ref, game, '$failure');
     }
     return;
   }
-  ref.read(playBusyProvider.notifier).state = false;
-  await refreshLibrary(ref);
   if (!context.mounted) return;
   await playGame(ref, context, game);
 }
@@ -161,29 +155,36 @@ Future<void> quitGame(
   BuildContext context,
 ) async {
   if (ref.read(playBusyProvider)) return;
-  final client = _clientOf(ref);
-  if (client == null) return;
   ref.read(playBusyProvider.notifier).state = true;
-  try {
-    await client.quit();
-  } catch (error) {
+  final runningId = ref.read(libraryProvider).library?.running?.gameId;
+  if (runningId == null) {
     ref.read(playBusyProvider.notifier).state = false;
     await refreshLibrary(ref);
-    if (context.mounted) {
-      final library = _libraryOf(ref);
-      final running = library?.running;
-      final game = running == null
-          ? null
-          : findGame(library, running.gameId);
-      if (game != null) {
-        await showConnectionError(context, ref, game, '$error', true);
-      }
-    }
     return;
-  } finally {
+  }
+  Object? failure;
+  try {
+    await ref.read(playProvider).quit(runningId);
+  } on LinkNotPaired {
     ref.read(playBusyProvider.notifier).state = false;
+    await refreshLibrary(ref);
+    return;
+  } catch (error) {
+    failure = error;
   }
   await refreshLibrary(ref);
+  ref.read(playBusyProvider.notifier).state = false;
+  if (failure != null) {
+    final library = ref.read(libraryProvider).library;
+    final running = library?.running;
+    if (running == null || running.gameId != runningId) return;
+    if (context.mounted) {
+      final game = findGame(library, running.gameId);
+      if (game != null) {
+        await showConnectionError(context, ref, game, '$failure');
+      }
+    }
+  }
 }
 
 Future<void> showSwitchDialog(
@@ -192,22 +193,24 @@ Future<void> showSwitchDialog(
   LinkGame game,
   String runningId,
 ) {
-  final title = _titleOf(_libraryOf(ref), runningId);
+  final title =
+      findGame(ref.read(libraryProvider).library, runningId)?.title ??
+      runningId;
   return showDialog<void>(
     context: context,
-    builder: (context) => _PhoneDialog(
+    builder: (dialogContext) => _PhoneDialog(
       title: 'Quit current game and start',
       body: '$title is still running. All unsaved data will be lost.',
       actions: [
         _PhoneDialogButton(
           label: 'Cancel',
           glass: true,
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: () => Navigator.of(dialogContext).pop(),
         ),
         _PhoneDialogButton(
           label: 'Quit and start',
           onPressed: () {
-            Navigator.of(context).pop();
+            Navigator.of(dialogContext).pop();
             quitAndStart(ref, context, game);
           },
         ),
@@ -221,25 +224,24 @@ Future<void> showConnectionError(
   WidgetRef ref,
   LinkGame game,
   String? message,
-  bool resume,
 ) {
   return showDialog<void>(
     context: context,
-    builder: (context) => _PhoneDialog(
+    builder: (dialogContext) => _PhoneDialog(
       title: 'Connection Error',
       body: message ?? '',
       actions: [
         _PhoneDialogButton(
           label: 'Close',
           glass: true,
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: () => Navigator.of(dialogContext).pop(),
         ),
         _PhoneDialogButton(
           label: 'Retry',
           brand: true,
           onPressed: () {
-            Navigator.of(context).pop();
-            playGame(ref, context, game, resume: resume);
+            Navigator.of(dialogContext).pop();
+            playGame(ref, context, game);
           },
         ),
       ],
@@ -379,8 +381,8 @@ class _PhoneDialogButton extends StatelessWidget {
                 label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: scheme.onError,
+                style: const TextStyle(
+                  color: Color(0xFF0A0A12),
                   fontWeight: FontWeight.w600,
                   fontSize: 14,
                 ),

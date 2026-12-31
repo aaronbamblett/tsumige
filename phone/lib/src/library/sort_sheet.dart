@@ -34,7 +34,7 @@ class _SortSheet extends ConsumerWidget {
               groupValue: field,
               onChanged: (next) {
                 if (next != null) {
-                  ref.read(sortFieldProvider.notifier).state = next;
+                  setSortField(ref, next);
                 }
               },
               child: Column(
@@ -53,7 +53,7 @@ class _SortSheet extends ConsumerWidget {
               groupValue: ascending,
               onChanged: (next) {
                 if (next != null) {
-                  ref.read(sortAscendingProvider.notifier).state = next;
+                  setSortAscending(ref, next);
                 }
               },
               child: const Column(

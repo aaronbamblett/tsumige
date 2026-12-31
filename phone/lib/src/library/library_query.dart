@@ -37,7 +37,7 @@ class LibraryQuery {
     this.search = '',
     this.adult = AdultFilter.all,
     this.installed = InstalledFilter.all,
-    this.sort = LibrarySort.vndbRating,
+    this.sort = LibrarySort.added,
     this.ascending = false,
   });
 
@@ -210,9 +210,11 @@ List<LinkGame> visibleGroupMembers(
   ];
 }
 
-LinkGame? recentGame(LinkLibrary library) {
+LinkGame? recentGame(LinkLibrary library, AdultFilter adult) {
   LinkGame? best;
   for (final game in library.games) {
+    if (adult == AdultFilter.hide && game.adult) continue;
+    if (adult == AdultFilter.only && !game.adult) continue;
     final at = _parseDate(game.lastPlayedAt);
     if (at == null) continue;
     if (best == null ||

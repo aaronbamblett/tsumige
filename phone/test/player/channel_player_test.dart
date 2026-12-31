@@ -325,14 +325,4 @@ void main() {
       const MethodChannel('tsumige/player').setMethodCallHandler(null);
     }
   });
-
-  test('quit() stays an UnimplementedError', () async {
-    final service = await _service();
-    final player = ChannelPlayer(
-      channel: const MethodChannel('tsumige/player'),
-      service: service,
-      playController: _FakePlay(),
-    );
-    expect(() => player.quit(), throwsUnimplementedError);
-  });
 }

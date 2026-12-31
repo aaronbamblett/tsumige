@@ -22,7 +22,12 @@ class GroupPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = watchLibrary(ref);
     final group = findGroup(state.library, groupId);
-    if (group == null || state.library == null) return const LibraryScreen();
+    if (group == null || state.library == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (context.mounted) context.go('/');
+      });
+      return const SizedBox.shrink();
+    }
     final members = visibleGroupMembers(
       group,
       state.library!,

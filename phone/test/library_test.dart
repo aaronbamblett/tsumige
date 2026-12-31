@@ -5,12 +5,20 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 import 'dart:async';
+import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tsumige_phone/main.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:tsumige_phone/src/library/cover_image.dart';
+import 'package:tsumige_phone/src/library/library_preferences.dart';
+import 'package:tsumige_phone/src/library/library_query.dart';
+import 'package:tsumige_phone/src/library/play_blocked.dart';
 import 'package:tsumige_phone/src/link/link_error.dart';
 import 'package:tsumige_phone/src/link/link_models.dart';
 import 'package:tsumige_phone/src/link/link_providers.dart';
@@ -20,12 +28,13 @@ import 'test_support.dart';
 
 void main() {
   setUpAll(loadTestFonts);
+  setUpAll(() => SharedPreferences.setMockInitialValues({}));
 
-  testWidgets('app starts with no providers set', (tester) async {
+  testWidgets('app without providers fails loudly', (tester) async {
     await tester.pumpWidget(const ProviderScope(child: TsumigePhoneApp()));
-    await tester.pumpAndSettle();
-    expect(find.text('Tsumige'), findsOneWidget);
-    expect(tester.takeException(), isNull);
+    await tester.pump();
+    expect(find.text('Tsumige'), findsNothing);
+    expect(tester.takeException(), isNotNull);
   });
 
   testWidgets('library online shows header, hero and grid', (tester) async {
@@ -59,7 +68,7 @@ void main() {
     expect(find.text('Recently played'), findsOneWidget);
     expect(find.text('Tsukihime'), findsNWidgets(2));
     expect(find.text('Umineko'), findsOneWidget);
-    expect(find.text('VNDB rating'), findsOneWidget);
+    expect(find.text('Added'), findsOneWidget);
     expect(find.byIcon(FluentIcons.search_24_regular), findsOneWidget);
     expect(find.byIcon(FluentIcons.filter_24_regular), findsOneWidget);
     expect(find.byIcon(FluentIcons.settings_24_regular), findsOneWidget);
@@ -144,17 +153,38 @@ void main() {
       libraryState: LibraryState(
         library: library(
           games: [
-            game(id: 'a', title: 'Aardvark', rating: 7.0),
-            game(id: 'm', title: 'Mango', rating: 9.0),
-            game(id: 'k', title: 'Kiwi', rating: 8.5),
-            game(id: 'z', title: 'Zebra', rating: 8.0),
+            game(
+              id: 'a',
+              title: 'Aardvark',
+              rating: 7.0,
+              addedAt: '2026-01-01T00:00:00Z',
+            ),
+            game(
+              id: 'm',
+              title: 'Mango',
+              rating: 9.0,
+              addedAt: '2026-01-02T00:00:00Z',
+            ),
+            game(
+              id: 'k',
+              title: 'Kiwi',
+              rating: 8.5,
+              addedAt: '2026-01-03T00:00:00Z',
+            ),
+            game(
+              id: 'z',
+              title: 'Zebra',
+              rating: 8.0,
+              addedAt: '2026-01-04T00:00:00Z',
+            ),
           ],
         ),
         online: true,
       ),
     );
-    expect(gridOrder(tester, titles), ['Mango', 'Kiwi', 'Zebra', 'Aardvark']);
-    await tester.tap(find.text('VNDB rating'));
+    expect(find.text('Added'), findsOneWidget);
+    expect(gridOrder(tester, titles), ['Zebra', 'Kiwi', 'Mango', 'Aardvark']);
+    await tester.tap(find.text('Added'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Title'));
     await tester.pumpAndSettle();
@@ -268,7 +298,7 @@ void main() {
     expect(find.text('Connection Error'), findsNothing);
   });
 
-  testWidgets('game page resume skips choose and quit asks first', (
+  testWidgets('game page resume chooses, plays and quit asks first', (
     tester,
   ) async {
     final fakePlay = FakePlay();
@@ -290,7 +320,7 @@ void main() {
     expect(find.text('Quit game'), findsWidgets);
     await tester.tap(find.text('Resume'));
     await tester.pumpAndSettle();
-    expect(fakePlay.chosen, isEmpty);
+    expect(fakePlay.chosen, ['tsu']);
     expect(fakePlayer.plays, 1);
     await tester.tap(find.text('Quit game'));
     await tester.pumpAndSettle();
@@ -302,7 +332,7 @@ void main() {
     );
     await tester.tap(find.text('Quit game').last);
     await tester.pumpAndSettle();
-    expect(fakePlayer.quits, 1);
+    expect(fakePlay.quitIds, ['tsu']);
     expect(phone.library.refreshes, 2);
   });
 
@@ -342,13 +372,13 @@ void main() {
     );
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
-    expect(fakePlayer.quits, 0);
+    expect(fakePlay.quitIds, isEmpty);
     expect(fakePlayer.plays, 0);
     await tester.tap(find.text('Play'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Quit and start'));
     await tester.pumpAndSettle();
-    expect(fakePlayer.quits, 1);
+    expect(fakePlay.quitIds, ['s428']);
     expect(fakePlay.chosen, ['tsu']);
     expect(fakePlayer.plays, 1);
   });
@@ -499,6 +529,120 @@ void main() {
     expect(phone.library.refreshes, 1);
   });
 
+  testWidgets('quit and start keeps going after a slow PC answers', (
+    tester,
+  ) async {
+    final fakePlay = FakePlay()
+      ..chooseDelay = const Duration(seconds: 1);
+    final fakePlayer = FakePlayerClient();
+    final games = [
+      game(id: 'tsu', title: 'Tsukihime'),
+      game(id: 's428', title: '428: Shibuya Scramble'),
+    ];
+    final phone = await pumpPhone(
+      tester,
+      libraryState: LibraryState(
+        library: library(
+          games: games,
+          running: const LinkRunning(gameId: 's428', onPhone: true),
+        ),
+        online: true,
+      ),
+      player: fakePlayer,
+      play: fakePlay,
+    );
+    phone.library.onRefresh = () {
+      phone.library.update(
+        LibraryState(library: library(games: games), online: true),
+      );
+    };
+    await openGame(tester, phone.router, 'tsu');
+    await tester.tap(find.text('Play'));
+    await tester.pumpAndSettle();
+    expect(find.text('Quit current game and start'), findsOneWidget);
+    await tester.tap(find.text('Quit and start'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(fakePlay.quitIds, ['s428']);
+    expect(fakePlay.chosen, ['tsu']);
+    expect(fakePlayer.plays, 1);
+  });
+
+  testWidgets('connection error shows before a slow refresh finishes', (
+    tester,
+  ) async {
+    final fakePlayer = FakePlayerClient(
+      result: const PlayResult(PlayEnd.failed, 'boom'),
+    );
+    final phone = await pumpPhone(
+      tester,
+      libraryState: LibraryState(
+        library: library(
+          games: [game(id: 'tsu', title: 'Tsukihime')],
+        ),
+        online: true,
+      ),
+      player: fakePlayer,
+    );
+    phone.library.refreshDelay = const Duration(seconds: 5);
+    await openGame(tester, phone.router, 'tsu');
+    await tester.tap(find.text('Play'));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(phone.library.refreshes, 1);
+    expect(find.text('Connection Error'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(find.text('Connection Error'), findsOneWidget);
+  });
+
+  testWidgets('wide art keeps its proportions', (tester) async {
+    final provider = await tester.runAsync(() async {
+      final dir = await Directory.systemTemp.createTemp('wide-art');
+      final file = File('${dir.path}/wide.png');
+      final recorder = ui.PictureRecorder();
+      Canvas(recorder).drawRect(
+        const Rect.fromLTWH(0, 0, 300, 100),
+        Paint()..color = const Color(0xFF336699),
+      );
+      final picture = recorder.endRecording();
+      final snapshot = await picture.toImage(300, 100);
+      final bytes = await snapshot.toByteData(
+        format: ui.ImageByteFormat.png,
+      );
+      await file.writeAsBytes(bytes!.buffer.asUint8List());
+      snapshot.dispose();
+      picture.dispose();
+      return coverArtImage(
+        file: file,
+        version: 'v',
+        cacheWidth: 150,
+        cacheHeight: 150,
+      );
+    });
+    final decoded = await tester.runAsync(() async {
+      const config = ImageConfiguration();
+      final stream = provider!.resolve(config);
+      final completer = Completer<Size>();
+      late final ImageStreamListener listener;
+      listener = ImageStreamListener((info, _) {
+        completer.complete(
+          Size(
+            info.image.width.toDouble(),
+            info.image.height.toDouble(),
+          ),
+        );
+        stream.removeListener(listener);
+      });
+      stream.addListener(listener);
+      return completer.future;
+    });
+    if (decoded == null) {
+      fail('no image decoded');
+    }
+    expect(decoded.width / decoded.height, closeTo(3.0, 0.01));
+  });
+
   testWidgets('no overflow at 360x640 with large text', (tester) async {
     tester.view.physicalSize = const Size(360, 640);
     tester.view.devicePixelRatio = 1.0;
@@ -541,5 +685,398 @@ void main() {
     await openGame(tester, phone.router, 'tsu');
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+  });
+
+  test('play blocked follows the same rules for the card and the page', () {
+    final ok = game(id: 'ok', title: 'Ok');
+    expect(playBlockedReason(ok, null), isNull);
+    expect(
+      playBlockedReason(game(id: 'r', title: 'R', refusal: 'Nope.'), null),
+      'Nope.',
+    );
+    expect(
+      playBlockedReason(game(id: 'm', title: 'M', installed: false), null),
+      'Not installed',
+    );
+    expect(
+      playBlockedReason(
+        game(id: 'tsu', title: 'Tsukihime'),
+        const LinkRunning(gameId: 'tsu', onPhone: false),
+      ),
+      'Tsukihime is already running on this PC',
+    );
+    expect(
+      playBlockedReason(
+        game(id: 'tsu', title: 'Tsukihime'),
+        const LinkRunning(gameId: 'other', onPhone: false),
+      ),
+      isNull,
+    );
+  });
+
+  testWidgets('sort and filters survive a restart', (tester) async {
+    final phone = await pumpPhone(
+      tester,
+      libraryState: LibraryState(
+        library: library(
+          games: [game(id: 'g1', title: 'Clean', rating: 8.0)],
+        ),
+        online: true,
+      ),
+    );
+    await tester.tap(find.text('Added'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Title'));
+    await tester.pumpAndSettle();
+    expect(find.text('Title'), findsNWidgets(2));
+    Navigator.of(tester.element(find.text('Ascending'))).pop();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(FluentIcons.filter_24_regular));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Hide adult'));
+    await tester.pumpAndSettle();
+    Navigator.of(tester.element(find.text('Hide adult'))).pop();
+    await tester.pumpAndSettle();
+    expect(phone.library.refreshes, 0);
+    final storedBefore = await SharedPreferences.getInstance();
+    expect(storedBefore.getInt('librarySort'), LibrarySort.title.index);
+    await tester.pumpWidget(Container());
+    await tester.pumpAndSettle();
+    await pumpPhone(
+      tester,
+      libraryState: phone.library.build(),
+      extraOverrides: await libraryPreferenceOverrides(),
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.text('Title'), findsOneWidget);
+    final stored = await SharedPreferences.getInstance();
+    expect(stored.getInt('librarySort'), LibrarySort.title.index);
+    expect(stored.getInt('libraryAdultFilter'), AdultFilter.hide.index);
+    expect(phone.router.state.uri.toString(), '/');
+  });
+
+  testWidgets('recently played obeys the adult filter', (tester) async {
+    final now = DateTime.now();
+    final yesterday = DateTime(
+      now.year,
+      now.month,
+      now.day,
+    ).subtract(const Duration(hours: 12));
+    final phone = await pumpPhone(
+      tester,
+      libraryState: LibraryState(
+        library: library(
+          games: [
+            game(
+              id: 'spicy',
+              title: 'Spicy',
+              adult: true,
+              lastPlayedAt: yesterday.toIso8601String(),
+            ),
+            game(
+              id: 'old',
+              title: 'Old',
+              adult: true,
+              lastPlayedAt: '2020-01-01',
+            ),
+            game(id: 'clean', title: 'Clean'),
+          ],
+        ),
+        online: true,
+      ),
+      extraOverrides: [adultFilterProvider.overrideWith((_) => AdultFilter.hide)],
+    );
+    expect(find.text('Recently played'), findsNothing);
+    expect(find.text('Spicy'), findsNothing);
+    expect(find.text('Old'), findsNothing);
+    expect(find.text('Clean'), findsOneWidget);
+    expect(phone.router.state.uri.toString(), '/');
+  });
+
+  testWidgets('system back closes the search first', (tester) async {
+    final phone = await pumpPhone(
+      tester,
+      libraryState: LibraryState(
+        library: library(
+          games: [
+            game(id: 'g1', title: 'Tsukihime', rating: 9.0),
+            game(id: 'g2', title: 'Umineko', rating: 8.0),
+          ],
+        ),
+        online: true,
+      ),
+    );
+    await tester.tap(find.byIcon(FluentIcons.search_24_regular));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'tsuki');
+    await tester.pumpAndSettle();
+    expect(find.text('Umineko'), findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsNothing);
+    expect(find.text('Umineko'), findsOneWidget);
+    expect(phone.router.state.uri.toString(), '/');
+  });
+
+  testWidgets('sort label is a 48px target that opens from the keyboard', (
+    tester,
+  ) async {
+    await pumpPhone(
+      tester,
+      libraryState: LibraryState(
+        library: library(
+          games: [game(id: 'g1', title: 'Tsukihime', rating: 9.0)],
+        ),
+        online: true,
+      ),
+    );
+    final touch = find.ancestor(
+      of: find.text('Added'),
+      matching: find.byType(InkWell),
+    );
+    expect(touch, findsOneWidget);
+    expect(tester.getSize(touch).height, 48);
+    Focus.of(tester.element(find.text('Added'))).requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.text('Ascending'), findsOneWidget);
+  });
+
+  testWidgets('game back button is 42px to the eye and 48px to the finger', (
+    tester,
+  ) async {
+    final phone = await pumpPhone(
+      tester,
+      libraryState: LibraryState(
+        library: library(
+          games: [game(id: 'tsu', title: 'Tsukihime')],
+        ),
+        online: true,
+      ),
+    );
+    phone.router.push('/game/tsu');
+    await tester.pumpAndSettle();
+    final touch = find.ancestor(
+      of: find.byIcon(FluentIcons.arrow_left_24_regular),
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is SizedBox && widget.width == 48 && widget.height == 48,
+      ),
+    );
+    expect(touch, findsOneWidget);
+    expect(tester.getSize(touch), const Size(48, 48));
+    await tester.tap(find.byIcon(FluentIcons.arrow_left_24_regular));
+    await tester.pumpAndSettle();
+    expect(phone.router.state.uri.toString(), '/');
+  });
+
+  testWidgets('a missing game or group goes back to the library', (
+    tester,
+  ) async {
+    final phone = await pumpPhone(
+      tester,
+      libraryState: LibraryState(
+        library: library(
+          games: [game(id: 'tsu', title: 'Tsukihime')],
+        ),
+        online: true,
+      ),
+    );
+    phone.router.go('/game/nope');
+    await tester.pumpAndSettle();
+    expect(phone.router.state.uri.toString(), '/');
+    expect(find.text('Library'), findsOneWidget);
+    phone.router.go('/group/nope');
+    await tester.pumpAndSettle();
+    expect(phone.router.state.uri.toString(), '/');
+    expect(find.text('Library'), findsOneWidget);
+  });
+
+  testWidgets('game page hides dividers with no section below', (
+    tester,
+  ) async {
+    final phone = await pumpPhone(
+      tester,
+      libraryState: LibraryState(
+        library: library(
+          games: [
+            game(
+              id: 'bare',
+              title: 'Bare',
+              description: null,
+              tags: const [],
+            ),
+          ],
+        ),
+        online: true,
+      ),
+    );
+    await openGame(tester, phone.router, 'bare');
+    expect(find.text('Description'), findsNothing);
+    expect(find.text('VNDB tags'), findsNothing);
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Container &&
+            widget.margin ==
+                const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+      ),
+      findsNothing,
+    );
+  });
+
+  testWidgets('landscape art takes at most 60 percent of the height', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(915, 412);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    final phone = await pumpPhone(
+      tester,
+      libraryState: LibraryState(
+        library: library(
+          games: [game(id: 'tsu', title: 'Tsukihime')],
+        ),
+        online: true,
+      ),
+    );
+    await openGame(tester, phone.router, 'tsu');
+    expect(
+      tester.getSize(find.byType(Stack).first).height,
+      lessThanOrEqualTo(412 * 0.6 + 0.5),
+    );
+  });
+
+  testWidgets('tags use the mockup chip and red buttons use dark text', (
+    tester,
+  ) async {
+    final fakePlay = FakePlay();
+    final games = [
+      game(id: 'tsu', title: 'Tsukihime'),
+      game(id: 's428', title: '428: Shibuya Scramble'),
+    ];
+    final phone = await pumpPhone(
+      tester,
+      libraryState: LibraryState(
+        library: library(
+          games: games,
+          running: const LinkRunning(gameId: 's428', onPhone: true),
+        ),
+        online: true,
+      ),
+      play: fakePlay,
+    );
+    phone.library.onRefresh = () {
+      phone.library.update(
+        LibraryState(library: library(games: games), online: true),
+      );
+    };
+    await openGame(tester, phone.router, 'tsu');
+    await tester.scrollUntilVisible(find.text('VNDB tags'), 200);
+    await tester.pumpAndSettle();
+    expect(find.text('Mystery'), findsOneWidget);
+    final chip = find
+        .ancestor(
+          of: find.text('Mystery'),
+          matching: find.byType(Container),
+        )
+        .evaluate()
+        .map((element) => element.widget as Container)
+        .firstWhere((widget) => widget.decoration is BoxDecoration);
+    final decoration = chip.decoration as BoxDecoration;
+    expect(decoration.color, const Color(0x1FE8C468));
+    expect(decoration.border, Border.all(color: const Color(0x66E8C468)));
+    expect(decoration.borderRadius, BorderRadius.circular(11));
+    await tester.tap(find.text('Play'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Quit and start'));
+    await tester.pumpAndSettle();
+    expect(fakePlay.quitIds, ['s428']);
+    expect(fakePlay.chosen, ['tsu']);
+  });
+
+  testWidgets('offline choose shows the footer text as connection error', (
+    tester,
+  ) async {
+    final fakePlay = FakePlay()..chooseError = const LinkOffline();
+    final phone = await pumpPhone(
+      tester,
+      libraryState: LibraryState(
+        library: library(
+          games: [game(id: 'tsu', title: 'Tsukihime')],
+        ),
+        online: true,
+      ),
+      play: fakePlay,
+    );
+    await openGame(tester, phone.router, 'tsu');
+    await tester.tap(find.text('Play'));
+    await tester.pumpAndSettle();
+    expect(find.text('Connection Error'), findsOneWidget);
+    expect(find.text(offlineMessage()), findsOneWidget);
+    expect(phone.library.refreshes, 1);
+  });
+
+  testWidgets('already running at the PC shows a snack bar', (tester) async {
+    final fakePlay = FakePlay()
+      ..chooseError = const LinkAlreadyRunning('tsu', false);
+    final phone = await pumpPhone(
+      tester,
+      libraryState: LibraryState(
+        library: library(
+          games: [game(id: 'tsu', title: 'Tsukihime')],
+        ),
+        online: true,
+      ),
+      play: fakePlay,
+    );
+    await openGame(tester, phone.router, 'tsu');
+    await tester.tap(find.text('Play'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Tsukihime is already running on this PC'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('failed quit that cleared the game still starts it', (
+    tester,
+  ) async {
+    final fakePlay = FakePlay()..quitError = const LinkFailed();
+    final fakePlayer = FakePlayerClient();
+    final games = [
+      game(id: 'tsu', title: 'Tsukihime'),
+      game(id: 's428', title: '428: Shibuya Scramble'),
+    ];
+    final phone = await pumpPhone(
+      tester,
+      libraryState: LibraryState(
+        library: library(
+          games: games,
+          running: const LinkRunning(gameId: 's428', onPhone: true),
+        ),
+        online: true,
+      ),
+      player: fakePlayer,
+      play: fakePlay,
+    );
+    phone.library.onRefresh = () {
+      phone.library.update(
+        LibraryState(library: library(games: games), online: true),
+      );
+    };
+    await openGame(tester, phone.router, 'tsu');
+    await tester.tap(find.text('Play'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Quit and start'));
+    await tester.pumpAndSettle();
+    expect(fakePlay.quitIds, ['s428']);
+    expect(fakePlay.chosen, ['tsu']);
+    expect(fakePlayer.plays, 1);
+    expect(find.text('Connection Error'), findsNothing);
   });
 }

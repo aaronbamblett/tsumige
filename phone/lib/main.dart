@@ -10,6 +10,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tsumige_shared/tsumige_shared.dart';
 
+import 'src/library/library_preferences.dart';
 import 'src/library/router.dart';
 import 'src/link/link_providers.dart';
 import 'src/player/channel_player.dart';
@@ -33,7 +34,10 @@ Future<void> main() async {
     },
   );
   final container = ProviderContainer(
-    overrides: [linkEnvironmentProvider.overrideWithValue(environment)],
+    overrides: [
+      ...await libraryPreferenceOverrides(),
+      linkEnvironmentProvider.overrideWithValue(environment),
+    ],
   );
   final player = ChannelPlayer(
     channel: _playerChannel,

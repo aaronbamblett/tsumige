@@ -14,7 +14,7 @@ import '../link/link_models.dart';
 import '../player/player.dart';
 import 'cover_image.dart';
 import 'library_preferences.dart';
-import 'library_screen.dart';
+import 'play_blocked.dart';
 
 class GamePage extends ConsumerWidget {
   const GamePage({super.key, required this.gameId});
@@ -25,8 +25,16 @@ class GamePage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = watchLibrary(ref);
     final game = findGame(state.library, gameId);
-    if (game == null) return const LibraryScreen();
+    if (game == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (context.mounted) context.go('/');
+      });
+      return const SizedBox.shrink();
+    }
     final scheme = Theme.of(context).colorScheme;
+    final hasDescription =
+        game.description != null && game.description!.isNotEmpty;
+    final hasTags = game.tags.isNotEmpty;
     return Scaffold(
       backgroundColor: scheme.surface,
       body: Column(
@@ -37,10 +45,13 @@ class GamePage extends ConsumerWidget {
               slivers: [
                 SliverToBoxAdapter(child: _Hero(game: game)),
                 SliverToBoxAdapter(child: _Facts(game: game)),
-                const SliverToBoxAdapter(child: _Divider()),
-                SliverToBoxAdapter(child: _Description(game: game)),
-                const SliverToBoxAdapter(child: _Divider()),
-                SliverToBoxAdapter(child: _Tags(game: game)),
+                if (hasDescription || hasTags)
+                  const SliverToBoxAdapter(child: _Divider()),
+                if (hasDescription)
+                  SliverToBoxAdapter(child: _Description(game: game)),
+                if (hasDescription && hasTags)
+                  const SliverToBoxAdapter(child: _Divider()),
+                if (hasTags) SliverToBoxAdapter(child: _Tags(game: game)),
                 const SliverToBoxAdapter(child: SizedBox(height: 24)),
               ],
             ),
@@ -68,8 +79,10 @@ class _Hero extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final dpr = MediaQuery.devicePixelRatioOf(context);
+    final capped = MediaQuery.sizeOf(context).height * 0.6;
+    final height = capped < 430 ? capped : 430.0;
     return SizedBox(
-      height: 430,
+      height: height,
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -77,7 +90,7 @@ class _Hero extends StatelessWidget {
             game: game,
             background: true,
             cacheWidth: (412 * dpr).round(),
-            cacheHeight: (430 * dpr).round(),
+            cacheHeight: (height * dpr).round(),
           ),
           Container(
             decoration: BoxDecoration(
@@ -232,24 +245,35 @@ class _CircleButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Container(
-      width: 42,
-      height: 42,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: scheme.surface.withValues(alpha: 0.78),
-        border: Border.all(color: scheme.outlineVariant),
-        boxShadow: const [
-          BoxShadow(blurRadius: 8, color: Color(0x73000000)),
-        ],
-      ),
-      child: Material(
-        color: Colors.transparent,
-        shape: const CircleBorder(),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onPressed,
-          child: Icon(icon, size: 22, color: Colors.white, semanticLabel: tooltip),
+    return SizedBox(
+      width: 48,
+      height: 48,
+      child: Center(
+        child: Container(
+          width: 42,
+          height: 42,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: scheme.surface.withValues(alpha: 0.78),
+            border: Border.all(color: scheme.outlineVariant),
+            boxShadow: const [
+              BoxShadow(blurRadius: 8, color: Color(0x73000000)),
+            ],
+          ),
+          child: Material(
+            color: Colors.transparent,
+            shape: const CircleBorder(),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onPressed,
+              child: Icon(
+                icon,
+                size: 22,
+                color: Colors.white,
+                semanticLabel: tooltip,
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -423,7 +447,7 @@ class _Tags extends StatelessWidget {
           Wrap(
             spacing: 6,
             runSpacing: 6,
-            children: [for (final tag in game.tags) BrandChip(label: tag)],
+            children: [for (final tag in game.tags) _TagChip(label: tag)],
           ),
         ],
       ),
@@ -480,7 +504,7 @@ class _Footer extends ConsumerWidget {
               Expanded(
                 flex: 10,
                 child: PlayButton(
-                  onPressed: () => playGame(ref, context, game, resume: true),
+                  onPressed: () => playGame(ref, context, game),
                   label: 'Resume',
                 ),
               ),
@@ -504,9 +528,7 @@ class _Footer extends ConsumerWidget {
         ],
       );
     }
-    final blocked = run != null && !run.onPhone && run.gameId == game.id
-        ? '${game.title} is already running on this PC'
-        : game.refusal ?? (game.installed ? null : 'Not installed');
+    final blocked = playBlockedReason(game, run);
     return _FooterShell(
       children: [
         if (blocked != null) ...[
@@ -547,6 +569,29 @@ class _FooterShell extends StatelessWidget {
   }
 }
 
+class _TagChip extends StatelessWidget {
+  const _TagChip({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: const Color(0x1FE8C468),
+        borderRadius: BorderRadius.circular(11),
+        border: Border.all(color: const Color(0x66E8C468)),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(fontSize: 12.5, color: scheme.onSurface),
+      ),
+    );
+  }
+}
+
 class _OfflineNote extends StatelessWidget {
   const _OfflineNote();
 
@@ -559,7 +604,7 @@ class _OfflineNote extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            'Computer is offline',
+            offlineTitle,
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 14.5,
@@ -569,7 +614,7 @@ class _OfflineNote extends StatelessWidget {
           ),
           const SizedBox(height: 3),
           Text(
-            'Open Tsumige on your computer, and check that your phone is on the same network.',
+            offlineBody,
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 13,

@@ -149,7 +149,4 @@ class ChannelPlayer implements PlayerClient {
       _currentGameId = null;
     }
   }
-
-  @override
-  Future<void> quit() => throw UnimplementedError('quit');
 }

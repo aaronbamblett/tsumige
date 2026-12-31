@@ -15,6 +15,7 @@ import '../link/link_models.dart';
 import '../link/link_providers.dart';
 import '../player/player.dart';
 import 'cover_image.dart';
+import 'play_blocked.dart';
 import 'cover_tile.dart';
 import 'filter_sheet.dart';
 import 'library_preferences.dart';
@@ -41,27 +42,36 @@ class LibraryScreen extends HookConsumerWidget {
     final scheme = Theme.of(context).colorScheme;
     final state = watchLibrary(ref);
     final online = state.online;
-    return Scaffold(
-      backgroundColor: scheme.surface,
-      body: SafeArea(
-        child: Column(
-          children: [
-            _Header(
-              state: state,
-              searching: searching.value,
-              onSearch: () => searching.value = true,
-              onCloseSearch: () {
-                ref.read(librarySearchProvider.notifier).state = '';
-                searching.value = false;
-              },
-            ),
-            Expanded(
-              child: RefreshIndicator(
-                onRefresh: () => refreshLibrary(ref),
-                child: _LibraryBody(online: online, library: state.library),
+    return PopScope(
+      canPop: !searching.value,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          ref.read(librarySearchProvider.notifier).state = '';
+          searching.value = false;
+        }
+      },
+      child: Scaffold(
+        backgroundColor: scheme.surface,
+        body: SafeArea(
+          child: Column(
+            children: [
+              _Header(
+                state: state,
+                searching: searching.value,
+                onSearch: () => searching.value = true,
+                onCloseSearch: () {
+                  ref.read(librarySearchProvider.notifier).state = '';
+                  searching.value = false;
+                },
               ),
-            ),
-          ],
+              Expanded(
+                child: RefreshIndicator(
+                  onRefresh: () => refreshLibrary(ref),
+                  child: _LibraryBody(online: online, library: state.library),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -250,7 +260,8 @@ class _LibraryBody extends ConsumerWidget {
     final games = library == null
         ? const <LibraryTile>[]
         : applyGroupedQuery(library!, query);
-    final recent = library == null ? null : recentGame(library!);
+    final adult = ref.watch(adultFilterProvider);
+    final recent = library == null ? null : recentGame(library!, adult);
     return LayoutBuilder(
       builder: (context, constraints) {
         final columns = columnsFor(constraints.maxWidth);
@@ -269,7 +280,11 @@ class _LibraryBody extends ConsumerWidget {
                     if (recent != null) ...[
                       const _SectionLabel('Recently played'),
                       const SizedBox(height: 10),
-                      _HeroCard(game: recent, online: online == true),
+                      _HeroCard(
+                        game: recent,
+                        online: online == true,
+                        running: library?.running,
+                      ),
                     ],
                     const _LibraryRow(),
                     const SizedBox(height: 10),
@@ -347,31 +362,42 @@ class _LibraryRow extends ConsumerWidget {
             'Library',
             style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
           ),
-          GestureDetector(
-            onTap: () => showSortSheet(context, ref),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    FluentIcons.arrow_sort_20_regular,
-                    size: 18,
-                    color: brandBrightAccent(Theme.of(context).colorScheme),
-                    semanticLabel: 'Sort',
+          Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => showSortSheet(context, ref),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        FluentIcons.arrow_sort_20_regular,
+                        size: 18,
+                        color: brandBrightAccent(
+                          Theme.of(context).colorScheme,
+                        ),
+                        semanticLabel: 'Sort',
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        sortLabels[field]!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                          color: brandBrightAccent(
+                            Theme.of(context).colorScheme,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 6),
-                  Text(
-                    sortLabels[field]!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                      color: brandBrightAccent(Theme.of(context).colorScheme),
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
           ),
@@ -382,10 +408,15 @@ class _LibraryRow extends ConsumerWidget {
 }
 
 class _HeroCard extends ConsumerWidget {
-  const _HeroCard({required this.game, required this.online});
+  const _HeroCard({
+    required this.game,
+    required this.online,
+    required this.running,
+  });
 
   final LinkGame game;
   final bool online;
+  final LinkRunning? running;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -465,7 +496,8 @@ class _HeroCard extends ConsumerWidget {
               right: 14,
               bottom: 14,
               child: RoundPlayButton(
-                onPressed: online
+                onPressed:
+                    online && playBlockedReason(game, running) == null
                     ? () => playGame(ref, context, game)
                     : null,
               ),
