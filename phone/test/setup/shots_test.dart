@@ -20,6 +20,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:tsumige_phone/src/link/link_error.dart';
 import 'package:tsumige_phone/src/link/link_providers.dart';
 import 'package:tsumige_phone/src/link/paired_pc.dart';
+import 'package:tsumige_phone/src/setup/scan_permission.dart';
 import 'package:tsumige_phone/src/setup/scan_screen.dart';
 import 'package:tsumige_phone/src/setup/settings_screen.dart';
 import 'package:tsumige_phone/src/setup/setup_routes.dart';
@@ -82,6 +83,12 @@ List<Override> _unpaired(FakePairing pairing) => [
   pairedPcProvider.overrideWith(() => pairing),
   libraryProvider.overrideWith(() => FakeLibrary(const LibraryState())),
 ];
+
+Future<bool> _shotGranted() async => true;
+
+Future<bool> _shotDenied() async => false;
+
+Future<void> _shotNoop() async {}
 
 Future<PackageInfo> _testPackageInfo() async => PackageInfo(
   appName: 'Tsumige',
@@ -155,6 +162,13 @@ void main() {
         tester,
         overrides: [
           ..._unpaired(FakePairing()),
+          scanCameraPermissionProvider.overrideWithValue(
+            const ScanCameraPermission(
+              requestCamera: _shotGranted,
+              cameraStatus: _shotGranted,
+              openSettings: _shotNoop,
+            ),
+          ),
           scanQrViewBuilderProvider.overrideWithValue(
             fakeQrView(
               scanText: testQrText(),
@@ -164,6 +178,7 @@ void main() {
         ],
         initialLocation: SetupPaths.scan,
       );
+      await tester.pumpAndSettle();
       expect(find.text('Scan the QR code'), findsOneWidget);
       await _capture(tester, 'scan');
     },
@@ -178,9 +193,14 @@ void main() {
         tester,
         overrides: [
           ..._unpaired(FakePairing()),
-          scanQrViewBuilderProvider.overrideWithValue(
-            fakeQrView(granted: false),
+          scanCameraPermissionProvider.overrideWithValue(
+            const ScanCameraPermission(
+              requestCamera: _shotDenied,
+              cameraStatus: _shotDenied,
+              openSettings: _shotNoop,
+            ),
           ),
+          scanQrViewBuilderProvider.overrideWithValue(fakeQrView()),
         ],
         initialLocation: SetupPaths.scan,
       );
