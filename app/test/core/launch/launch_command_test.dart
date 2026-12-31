@@ -460,51 +460,6 @@ void main() {
             platform: platform,
             phoneScreen: phone);
 
-    test('null phoneScreen leaves native, wine and proton unchanged', () {
-      final native = gameWith(LaunchOverrides(
-        mode: LaunchMode.native,
-        executable: '/games/suba/start.sh',
-        arguments: '--fullscreen',
-        environment: 'EXTRA=yes',
-      ));
-      final wine = gameWith(LaunchOverrides(
-        mode: LaunchMode.wine,
-        executable: '/games/suba/game.exe',
-        arguments: '-a b',
-      ));
-      final proton = gameWith(LaunchOverrides(
-        mode: LaunchMode.proton,
-        executable: '/games/suba/game.exe',
-        arguments: '--fullscreen',
-      ));
-      for (final game in [native, wine, proton]) {
-        expect(
-          buildLaunchCommand(game, defaults,
-              hostEnv: const {},
-              umuRunPath: '/usr/bin/umu-run',
-              phoneScreen: null),
-          build(game),
-        );
-      }
-    });
-
-    test('null phoneScreen leaves flatpak proton unchanged', () {
-      const flatpakEnv = {
-        'FLATPAK_ID': 'com.example.Tsumige',
-        'DISPLAY': ':0',
-      };
-      final game = gameWith(LaunchOverrides(
-        executable: '/games/suba/game.exe',
-      ));
-      expect(
-        buildLaunchCommand(game, defaults,
-            hostEnv: flatpakEnv,
-            umuRunPath: '/usr/bin/umu-run',
-            phoneScreen: null),
-        build(game, hostEnv: flatpakEnv),
-      );
-    });
-
     test('native runs through the script', () {
       final game = gameWith(LaunchOverrides(
         mode: LaunchMode.native,

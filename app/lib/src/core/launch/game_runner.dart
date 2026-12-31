@@ -101,9 +101,7 @@ class IoProcessStarter implements ProcessStarter {
       },
       cancelOnError: false,
     );
-    // Track pipe close from the start so a fast close before `exitCode` isn't
-    // missed; still cap the post-exit drain for Wine/Proton children that hold
-    // inherited pipes open.
+    // Track pipe close from the start, but cap the post-exit drain for Wine/Proton children that hold inherited pipes open.
     final logClosed = () async {
       try {
         await process.exitCode;

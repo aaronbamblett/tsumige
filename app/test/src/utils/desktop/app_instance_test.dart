@@ -43,7 +43,7 @@ void main() {
     });
 
     final instance = AppInstance(
-      onPlay: (_) async => 0,
+      onPlayWithLog: (_, _) async => 0,
       onShowWindow: () async {},
     );
     addTearDown(instance.dispose);
@@ -58,7 +58,7 @@ void main() {
       () async {
     messenger.setMockMethodCallHandler(channel, (_) async => null);
     final instance1 = AppInstance(
-      onPlay: (_) async => 0,
+      onPlayWithLog: (_, _) async => 0,
       onShowWindow: () async {},
     );
     addTearDown(instance1.dispose);
@@ -66,7 +66,7 @@ void main() {
 
     messenger.setMockMethodCallHandler(channel, null);
     final instance2 = AppInstance(
-      onPlay: (_) async => 0,
+      onPlayWithLog: (_, _) async => 0,
       onShowWindow: () async {},
     );
     addTearDown(instance2.dispose);
@@ -83,7 +83,7 @@ void main() {
       'game-b': Completer<int>(),
     };
     final instance = AppInstance(
-      onPlay: (gameId) => completers[gameId]!.future,
+      onPlayWithLog: (gameId, _) => completers[gameId]!.future,
       onShowWindow: () async {},
     );
     addTearDown(instance.dispose);
@@ -115,7 +115,7 @@ void main() {
       (_) async => <String, Object?>{'showWindow': false},
     );
     final instance = AppInstance(
-      onPlay: (_) async => throw StateError('boom'),
+      onPlayWithLog: (_, _) async => throw StateError('boom'),
       onShowWindow: () async {},
     );
     addTearDown(instance.dispose);
@@ -136,7 +136,7 @@ void main() {
     );
     var called = false;
     final instance = AppInstance(
-      onPlay: (_) async {
+      onPlayWithLog: (_, _) async {
         called = true;
         return 0;
       },
@@ -157,7 +157,7 @@ void main() {
     );
     var shown = 0;
     final instance = AppInstance(
-      onPlay: (_) async => 0,
+      onPlayWithLog: (_, _) async => 0,
       onShowWindow: () async {
         shown++;
       },
@@ -223,7 +223,7 @@ void main() {
     final sizes = <(int, int)>[];
     final counts = <int>[];
     final instance = AppInstance(
-      onPlay: (_) async => 0,
+      onPlayWithLog: (_, _) async => 0,
       onPhonePlay: (width, height, log) {
         sizes.add((width, height));
         log('tsumige: launching at ${width}x$height');
@@ -265,7 +265,7 @@ void main() {
       var called = false;
       final counts = <int>[];
       final withHandler = AppInstance(
-        onPlay: (_) async => 0,
+        onPlayWithLog: (_, _) async => 0,
         onPhonePlay: (_, _, _) async {
           called = true;
           return 0;
@@ -286,7 +286,7 @@ void main() {
       expect(counts, isEmpty);
 
       final withoutHandler = AppInstance(
-        onPlay: (_) async => 0,
+        onPlayWithLog: (_, _) async => 0,
         onShowWindow: () async {},
       );
       addTearDown(withoutHandler.dispose);
@@ -308,7 +308,7 @@ void main() {
         (_) async => <String, Object?>{'showWindow': false},
       );
       final instance = AppInstance(
-        onPlay: (_) async => 0,
+        onPlayWithLog: (_, _) async => 0,
         onPhonePlay: (_, _, _) async => throw StateError('boom'),
         onShowWindow: () async {},
       );

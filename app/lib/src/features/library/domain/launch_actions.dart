@@ -88,9 +88,7 @@ class _RepositorySessionStore implements SessionStore {
 
 Duration? _noStartupRetry(int _, Object _) => null;
 
-/// Turns leftover running markers into sessions once per process. A play
-/// session that is still running has a marker, so this must not run again
-/// mid-game. Invalidates the library when it recorded anything.
+/// Turns leftover running markers into sessions once per process and invalidates the library; never re-run it mid-game.
 @Riverpod(keepAlive: true, retry: _noStartupRetry)
 Future<int> startupRecovery(Ref ref) async {
   final dir = ref.watch(dataDirProvider);
@@ -179,9 +177,7 @@ class LaunchActions {
   bool _isBusy(String gameId) =>
       _pickerGameIds.contains(gameId) || _runs.containsKey(gameId);
 
-  /// Launches without any UI. Returns 0 when the game ran and ended, 1 when
-  /// the launch failed or was refused as busy, and 3 when the game or the
-  /// library is unavailable. Never throws.
+  /// Launches without any UI. Returns 0 when the game ran and ended, 1 when the launch failed or was refused as busy, and 3 when the game or the library is unavailable. Never throws.
   Future<int> playById(
     String gameId, {
     void Function(String message)? log,
@@ -420,8 +416,7 @@ class LaunchActions {
   }
 }
 
-/// Keep-alive: a launch runs for the whole play session, and `_execute`
-/// reports its end through this ref. An auto-dispose ref could be dead by then.
+/// Keep-alive: a launch runs for the whole play session, and `_execute` reports its end through this ref. An auto-dispose ref could be dead by then.
 @Riverpod(keepAlive: true)
 LaunchActions launchActions(Ref ref) => LaunchActions(ref);
 

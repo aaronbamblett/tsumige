@@ -10,7 +10,6 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
-typedef PlayGameHandler = Future<int> Function(String gameId);
 typedef PlayGameWithLogHandler = Future<int> Function(
   String gameId,
   void Function(String message) log,
@@ -40,18 +39,14 @@ final pendingPlayCountProvider =
 
 class AppInstance {
   AppInstance({
-    PlayGameHandler? onPlay,
-    PlayGameWithLogHandler? onPlayWithLog,
+    required this._onPlayWithLog,
     this._onPhonePlay,
     required this._onShowWindow,
     this._channel = appInstanceChannel,
     this.onPendingChanged,
-  })  : assert(onPlay != null || onPlayWithLog != null),
-        _onPlay = onPlay,
-        _onPlayWithLog = onPlayWithLog;
+  });
 
-  final PlayGameHandler? _onPlay;
-  final PlayGameWithLogHandler? _onPlayWithLog;
+  final PlayGameWithLogHandler _onPlayWithLog;
   final PhonePlayHandler? _onPhonePlay;
   final ShowWindowHandler _onShowWindow;
   final MethodChannel _channel;
@@ -98,12 +93,7 @@ class AppInstance {
     final gameId = rawId is String ? rawId : '';
     if (gameId.isEmpty) return 1;
 
-    return _runPending(map, (log) {
-      if (_onPlayWithLog != null) {
-        return _onPlayWithLog(gameId, log);
-      }
-      return _onPlay!(gameId);
-    });
+    return _runPending(map, (log) => _onPlayWithLog(gameId, log));
   }
 
   Future<int> _handlePhonePlay(Object? arguments) async {

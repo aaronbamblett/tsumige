@@ -238,8 +238,7 @@ static gboolean spawn_background_owner(const gchar* argv0, GError** error) {
       G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL);
 
   if (g_file_test("/.flatpak-info", G_FILE_TEST_EXISTS)) {
-    // A child inside the caller's sandbox dies with it; start a separate
-    // Flatpak instance on the host and forward display variables it needs.
+    // A sandboxed child dies with its caller, so start a separate host Flatpak instance with the display variables it needs.
     flags = static_cast<GSpawnFlags>(flags | G_SPAWN_SEARCH_PATH);
     g_ptr_array_add(argv, g_strdup("flatpak-spawn"));
     g_ptr_array_add(argv, g_strdup("--host"));
@@ -754,8 +753,7 @@ static void ensure_window_and_engine(MyApplication* self,
   fl_method_channel_set_method_call_handler(
       self->app_instance_channel, app_instance_method_call, self, nullptr);
 
-  // Connected after fl_register_plugins so window_manager handles prevent-close
-  // first; if it allows close through, we still refuse to destroy with plays pending.
+  // Connected after fl_register_plugins so window_manager sees prevent-close first; plays pending still refuse the destroy.
   g_signal_connect_object(window, "delete-event",
                           G_CALLBACK(on_window_delete_event), self,
                           (GConnectFlags)0);

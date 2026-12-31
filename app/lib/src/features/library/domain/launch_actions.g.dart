@@ -155,23 +155,17 @@ final class SessionStoreProvider
 
 String _$sessionStoreHash() => r'cf11a73a6e8bdb26abefb50822e3e75285813c1a';
 
-/// Turns leftover running markers into sessions once per process. A play
-/// session that is still running has a marker, so this must not run again
-/// mid-game. Invalidates the library when it recorded anything.
+/// Turns leftover running markers into sessions once per process and invalidates the library; never re-run it mid-game.
 
 @ProviderFor(startupRecovery)
 final startupRecoveryProvider = StartupRecoveryProvider._();
 
-/// Turns leftover running markers into sessions once per process. A play
-/// session that is still running has a marker, so this must not run again
-/// mid-game. Invalidates the library when it recorded anything.
+/// Turns leftover running markers into sessions once per process and invalidates the library; never re-run it mid-game.
 
 final class StartupRecoveryProvider
     extends $FunctionalProvider<AsyncValue<int>, int, FutureOr<int>>
     with $FutureModifier<int>, $FutureProvider<int> {
-  /// Turns leftover running markers into sessions once per process. A play
-  /// session that is still running has a marker, so this must not run again
-  /// mid-game. Invalidates the library when it recorded anything.
+  /// Turns leftover running markers into sessions once per process and invalidates the library; never re-run it mid-game.
   StartupRecoveryProvider._()
     : super(
         from: null,

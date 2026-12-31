@@ -683,8 +683,7 @@ void main() {
     now = now.add(const Duration(seconds: 45));
     exit.complete(0);
     await sessionSaved.future;
-    // Allow clearMarker() right after recordSession() to finish while
-    // logClosed (drainGate) is still blocked.
+    // Let clearMarker() finish after recordSession() while logClosed (drainGate) is still blocked.
     for (var i = 0; i < 100 && markerFile().existsSync(); i++) {
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }

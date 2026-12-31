@@ -213,8 +213,7 @@ void main() {
                 'height': 600.0,
               };
             case 'hide':
-              // Simulate the first play finishing during hide, then a second
-              // play arriving while isVisible() is awaiting.
+              // Simulate the first play finishing during hide, then a second play arriving while isVisible() is awaiting.
               pending = false;
               visible = false;
               return true;
