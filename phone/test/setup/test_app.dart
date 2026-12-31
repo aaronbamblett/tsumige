@@ -4,6 +4,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -28,36 +29,59 @@ String testQrText({String address = '192.168.1.2'}) {
 }
 
 /// Camera picture with no camera: answers permission, replays one scan on tap.
+///
+/// The screen drives [camera] the same way for the real view and this
+/// stand-in, so [onPause] and [onResume] prove what the real screen does.
+/// [resumeGate] holds the resume call open; [throwOnResume] fails it.
 QrViewBuilder fakeQrView({
   bool granted = true,
   String? scanText,
   Color color = const Color(0xFF000000),
   VoidCallback? onInit,
-}) => (onScan, onPermission) => _FakeQrView(
+  VoidCallback? onPause,
+  VoidCallback? onResume,
+  Completer<void>? resumeGate,
+  bool throwOnResume = false,
+}) => (onScan, onPermission, [camera]) => _FakeQrView(
   onScan: onScan,
   onPermission: onPermission,
+  camera: camera,
   granted: granted,
   scanText: scanText,
   color: color,
   onInit: onInit,
+  onPause: onPause,
+  onResume: onResume,
+  resumeGate: resumeGate,
+  throwOnResume: throwOnResume,
 );
 
 class _FakeQrView extends StatefulWidget {
   const _FakeQrView({
     required this.onScan,
     required this.onPermission,
+    required this.camera,
     required this.granted,
     required this.scanText,
     required this.color,
     required this.onInit,
+    required this.onPause,
+    required this.onResume,
+    required this.resumeGate,
+    required this.throwOnResume,
   });
 
   final ValueChanged<String> onScan;
   final ValueChanged<bool> onPermission;
+  final ScanCamera? camera;
   final bool granted;
   final String? scanText;
   final Color color;
   final VoidCallback? onInit;
+  final VoidCallback? onPause;
+  final VoidCallback? onResume;
+  final Completer<void>? resumeGate;
+  final bool throwOnResume;
 
   @override
   State<_FakeQrView> createState() => _FakeQrViewState();
@@ -68,9 +92,29 @@ class _FakeQrViewState extends State<_FakeQrView> {
   void initState() {
     super.initState();
     widget.onInit?.call();
+    widget.camera?.pauseView = () async {
+      widget.onPause?.call();
+    };
+    widget.camera?.resumeView = () async {
+      widget.onResume?.call();
+      final gate = widget.resumeGate;
+      if (gate != null) {
+        await gate.future;
+      }
+      if (widget.throwOnResume) {
+        throw StateError('fake resume failed');
+      }
+    };
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => widget.onPermission(widget.granted),
     );
+  }
+
+  @override
+  void dispose() {
+    widget.camera?.pauseView = null;
+    widget.camera?.resumeView = null;
+    super.dispose();
   }
 
   @override

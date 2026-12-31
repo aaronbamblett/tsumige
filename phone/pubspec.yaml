@@ -19,7 +19,7 @@ dependencies:
   path: ^1.9.0
   path_provider: ^2.1.0
   qr_code_scanner_plus: ^2.5.0
-  app_settings: ^9.1.0
+  permission_handler: ^13.1.1
   package_info_plus: ^10.2.2
   url_launcher: ^6.3.3
   tsumige_shared:

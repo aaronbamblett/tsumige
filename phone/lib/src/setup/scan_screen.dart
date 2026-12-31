@@ -6,7 +6,6 @@
 
 import 'dart:async';
 
-import 'package:app_settings/app_settings.dart';
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
@@ -17,22 +16,31 @@ import 'package:tsumige_shared/tsumige_shared.dart';
 import '../link/link_error.dart';
 import '../link/link_providers.dart';
 import '../link/pairing_text.dart';
+import 'scan_permission.dart';
 import 'setup_routes.dart';
 
 /// Camera picture for tests; null means the screen shows the real scanner.
 typedef QrViewBuilder =
-    Widget Function(ValueChanged<String> onScan, ValueChanged<bool> onPermission);
+    Widget Function(
+      ValueChanged<String> onScan,
+      ValueChanged<bool> onPermission, [
+      ScanCamera? camera,
+    ]);
 
-Future<void> openAppSettingsPage() =>
-    AppSettings.openAppSettings(asAnotherTask: true);
+/// Pause/resume handle the scanner view fills in. The screen calls it when
+/// leaving for pairing or manual entry; the test stand-in records instead.
+class ScanCamera {
+  Future<void> Function()? pauseView;
+  Future<void> Function()? resumeView;
+
+  Future<void> pause() => pauseView?.call() ?? Future.value();
+
+  Future<void> resume() => resumeView?.call() ?? Future.value();
+}
 
 final scanQrViewBuilderProvider = Provider<QrViewBuilder?>((_) => null);
 
-final scanOpenSettingsProvider = Provider<Future<void> Function()>(
-  (_) => openAppSettingsPage,
-);
-
-/// Foreign codes are ignored silently; ours stop the camera and move to pairing.
+/// Foreign codes are ignored silently; ours pause the camera and move to pairing.
 class ScanScreen extends ConsumerStatefulWidget {
   const ScanScreen({super.key});
 
@@ -42,16 +50,16 @@ class ScanScreen extends ConsumerStatefulWidget {
 
 class _ScanScreenState extends ConsumerState<ScanScreen>
     with WidgetsBindingObserver {
-  final _viewKey = GlobalKey<_RealQrViewState>();
-  bool _denied = false;
+  final _camera = ScanCamera();
+  bool? _granted;
   bool _leaving = false;
   bool _settingsOpened = false;
-  int _generation = 0;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _askOnce());
   }
 
   @override
@@ -60,16 +68,51 @@ class _ScanScreenState extends ConsumerState<ScanScreen>
     super.dispose();
   }
 
+  Future<void> _askOnce() async {
+    final granted = await ref.read(scanCameraPermissionProvider).requestCamera();
+    if (!mounted) {
+      return;
+    }
+    setState(() => _granted = granted);
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _denied && _settingsOpened) {
+    if (state == AppLifecycleState.resumed && _settingsOpened) {
       _settingsOpened = false;
-      setState(() => _denied = false);
+      unawaited(_recheckAfterSettings());
+    }
+  }
+
+  Future<void> _recheckAfterSettings() async {
+    final granted = await ref.read(scanCameraPermissionProvider).cameraStatus();
+    if (!mounted) {
+      return;
+    }
+    setState(() => _granted = granted);
+  }
+
+  Future<void> _leaveFor(Future<dynamic> Function() push) async {
+    try {
+      await _camera.pause();
+      await push();
+    } finally {
+      try {
+        await _camera.resume();
+      } catch (_) {
+        // The camera may be gone; stay usable and accept new scans anyway.
+      } finally {
+        if (mounted) {
+          setState(() => _leaving = false);
+        } else {
+          _leaving = false;
+        }
+      }
     }
   }
 
   void _onScan(String text) {
-    if (_leaving || _denied) {
+    if (_leaving || _granted != true) {
       return;
     }
     final env = ref.read(linkEnvironmentProvider);
@@ -79,60 +122,57 @@ class _ScanScreenState extends ConsumerState<ScanScreen>
       return;
     }
     _leaving = true;
-    unawaited(() async {
-      await _viewKey.currentState?.stop();
-      if (!mounted) {
-        return;
-      }
-      await context.push(
-        SetupPaths.connecting,
-        extra: PairingRequest.text(text),
-      );
-      if (!mounted) {
-        return;
-      }
-      await _viewKey.currentState?.start();
-      setState(() {
-        _leaving = false;
-        _generation++;
-      });
-    }());
+    unawaited(
+      _leaveFor(
+        () => context.push(
+          SetupPaths.connecting,
+          extra: PairingRequest.text(text),
+        ),
+      ),
+    );
+  }
+
+  void _openCode() {
+    if (_leaving) {
+      return;
+    }
+    _leaving = true;
+    unawaited(_leaveFor(() => context.push(SetupPaths.code)));
   }
 
   void _onPermission(bool granted) {
-    if (!granted && mounted && !_denied) {
-      setState(() => _denied = true);
+    if (!granted && mounted && _granted != false) {
+      setState(() => _granted = false);
     }
   }
 
   Future<void> _openSettings() async {
     _settingsOpened = true;
-    await ref.read(scanOpenSettingsProvider)();
+    await ref.read(scanCameraPermissionProvider).openSettings();
   }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final qrViewBuilder = ref.watch(scanQrViewBuilderProvider);
-    final denied = _denied;
+    final granted = _granted;
+    final denied = granted == false;
+    final scanning = granted == true;
     return Scaffold(
       backgroundColor: const Color(0xFF100E1A),
       body: Stack(
         children: [
-          if (!denied)
+          if (scanning)
             Positioned.fill(
-              child: KeyedSubtree(
-                key: ValueKey(_generation),
-                child:
-                    qrViewBuilder?.call(_onScan, _onPermission) ??
-                    _RealQrView(
-                      key: _viewKey,
-                      onScan: _onScan,
-                      onPermission: _onPermission,
-                    ),
-              ),
+              child:
+                  qrViewBuilder?.call(_onScan, _onPermission, _camera) ??
+                  _RealQrView(
+                    onScan: _onScan,
+                    onPermission: _onPermission,
+                    camera: _camera,
+                  ),
             ),
-          if (!denied) ...[
+          if (scanning) ...[
             Positioned(
               top: 0,
               left: 0,
@@ -192,15 +232,17 @@ class _ScanScreenState extends ConsumerState<ScanScreen>
                 Expanded(
                   child: denied
                       ? _Denied(openSettings: _openSettings)
-                      : const Column(
+                      : scanning
+                      ? const Column(
                           children: [
                             Spacer(),
                             IgnorePointer(child: _Frame()),
                             Spacer(),
                           ],
-                        ),
+                        )
+                      : const SizedBox.shrink(),
                 ),
-                if (!denied)
+                if (scanning)
                   Text(
                     'Scan the QR code',
                     textAlign: TextAlign.center,
@@ -214,7 +256,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen>
                   padding: const EdgeInsets.fromLTRB(20, 14, 20, 32),
                   child: BrandGlassButton(
                     icon: const Icon(FluentIcons.keyboard_24_regular),
-                    onPressed: () => context.push(SetupPaths.code),
+                    onPressed: _openCode,
                     label: const Text(
                       'Enter code manually',
                       style: TextStyle(fontSize: 15),
@@ -232,13 +274,14 @@ class _ScanScreenState extends ConsumerState<ScanScreen>
 
 class _RealQrView extends StatefulWidget {
   const _RealQrView({
-    super.key,
     required this.onScan,
     required this.onPermission,
+    required this.camera,
   });
 
   final ValueChanged<String> onScan;
   final ValueChanged<bool> onPermission;
+  final ScanCamera? camera;
 
   @override
   State<_RealQrView> createState() => _RealQrViewState();
@@ -249,13 +292,20 @@ class _RealQrViewState extends State<_RealQrView> {
   QRViewController? _controller;
   StreamSubscription<Barcode>? _scanSub;
 
-  Future<void> stop() async {
-    await _scanSub?.cancel();
-    _scanSub = null;
-    await _controller?.stopCamera();
+  @override
+  void initState() {
+    super.initState();
+    widget.camera?.pauseView = pause;
+    widget.camera?.resumeView = resume;
   }
 
-  Future<void> start() async {
+  Future<void> pause() async {
+    await _scanSub?.cancel();
+    _scanSub = null;
+    await _controller?.pauseCamera();
+  }
+
+  Future<void> resume() async {
     if (_scanSub != null) {
       return;
     }
@@ -268,6 +318,12 @@ class _RealQrViewState extends State<_RealQrView> {
 
   @override
   void dispose() {
+    if (widget.camera?.pauseView == pause) {
+      widget.camera?.pauseView = null;
+    }
+    if (widget.camera?.resumeView == resume) {
+      widget.camera?.resumeView = null;
+    }
     _scanSub?.cancel();
     super.dispose();
   }
