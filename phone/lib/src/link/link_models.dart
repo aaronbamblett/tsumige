@@ -68,10 +68,15 @@ class LinkLibrary {
 }
 
 class LinkRunning {
-  const LinkRunning({required this.gameId, required this.onPhone});
+  const LinkRunning({
+    required this.gameId,
+    required this.onPhone,
+    this.ready = true,
+  });
 
   final String gameId;
   final bool onPhone;
+  final bool ready;
 
   factory LinkRunning.fromJson(Map<String, dynamic> json) {
     final gameId = json['gameId'];
@@ -79,7 +84,12 @@ class LinkRunning {
     if (gameId is! String || onPhone is! bool) {
       throw const LinkFailed();
     }
-    return LinkRunning(gameId: gameId, onPhone: onPhone);
+    final ready = json['ready'];
+    return LinkRunning(
+      gameId: gameId,
+      onPhone: onPhone,
+      ready: ready is bool ? ready : true,
+    );
   }
 }
 

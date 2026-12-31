@@ -27,6 +27,12 @@ class PlayerBridge(
             session.dartQuitCall = value
         }
 
+    var dartConnectedCall: (() -> Unit)?
+        get() = session.dartConnectedCall
+        set(value) {
+            session.dartConnectedCall = value
+        }
+
     fun handleCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "identity" -> runAsync(result) {
@@ -52,6 +58,11 @@ class PlayerBridge(
 
             "discover" -> runAsync(result) {
                 PlayerDiscovery.discoverAddresses(context)
+            }
+
+            "ready" -> {
+                session.onReady()
+                result.success(null)
             }
 
             else -> result.notImplemented()

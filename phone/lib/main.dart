@@ -26,7 +26,6 @@ Future<void> main() async {
   runApp(await buildPhoneApp());
 }
 
-// Everything between reading the identity and runApp; tests start here too.
 Future<Widget> buildPhoneApp({
   MethodChannel channel = _playerChannel,
   LinkEnvironment? environment,

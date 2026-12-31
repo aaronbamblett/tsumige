@@ -4,6 +4,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -40,7 +41,12 @@ class ChannelPlayer implements PlayerClient {
     required this.playController,
     this.onNotPaired,
     this.scheme,
-  });
+    this.launchInterval = const Duration(milliseconds: 500),
+    this.launchTimeout = const Duration(seconds: 90),
+    Future<void> Function(Duration)? delay,
+    DateTime Function()? clock,
+  }) : _delay = delay ?? Future.delayed,
+       _clock = clock ?? DateTime.now;
 
   final MethodChannel channel;
   final LinkService service;
@@ -48,7 +54,12 @@ class ChannelPlayer implements PlayerClient {
   final Future<void> Function()? onNotPaired;
 
   final ColorScheme? scheme;
+  final Duration launchInterval;
+  final Duration launchTimeout;
+  final Future<void> Function(Duration) _delay;
+  final DateTime Function() _clock;
   String? _currentGameId;
+  int _launchCheck = 0;
 
   void bind() {
     channel.setMethodCallHandler(_onCall);
@@ -65,7 +76,56 @@ class ChannelPlayer implements PlayerClient {
         return false;
       }
     }
+    if (call.method == 'connected') {
+      _watchLaunch();
+      return null;
+    }
     return null;
+  }
+
+  void _watchLaunch() {
+    if (_currentGameId == null) return;
+    final check = ++_launchCheck;
+    unawaited(_pollReady(check));
+  }
+
+  Future<void> _pollReady(int check) async {
+    bool live() => check == _launchCheck && _currentGameId != null;
+    final start = _clock();
+    if (await _settled()) {
+      await _sendReady(check);
+      return;
+    }
+    while (true) {
+      final left = launchTimeout - _clock().difference(start);
+      if (left <= Duration.zero) {
+        await _sendReady(check);
+        return;
+      }
+      await _delay(left < launchInterval ? left : launchInterval);
+      if (!live()) return;
+      if (await _settled()) {
+        await _sendReady(check);
+        return;
+      }
+    }
+  }
+
+  Future<bool> _settled() async {
+    try {
+      final running = await playController.status();
+      if (running == null) return true;
+      return running.ready;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _sendReady(int check) async {
+    if (check != _launchCheck || _currentGameId == null) return;
+    try {
+      await channel.invokeMethod<void>('ready');
+    } catch (_) {}
   }
 
   Future<String?> _artPath(LinkGame game, bool background) async {
@@ -135,6 +195,7 @@ class ChannelPlayer implements PlayerClient {
     } finally {
       if (_currentGameId == game.id) {
         _currentGameId = null;
+        _launchCheck++;
       }
     }
   }

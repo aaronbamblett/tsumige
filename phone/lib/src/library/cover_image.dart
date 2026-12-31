@@ -92,7 +92,6 @@ ImageProvider coverArtImage({
   boxHeight: cacheHeight,
 );
 
-// Decodes only what the box shows: cover-fit from the picture's own size.
 @immutable
 class CoverArtImage extends ImageProvider<CoverArtImage> {
   const CoverArtImage({

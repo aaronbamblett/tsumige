@@ -28,6 +28,9 @@ class MainActivity : FlutterActivity() {
         bridge.dartQuitCall = { callback ->
             methodChannel.invokeMethod("quit", null, callback)
         }
+        bridge.dartConnectedCall = {
+            methodChannel.invokeMethod("connected", null)
+        }
         methodChannel.setMethodCallHandler { call, result ->
             bridge.handleCall(call, result)
         }

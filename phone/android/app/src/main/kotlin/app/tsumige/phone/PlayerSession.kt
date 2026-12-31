@@ -57,10 +57,13 @@ class PlayerSession(
     private var cachedUniqueId: String? = null
 
     var dartQuitCall: ((MethodChannel.Result) -> Unit)? = null
+    var dartConnectedCall: (() -> Unit)? = null
 
     private val listener = object : TsumigePlayerListener {
         override fun onStage(text: String) {}
-        override fun onConnected() {}
+        override fun onConnected() {
+            dartConnectedCall?.invoke()
+        }
         override fun onQuit() {
             askDartToQuit()
         }
@@ -99,6 +102,12 @@ class PlayerSession(
             } catch (e: Exception) {
                 failPlay(e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName, null)
             }
+        }
+    }
+
+    fun onReady() {
+        mainHandler.post {
+            Game.tsumigeCurrent?.tsumigeShowReady()
         }
     }
 

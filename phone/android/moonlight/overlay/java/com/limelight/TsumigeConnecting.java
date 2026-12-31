@@ -47,6 +47,7 @@ public final class TsumigeConnecting {
         root.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.setBackgroundColor(0xFF000000);
+        root.setClickable(true);
 
         Bitmap art = TsumigeTheme.decodeBounded(
                 theme.backgroundPath != null ? theme.backgroundPath : theme.coverPath, 1024);
@@ -115,7 +116,10 @@ public final class TsumigeConnecting {
         spinner.getIndeterminateDrawable().setColorFilter(theme.accent, PorterDuff.Mode.SRC_IN);
         spinner.setContentDescription(null);
         status.addView(spinner);
-        status.addView(TsumigeTheme.label(context, theme, "Connecting to " + pcName + "…", 15, false, 0xFFD9D1EA));
+        TextView statusText = TsumigeTheme.label(context, theme,
+                "Connecting to " + pcName + "…", 15, false, 0xFFD9D1EA);
+        statusText.setTag("tsumigeStatus");
+        status.addView(statusText);
         texts.addView(status);
 
         Button cancel = glassButton(context, theme, "Cancel");
@@ -167,5 +171,15 @@ public final class TsumigeConnecting {
             }
         });
         return root;
+    }
+
+    public static void showLaunching(View root) {
+        if (root == null) {
+            return;
+        }
+        View status = root.findViewWithTag("tsumigeStatus");
+        if (status instanceof TextView) {
+            ((TextView) status).setText("Launching…");
+        }
     }
 }
