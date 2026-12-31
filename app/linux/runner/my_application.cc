@@ -238,7 +238,7 @@ static gboolean spawn_background_owner(const gchar* argv0, GError** error) {
       G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL);
 
   if (g_file_test("/.flatpak-info", G_FILE_TEST_EXISTS)) {
-    // A sandboxed child dies with its caller, so start a separate host Flatpak instance with the display variables it needs.
+    // A sandboxed child dies with its caller, so start a host instance instead.
     flags = static_cast<GSpawnFlags>(flags | G_SPAWN_SEARCH_PATH);
     g_ptr_array_add(argv, g_strdup("flatpak-spawn"));
     g_ptr_array_add(argv, g_strdup("--host"));
@@ -753,7 +753,7 @@ static void ensure_window_and_engine(MyApplication* self,
   fl_method_channel_set_method_call_handler(
       self->app_instance_channel, app_instance_method_call, self, nullptr);
 
-  // Connected after fl_register_plugins so window_manager sees prevent-close first; plays pending still refuse the destroy.
+  // After fl_register_plugins, so prevent-close wins and pending plays refuse destroy.
   g_signal_connect_object(window, "delete-event",
                           G_CALLBACK(on_window_delete_event), self,
                           (GConnectFlags)0);
@@ -790,7 +790,6 @@ static void present_or_show_window(MyApplication* self) {
   }
 }
 
-// Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
   self->window_requested = TRUE;
@@ -802,7 +801,6 @@ static void my_application_activate(GApplication* application) {
   release_owner_hold(self);
 }
 
-// Implements GApplication::command_line.
 static gint my_application_command_line(GApplication* application,
                                         GApplicationCommandLine* cmdline) {
   MyApplication* self = MY_APPLICATION(application);
@@ -949,7 +947,6 @@ static void my_application_startup(GApplication* application) {
   if (set_portal) g_unsetenv("GTK_USE_PORTAL");
 }
 
-// Implements GApplication::shutdown.
 static void my_application_shutdown(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
   g_clear_handle_id(&self->dart_ready_timeout_id, g_source_remove);

@@ -20,6 +20,10 @@ import 'steam_registry.dart';
 const steamUntrackedOnMacOSMessage =
     "Started in Steam. Playtime isn't tracked for Steam games on macOS.";
 
+// Exit code the phone supervisor uses for its own failures, so Tsumige can
+// tell them apart from the game's exit code.
+const phoneSupervisorFailureExitCode = 125;
+
 /// A started game process. `exitCode` completes as soon as the OS process
 /// exits. `logClosed` completes when the output streams have drained and the
 /// log sink is closed, or 5 s after exit, whichever comes first, so awaiting
@@ -101,7 +105,7 @@ class IoProcessStarter implements ProcessStarter {
       },
       cancelOnError: false,
     );
-    // Track pipe close from the start, but cap the post-exit drain for Wine/Proton children that hold inherited pipes open.
+    // Cap the post-exit drain: Wine/Proton children can hold pipes open.
     final logClosed = () async {
       try {
         await process.exitCode;
@@ -334,7 +338,8 @@ class GameRunner {
       var seconds = elapsed.inSeconds;
       if (seconds < 0) seconds = 0;
       final quickFailure = (code != 0 || phoneScreen != null) &&
-          elapsed < quickFailWindow;
+              elapsed < quickFailWindow ||
+          (phoneScreen != null && code == phoneSupervisorFailureExitCode);
       int? recorded;
       if (overrideExe == null && !quickFailure) {
         await recordSession(store, game.id, startedAt, seconds);

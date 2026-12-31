@@ -155,17 +155,17 @@ final class SessionStoreProvider
 
 String _$sessionStoreHash() => r'cf11a73a6e8bdb26abefb50822e3e75285813c1a';
 
-/// Turns leftover running markers into sessions once per process and invalidates the library; never re-run it mid-game.
+/// Once per process: a mid-game rerun would double-count sessions.
 
 @ProviderFor(startupRecovery)
 final startupRecoveryProvider = StartupRecoveryProvider._();
 
-/// Turns leftover running markers into sessions once per process and invalidates the library; never re-run it mid-game.
+/// Once per process: a mid-game rerun would double-count sessions.
 
 final class StartupRecoveryProvider
     extends $FunctionalProvider<AsyncValue<int>, int, FutureOr<int>>
     with $FutureModifier<int>, $FutureProvider<int> {
-  /// Turns leftover running markers into sessions once per process and invalidates the library; never re-run it mid-game.
+  /// Once per process: a mid-game rerun would double-count sessions.
   StartupRecoveryProvider._()
     : super(
         from: null,
@@ -302,20 +302,17 @@ final class FlatpakSteamDetectorProvider
 String _$flatpakSteamDetectorHash() =>
     r'21cce30cceaaf1118563128f25f72a3f152bff86';
 
-/// Keep-alive: a launch runs for the whole play session, and `_run` reports
-/// its end through this ref. An auto-dispose ref could be dead by then.
+/// Keep-alive: auto-dispose could drop the ref before the play ends.
 
 @ProviderFor(launchActions)
 final launchActionsProvider = LaunchActionsProvider._();
 
-/// Keep-alive: a launch runs for the whole play session, and `_run` reports
-/// its end through this ref. An auto-dispose ref could be dead by then.
+/// Keep-alive: auto-dispose could drop the ref before the play ends.
 
 final class LaunchActionsProvider
     extends $FunctionalProvider<LaunchActions, LaunchActions, LaunchActions>
     with $Provider<LaunchActions> {
-  /// Keep-alive: a launch runs for the whole play session, and `_run` reports
-  /// its end through this ref. An auto-dispose ref could be dead by then.
+  /// Keep-alive: auto-dispose could drop the ref before the play ends.
   LaunchActionsProvider._()
     : super(
         from: null,

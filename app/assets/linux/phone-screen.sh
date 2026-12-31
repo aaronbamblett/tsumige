@@ -18,7 +18,7 @@ die() {
 }
 
 usage() {
-  die "Usage: phone-screen.sh check | up W H | down [--now] | run W H -- CMD... | finish" 2
+  die "Usage: phone-screen.sh check | up W H | run W H -- CMD... | finish" 2
 }
 
 tick() {
@@ -83,6 +83,17 @@ fail_up() {
   die "$1"
 }
 
+wait_run_lock() {
+  exec 9>"$STATE/run.lock" || die "Could not open the run lock $STATE/run.lock."
+  local i=0 t
+  t=$(tick 0.1)
+  while ! flock -n 9 2>/dev/null; do
+    [ "$i" -ge 150 ] && die "A phone game is still running, so the screen stays up." 125
+    sleep "$t"
+    i=$((i + 1))
+  done
+}
+
 window_uuids() {
   busctl --user call org.kde.KWin /WindowsRunner org.kde.krunner1 Match s gamescope 2>/dev/null |
     grep -oE '"[0-9]+_\{[^"]*\}"' | sed 's/^"[0-9]*_//; s/"$//'
@@ -121,7 +132,7 @@ placed() {
   local pids=$1 origin=$2 uuid info pid x y fs
   local ox=${origin%,*} oy=${origin#*,}
   for uuid in $(window_uuids); do
-    info=$(busctl --user call org.kde.KWin /KWin org.kde.kwin getWindowInfo s "$uuid" 2>/dev/null) || continue
+    info=$(busctl --user call org.kde.KWin /KWin org.kde.KWin getWindowInfo s "$uuid" 2>/dev/null) || continue
     pid=$(printf '%s\n' "$info" | field pid)
     x=$(printf '%s\n' "$info" | field x)
     y=$(printf '%s\n' "$info" | field y)
@@ -130,7 +141,7 @@ placed() {
       *" $pid "*) ;;
       *) continue ;;
     esac
-    [ "$fs" = true ] && num_eq "$ox" "$x" && num_eq "$oy" "$y" && return 0
+    [ "$fs" = true ] && num_eq "$x" "$ox" && num_eq "$y" "$oy" && return 0
   done
   return 1
 }
@@ -169,18 +180,11 @@ cmd_check() {
 
 cmd_up() {
   [ $# -eq 2 ] || usage
-  local W=$1 H=$2 WL pw saved SELF
+  local W=$1 H=$2 WL pw saved
   { valid_dim "$W" && valid_dim "$H"; } || die "Width and height must be whole numbers from 320 to 7680." 2
   state_dir
   WL=${WAYLAND_DISPLAY:-$(systemctl --user show-environment 2>/dev/null | sed -n 's/^WAYLAND_DISPLAY=//p')}
   [ -n "$WL" ] || die "WAYLAND_DISPLAY is unknown, so the virtual screen cannot start."
-  case $0 in
-    /*) SELF=$0 ;;
-    *) SELF=$PWD/$0 ;;
-  esac
-  case $SELF in
-    *[!A-Za-z0-9/._-]*) die "The script path $SELF contains characters this script does not allow." ;;
-  esac
   local unit_arg="''"
   local -a extra=(-p TimeoutStopSec=30)
   if [ -n "${TSUMIGE_SUNSHINE_UNIT:-}" ]; then
@@ -191,12 +195,14 @@ cmd_up() {
   extra+=(-p "ExecStopPost=/bin/sh -c 'if [ -e \"\$0/live\" ]; then rm -f \"\$0/live\"; if [ -n \"\$1\" ]; then systemctl --user stop --no-block \"\$1\"; fi; fi' $STATE $unit_arg")
 
   rm -f "$STATE/live"
+  wait_run_lock
   systemctl --user stop "$STOP_TIMER" >/dev/null 2>&1
   systemctl --user stop "$UNIT" >/dev/null 2>&1
   saved=$(primary_name)
   [ "$saved" = "$VIRTUAL" ] && saved=
 
   pw=$(head -c 24 /dev/urandom | base64 | tr -d '/+=\n' | head -c 20)
+  exec 9>&-
   systemd-run --user --quiet --collect --unit=tsumige-screen ${extra[@]+"${extra[@]}"} \
     -E WAYLAND_DISPLAY="$WL" -E QT_QPA_PLATFORM=wayland \
     bwrap --dev-bind / / --unshare-net --die-with-parent krfb-virtualmonitor \
@@ -214,27 +220,6 @@ cmd_up() {
   exit 0
 }
 
-cmd_down() {
-  local now=0
-  case ${1:-} in
-    '') ;;
-    --now) now=1 ;;
-    *) usage ;;
-  esac
-  [ $# -le 1 ] || usage
-  state_dir
-  rm -f "$STATE/live"
-  systemctl --user stop "$STOP_TIMER" >/dev/null 2>&1
-  if [ "$now" -eq 1 ]; then
-    systemctl --user stop "$UNIT" >/dev/null 2>&1
-    exit 0
-  fi
-  systemd-run --user --quiet --collect --on-active=3 --unit="$STOP_UNIT" \
-    systemctl --user stop "$UNIT" >/dev/null 2>&1 ||
-    { systemctl --user stop "$UNIT" >/dev/null 2>&1; die "The delayed stop could not be scheduled, so the screen was stopped now."; }
-  exit 0
-}
-
 cmd_run() {
   [ $# -ge 3 ] || usage
   local W=$1 H=$2
@@ -245,31 +230,39 @@ cmd_run() {
   [ $# -ge 1 ] || usage
   state_dir
   exec 9>"$STATE/run.lock" || die "Could not open the run lock $STATE/run.lock."
-  flock -n 9 || die "A phone game is already running."
-  local want origin child
-  want=$(cat "$STATE/live" 2>/dev/null || true)
-  [ -n "$want" ] || die "No phone session is live, so nothing was started."
+  flock -n 9 || die "A phone game is already running." 125
+  local want origin child sig t
+  want=
+  read -r want <"$STATE/live" 2>/dev/null || want=
+  [ -n "$want" ] || die "No phone session is live, so nothing was started." 125
   origin=$(virtual_origin)
-  [ -n "$origin" ] || die "The virtual screen $VIRTUAL is not present."
+  [ -n "$origin" ] || die "The virtual screen $VIRTUAL is not present." 125
+  sig=0
+  trap 'sig=143' TERM
+  trap 'sig=130' INT
+  trap 'sig=129' HUP
   gamescope -W "$W" -H "$H" -f -- "$@" 9>&- &
   child=$!
-  trap 'close_child "$child"; exit 143' TERM
-  trap 'close_child "$child"; exit 130' INT
-  trap 'close_child "$child"; exit 129' HUP
   local i=0 placed_ok=0 cur
+  t=$(tick 0.2)
   while true; do
-    sleep "$(tick 0.2)"
+    sleep "$t"
     i=$((i + 1))
-    if pid_gone "$child"; then
+    if [ "$sig" -ne 0 ]; then
+      close_child "$child"
+      exit "$sig"
+    fi
+    if ! kill -0 "$child" 2>/dev/null; then
       wait "$child"
       exit "$?"
     fi
-    cur=$(cat "$STATE/live" 2>/dev/null || true)
+    cur=
+    read -r cur <"$STATE/live" 2>/dev/null || cur=
     if [ "$cur" != "$want" ]; then
       if close_child "$child"; then
         exit "$CLOSE_CODE"
       fi
-      exit 1
+      exit 125
     fi
     if [ "$placed_ok" -eq 0 ] && [ $((i % 3)) -eq 0 ]; then
       move_windows "$child" >/dev/null 2>&1 || true
@@ -278,7 +271,7 @@ cmd_run() {
       elif [ "$i" -ge 150 ]; then
         printf '%s\n' "The game window was not confirmed on $VIRTUAL." >&2
         close_child "$child" >/dev/null 2>&1 || true
-        exit 1
+        exit 125
       fi
     fi
   done
@@ -288,14 +281,12 @@ cmd_finish() {
   [ $# -eq 0 ] || usage
   state_dir
   rm -f "$STATE/live"
-  exec 9>"$STATE/run.lock" || die "Could not open the run lock $STATE/run.lock."
-  local i=0
-  while ! flock -n 9 2>/dev/null; do
-    [ "$i" -ge 150 ] && die "A phone game is still running, so the screen stays up."
-    sleep "$(tick 0.1)"
-    i=$((i + 1))
-  done
-  cmd_down
+  wait_run_lock
+  systemctl --user stop "$STOP_TIMER" >/dev/null 2>&1
+  systemd-run --user --quiet --collect --on-active=3 --unit="$STOP_UNIT" \
+    systemctl --user stop "$UNIT" >/dev/null 2>&1 ||
+    { systemctl --user stop "$UNIT" >/dev/null 2>&1; die "The delayed stop could not be scheduled, so the screen was stopped now."; }
+  exit 0
 }
 
 cmd=${1:-}
@@ -303,7 +294,6 @@ cmd=${1:-}
 case $cmd in
   check) cmd_check "$@" ;;
   up) cmd_up "$@" ;;
-  down) cmd_down "$@" ;;
   run) cmd_run "$@" ;;
   finish) cmd_finish "$@" ;;
   *) usage ;;

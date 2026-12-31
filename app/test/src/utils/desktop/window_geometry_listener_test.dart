@@ -162,7 +162,6 @@ void main() {
     );
     expect(loadWindowGeometry(prefs).size, const Size(800, 600));
 
-    // Once the play ends and the window is reopened, a later close destroys.
     pending = false;
     visible = true;
     calls.clear();
@@ -213,7 +212,7 @@ void main() {
                 'height': 600.0,
               };
             case 'hide':
-              // Simulate the first play finishing during hide, then a second play arriving while isVisible() is awaiting.
+              // First play ends during hide; second arrives while awaiting visibility.
               pending = false;
               visible = false;
               return true;

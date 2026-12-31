@@ -88,7 +88,7 @@ class _RepositorySessionStore implements SessionStore {
 
 Duration? _noStartupRetry(int _, Object _) => null;
 
-/// Turns leftover running markers into sessions once per process and invalidates the library; never re-run it mid-game.
+/// Once per process: a mid-game rerun would double-count sessions.
 @Riverpod(keepAlive: true, retry: _noStartupRetry)
 Future<int> startupRecovery(Ref ref) async {
   final dir = ref.watch(dataDirProvider);
@@ -177,7 +177,7 @@ class LaunchActions {
   bool _isBusy(String gameId) =>
       _pickerGameIds.contains(gameId) || _runs.containsKey(gameId);
 
-  /// Launches without any UI. Returns 0 when the game ran and ended, 1 when the launch failed or was refused as busy, and 3 when the game or the library is unavailable. Never throws.
+  /// No UI; never throws. 0 ran, 1 failed or busy, 3 game or library unavailable.
   Future<int> playById(
     String gameId, {
     void Function(String message)? log,
@@ -201,7 +201,7 @@ class LaunchActions {
     return _reportOutcome(game, await run.outcome, writeErr);
   }
 
-  /// Runs the game the phone chose at [width]x[height]. Never throws.
+  /// Never throws: phone failures return 1 after writing to log.
   Future<int> playOnPhone(
     int width,
     int height, {
@@ -333,7 +333,7 @@ class LaunchActions {
     }
   }
 
-  /// Registers and starts a run without an await in between, so two callers cannot both start the game. Null when the game is already busy.
+  /// No await between register and start, so a second caller sees busy.
   _ActiveRun? _start(
     core.Game game, {
     String? overrideExe,
@@ -416,7 +416,7 @@ class LaunchActions {
   }
 }
 
-/// Keep-alive: a launch runs for the whole play session, and `_execute` reports its end through this ref. An auto-dispose ref could be dead by then.
+/// Keep-alive: auto-dispose could drop the ref before the play ends.
 @Riverpod(keepAlive: true)
 LaunchActions launchActions(Ref ref) => LaunchActions(ref);
 

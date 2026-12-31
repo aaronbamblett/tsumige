@@ -37,7 +37,7 @@ class LaunchDefaults {
   });
 }
 
-/// The phone screen size and the supervisor script that runs the game.
+/// Runs the game under the supervisor at the phone size.
 class PhoneScreen {
   const PhoneScreen({
     required this.width,
@@ -348,7 +348,7 @@ LaunchCommand buildLaunchCommand(
         command.executable,
         ...command.args,
       ],
-      env: {...command.env},
+      env: command.env,
       workingDirectory: command.workingDirectory,
     );
   }

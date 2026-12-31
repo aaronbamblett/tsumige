@@ -797,6 +797,34 @@ void main() {
     expect(store.current.library.games.single.playSessions, hasLength(1));
   });
 
+  test('a phone launch that exits 125 after a long run saves no session',
+      () async {
+    const phone = PhoneScreen(
+      width: 2856,
+      height: 1280,
+      scriptPath: '/phone/phone-screen.sh',
+    );
+    final store = storeWith(nativeGame());
+    final starter = FakeStarter((command, log) async {
+      Future<int> exit() async {
+        now = now.add(const Duration(seconds: 90));
+        return phoneSupervisorFailureExitCode;
+      }
+
+      return FakeStartedProcess(pid: 7, exitCode: exit());
+    });
+    final result = await runner(store: store, starter: starter).launch(
+      nativeGame(),
+      defaults,
+      phoneScreen: phone,
+    );
+    expect(result.exitCode, phoneSupervisorFailureExitCode);
+    expect(result.quickFailure, isTrue);
+    expect(result.sessionSeconds, isNull);
+    expect(store.current.library.games.single.playSessions, isEmpty);
+    expect(markerFile().existsSync(), isFalse);
+  });
+
   test('a desktop launch that exits 0 within the window still records',
       () async {
     final store = storeWith(nativeGame());
