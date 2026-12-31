@@ -19,11 +19,16 @@ class LinkResponse {
     required this.status,
     required this.headers,
     required this.body,
+    required this.certificateDer,
   });
 
   final int status;
   final Map<String, String> headers;
   final Uint8List body;
+
+  /// DER bytes of the certificate the server showed on the connection
+  /// that served this response, or null when it is not available.
+  final Uint8List? certificateDer;
 }
 
 class PinnedClient {
@@ -36,6 +41,7 @@ class PinnedClient {
     client.connectionTimeout = const Duration(seconds: 3);
     client.findProxy = (_) => 'DIRECT';
     client.autoUncompress = false;
+    client.maxConnectionsPerHost = 4;
     client.badCertificateCallback = (cert, host, port) {
       _seenDer = Uint8List.fromList(cert.der);
       _seenHash = Uint8List.fromList(sha256.convert(cert.der).bytes);
@@ -74,13 +80,22 @@ class PinnedClient {
     Map<String, String>? headers,
     Object? jsonBody,
   }) async {
+    HttpClientRequest? pending;
     try {
-      return await _sendOnce(
-        method,
-        uri,
-        headers: headers,
-        jsonBody: jsonBody,
-      ).timeout(_requestTimeout, onTimeout: () => throw const LinkOffline());
+      try {
+        return await _sendOnce(
+          method,
+          uri,
+          headers: headers,
+          jsonBody: jsonBody,
+          onRequest: (request) => pending = request,
+        ).timeout(_requestTimeout);
+      } on TimeoutException {
+        try {
+          pending?.abort();
+        } catch (_) {}
+        throw const LinkOffline();
+      }
     } on LinkError {
       rethrow;
     } catch (_) {
@@ -93,10 +108,12 @@ class PinnedClient {
     Uri uri, {
     Map<String, String>? headers,
     Object? jsonBody,
+    void Function(HttpClientRequest request)? onRequest,
   }) async {
     final request = method == 'POST'
         ? await _client.postUrl(uri)
         : await _client.getUrl(uri);
+    onRequest?.call(request);
     request.followRedirects = false;
     headers?.forEach(request.headers.set);
     if (jsonBody != null) {
@@ -104,6 +121,17 @@ class PinnedClient {
       request.write(jsonEncode(jsonBody));
     }
     final response = await request.close();
+    // Read the peer certificate before the body: once the body is done a
+    // Connection: close response destroys its own socket.
+    Uint8List? certificateDer;
+    try {
+      final certificate = response.certificate;
+      if (certificate != null) {
+        certificateDer = Uint8List.fromList(certificate.der);
+      }
+    } catch (_) {
+      certificateDer = null;
+    }
     final body = await response.fold<BytesBuilder>(
       BytesBuilder(),
       (builder, chunk) => builder..add(chunk),
@@ -116,6 +144,7 @@ class PinnedClient {
       status: response.statusCode,
       headers: responseHeaders,
       body: Uint8List.fromList(body.takeBytes()),
+      certificateDer: certificateDer,
     );
   }
 

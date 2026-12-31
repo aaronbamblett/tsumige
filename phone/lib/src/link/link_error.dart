@@ -6,14 +6,6 @@
 
 sealed class LinkError implements Exception {
   const LinkError();
-
-  const factory LinkError.offline() = LinkOffline;
-  const factory LinkError.notPaired() = LinkNotPaired;
-  const factory LinkError.codeExpired() = LinkCodeExpired;
-  const factory LinkError.alreadyRunning(String gameId, bool onPhone) =
-      LinkAlreadyRunning;
-  const factory LinkError.notPlayable(String message) = LinkNotPlayable;
-  const factory LinkError.failed() = LinkFailed;
 }
 
 class LinkOffline extends LinkError {

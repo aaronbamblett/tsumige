@@ -48,7 +48,6 @@ class LinkCache {
   final Directory directory;
 
   File get _bodyFile => File(p.join(directory.path, 'library.json'));
-  File get _etagFile => File(p.join(directory.path, 'library.etag'));
 
   CachedLibrary? loadSync() {
     try {
@@ -60,15 +59,19 @@ class LinkCache {
       if (json is! Map<String, dynamic>) {
         return null;
       }
-      String? etag;
-      try {
-        if (_etagFile.existsSync()) {
-          etag = _etagFile.readAsStringSync();
-        }
-      } catch (_) {
-        etag = null;
+      final bodyText = json['body'];
+      if (bodyText is! String) {
+        return null;
       }
-      return CachedLibrary(library: LinkLibrary.fromJson(json), etag: etag);
+      final libraryJson = jsonDecode(utf8.decode(base64.decode(bodyText)));
+      if (libraryJson is! Map<String, dynamic>) {
+        return null;
+      }
+      final etag = json['etag'];
+      return CachedLibrary(
+        library: LinkLibrary.fromJson(libraryJson),
+        etag: etag is String ? etag : null,
+      );
     } catch (_) {
       return null;
     }
@@ -76,13 +79,14 @@ class LinkCache {
 
   Future<void> save(Uint8List body, String? etag) async {
     await directory.create(recursive: true);
+    final payload = jsonEncode({
+      'etag': etag,
+      'body': base64.encode(body),
+    });
     final stamp = DateTime.now().microsecondsSinceEpoch;
     final temp = File(p.join(directory.path, 'library.json.tmp.$stamp'));
-    await temp.writeAsBytes(body, flush: true);
+    await temp.writeAsString(payload, flush: true);
     await temp.rename(_bodyFile.path);
-    if (etag != null) {
-      await _etagFile.writeAsString(etag, flush: true);
-    }
   }
 
   String _safeSegment(String value) =>
@@ -106,7 +110,10 @@ class LinkCache {
   ) async {
     final file = artFile(gameId, kind, version);
     await file.parent.create(recursive: true);
-    await file.writeAsBytes(bytes, flush: true);
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    final temp = File('${file.path}.tmp.$stamp');
+    await temp.writeAsBytes(bytes, flush: true);
+    await temp.rename(file.path);
     final gameDir = Directory(
       p.join(directory.path, 'art', _safeSegment(gameId)),
     );

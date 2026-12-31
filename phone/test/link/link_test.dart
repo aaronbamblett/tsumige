@@ -17,6 +17,7 @@ import 'package:tsumige_phone/src/link/link_providers.dart';
 import 'package:tsumige_phone/src/link/link_service.dart';
 import 'package:tsumige_phone/src/link/paired_pc.dart';
 import 'package:tsumige_phone/src/link/pairing_code.dart';
+import 'package:tsumige_phone/src/link/pairing_text.dart';
 
 Uint8List _randomBytes(int length) {
   final random = Random.secure();
@@ -97,6 +98,7 @@ class _FakePc {
   int requests = 0;
   Map<String, dynamic>? running;
   final artHits = <String>[];
+  Uint8List? libraryRaw;
 
   int get port => server.port;
   String get address => '127.0.0.1:$port';
@@ -170,6 +172,16 @@ class _FakePc {
       return;
     }
     if (request.method == 'GET' && path == '/v1/library') {
+      final raw = libraryRaw;
+      if (raw != null) {
+        request.response.statusCode = 200;
+        request.response.headers.contentType = ContentType.json;
+        request.response.headers.set('etag', etag);
+        request.response.headers.set('cache-control', 'no-store');
+        request.response.add(raw);
+        await request.response.close();
+        return;
+      }
       final seen = request.headers.value('if-none-match');
       if (seen != null && seen == etag) {
         request.response.statusCode = 304;
@@ -576,6 +588,121 @@ void main() {
       } finally {
         await fake.close();
       }
+      // A relay that shows one certificate to the probe and another to the
+      // proof connection learns nothing: pairing fails and it never sees
+      // an HTTP request on the second connection.
+      SecurityContext relayContext(String name) => SecurityContext()
+        ..useCertificateChain('${certDir.path}/$name-cert.pem')
+        ..usePrivateKey('${certDir.path}/$name-key.pem');
+      final tlsA = await SecureServerSocket.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+        relayContext('a'),
+      );
+      final tlsSockets = <SecureSocket>[];
+      tlsA.listen((SecureSocket secure) async {
+        tlsSockets.add(secure);
+        try {
+          final buffer = BytesBuilder();
+          await for (final chunk in secure.timeout(
+            const Duration(seconds: 5),
+          )) {
+            buffer.add(chunk);
+            if (utf8
+                .decode(buffer.toBytes(), allowMalformed: true)
+                .contains('\r\n\r\n')) {
+              break;
+            }
+          }
+          secure.write(
+            'HTTP/1.1 401 Unauthorized\r\n'
+            'Content-Length: 0\r\n'
+            'Connection: keep-alive\r\n'
+            '\r\n',
+          );
+          await secure.flush();
+        } catch (_) {}
+      }, onError: (_) {});
+      final tlsB = await SecureServerSocket.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+        relayContext('b'),
+      );
+      var relaySawHttp = false;
+      tlsB.listen((SecureSocket secure) {
+        secure.listen(
+          (_) {
+            relaySawHttp = true;
+          },
+          onError: (_) {},
+          onDone: () {},
+        );
+      }, onError: (_) {});
+      final relay = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final relaySockets = <Socket>[];
+      void pipe(Socket a, Socket b) {
+        var shut = false;
+        void closeBoth() {
+          if (shut) {
+            return;
+          }
+          shut = true;
+          try {
+            a.destroy();
+          } catch (_) {}
+          try {
+            b.destroy();
+          } catch (_) {}
+        }
+
+        a.listen(b.add, onError: (_) => closeBoth(), onDone: closeBoth);
+        b.listen(a.add, onError: (_) => closeBoth(), onDone: closeBoth);
+      }
+
+      var connections = 0;
+      relay.listen(
+        (Socket socket) {
+          connections++;
+          final target = connections == 1 ? tlsA.port : tlsB.port;
+          relaySockets.add(socket);
+          Socket.connect(
+            InternetAddress.loopbackIPv4,
+            target,
+          ).then((Socket upstream) {
+            relaySockets.add(upstream);
+            pipe(socket, upstream);
+          }).catchError((_) {});
+        },
+        onError: (_) {},
+      );
+      final relayEnv = await _Env.make(
+        phonePem,
+        discover: () async => ['127.0.0.1:${relay.port}'],
+      );
+      try {
+        await expectLater(
+          relayEnv.service.pairWithCode(code, 'Test Phone', phonePem),
+          throwsA(isA<LinkError>()),
+        );
+        expect(relayEnv.service.store.loadSync(), isNull);
+        await Future.delayed(const Duration(milliseconds: 200));
+        expect(connections, 2);
+        expect(relaySawHttp, isFalse);
+      } finally {
+        for (final socket in relaySockets) {
+          try {
+            socket.destroy();
+          } catch (_) {}
+        }
+        for (final socket in tlsSockets) {
+          try {
+            socket.destroy();
+          } catch (_) {}
+        }
+        await relay.close();
+        await tlsA.close();
+        await tlsB.close();
+      }
     });
   });
 
@@ -600,6 +727,22 @@ void main() {
         fake.library = _library([_game(id: 'g1')]);
         final third = await env.service.refreshLibrary();
         expect(third.library.games.map((g) => g.id), ['g1']);
+        // Two refreshes at once share the running one: a single library
+        // request, and both callers see the same ETag and body.
+        fake.etag = 'etag-3';
+        fake.library = _library([_game(id: 'g1')]);
+        final before = fake.requests;
+        final pair = await Future.wait([
+          env.service.refreshLibrary(),
+          env.service.refreshLibrary(),
+        ]);
+        expect(pair[0].library.games.map((g) => g.id), ['g1']);
+        expect(pair[1].library.games.map((g) => g.id), ['g1']);
+        expect(fake.requests, before + 1);
+        final cached = env.service.cache.loadSync();
+        expect(cached, isNotNull);
+        expect(cached!.etag, 'etag-3');
+        expect(cached.library.games.map((g) => g.id), ['g1']);
       } finally {
         await fake.close();
       }
@@ -642,11 +785,21 @@ void main() {
       final first = await startFake();
       final env = await _Env.make(phonePem);
       var secondAddress = '';
+      var thirdAddress = '';
+      var discoverCalls = 0;
       final searching = LinkService(
         store: env.service.store,
         cache: env.service.cache,
-        discover: () async =>
-            secondAddress.isEmpty ? const [] : [secondAddress],
+        discover: () async {
+          discoverCalls++;
+          if (thirdAddress.isNotEmpty) {
+            return [thirdAddress];
+          }
+          if (secondAddress.isNotEmpty) {
+            return [secondAddress];
+          }
+          return const [];
+        },
         allowLoopback: true,
       );
       try {
@@ -673,6 +826,41 @@ void main() {
           expect(searching.store.loadSync()!.port, second.port);
         } finally {
           await second.close();
+        }
+        // Ten covers plus a refresh, all offline, run one search between
+        // them: covers never search and return null, the refresh finds
+        // the PC and the covers work again afterwards.
+        final third = await _FakePc.start(
+          certPath: '${certDir.path}/a-cert.pem',
+          keyPath: '${certDir.path}/a-key.pem',
+          key: codeKey,
+          token: first.token,
+          library: _library([_game(id: 'g1')]),
+          phones: phones,
+        );
+        thirdAddress = third.address;
+        discoverCalls = 0;
+        try {
+          final pending = await Future.wait([
+            for (var i = 0; i < 10; i++)
+              searching.artFile('g1', ArtKind.cover256, 'cover-v1'),
+            searching.refreshLibrary(),
+          ]);
+          for (var i = 0; i < 10; i++) {
+            expect(pending[i], isNull);
+          }
+          final found = pending[10] as LibraryRefresh;
+          expect(found.library.games.map((g) => g.id), ['g1']);
+          expect(discoverCalls, 1);
+          final cover = await searching.artFile(
+            'g1',
+            ArtKind.cover256,
+            'cover-v1',
+          );
+          expect(cover, isNotNull);
+          expect(await cover!.exists(), isTrue);
+        } finally {
+          await third.close();
         }
       } finally {
         await first.close();
@@ -820,6 +1008,35 @@ void main() {
         await expectLater(
           env.service.choose('nope'),
           throwsA(isA<LinkFailed>()),
+        );
+        // Any parse problem on a strange QR code is LinkFailed.
+        expect(
+          () => PairingInfo.parse(
+            'tsumige://pair?v=%FF',
+            allowLoopback: true,
+          ),
+          throwsA(isA<LinkFailed>()),
+        );
+        // A broken library answer is LinkFailed, not a raw format error.
+        fake.libraryRaw = Uint8List.fromList(utf8.encode('not json{'));
+        await expectLater(
+          env.service.refreshLibrary(),
+          throwsA(isA<LinkFailed>()),
+        );
+        fake.libraryRaw = null;
+        // A cache write failure still shows the library that arrived.
+        final blocker = File('${env.cache.path}/blocker');
+        await blocker.create(recursive: true);
+        final noCache = LinkService(
+          store: env.service.store,
+          cache: LinkCache(Directory(blocker.path)),
+          discover: () async => const [],
+          allowLoopback: true,
+        );
+        final refresh = await noCache.refreshLibrary();
+        expect(
+          refresh.library.games.map((g) => g.id),
+          ['g1', 'g2', 'g3'],
         );
       } finally {
         await fake.close();
