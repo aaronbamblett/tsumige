@@ -236,10 +236,27 @@ Future<Map<String, Object?>> _pair(
       .then((response) => response.json);
 }
 
-const _tenMinutes = Duration(minutes: 10);
+const _fiveMinutes = Duration(minutes: 5);
 
 String _pairToken(PhoneLink link) {
   return Uri.parse(link.newPairingCode().text).queryParameters['t']!;
+}
+
+String _b64(List<int> bytes) => base64Url.encode(bytes).replaceAll('=', '');
+
+List<int> _proofBytes(
+  List<int> key,
+  String tag,
+  List<int> serverHash,
+  List<int> phoneHash,
+  List<int> nonce,
+) {
+  return Hmac(sha256, key).convert([
+    ...utf8.encode(tag),
+    ...serverHash,
+    ...phoneHash,
+    ...nonce,
+  ]).bytes;
 }
 
 Future<void> _expectNoTmpLeftovers(Directory temp) async {
@@ -264,7 +281,7 @@ void main() {
     addTearDown(harness.close);
     final paired = harness.link.paired.first;
     final code = harness.link.newPairingCode();
-    expect(code.expiresAt.difference(harness.now), _tenMinutes);
+    expect(code.expiresAt.difference(harness.now), _fiveMinutes);
     final params = Uri.parse(code.text).queryParameters;
     expect(params['v'], '1');
     expect(params['a'], '127.0.0.1');
@@ -329,7 +346,7 @@ void main() {
     expect(reuse.status, 403);
     expect(reuse.json, {'error': 'code-expired'});
     final expiring = _pairToken(harness.link);
-    harness.now = harness.now.add(const Duration(minutes: 11));
+    harness.now = harness.now.add(const Duration(minutes: 6));
     final expired = await harness.post('/v1/pair', {
       'token': expiring,
       'name': 'Phone',
@@ -337,7 +354,7 @@ void main() {
     });
     expect(expired.status, 403);
     expect(expired.json, {'error': 'code-expired'});
-    harness.now = harness.now.subtract(const Duration(minutes: 11));
+    harness.now = harness.now.subtract(const Duration(minutes: 6));
     final cancelled = _pairToken(harness.link);
     harness.link.cancelPairingCode();
     final gone = await harness.post('/v1/pair', {
@@ -882,4 +899,159 @@ void main() {
     expect(authed.json, {'error': 'not-found'});
   });
 
+  test('pbkdf2 matches fixed vectors', () {
+    String hex(List<int> bytes) =>
+        bytes.map((e) => e.toRadixString(16).padLeft(2, '0')).join();
+    expect(
+      hex(pbkdf2HmacSha256(utf8.encode('password'), utf8.encode('salt'), 1, 32)),
+      '120fb6cffcf8b32c43e7225256c4f837a86548c'
+      '92ccc35480805987cb70be17b',
+    );
+    expect(
+      hex(pbkdf2HmacSha256(utf8.encode('password'), utf8.encode('salt'), 2, 32)),
+      'ae4d0c95af6b46d32d0adff928f06dd02a303f8ef'
+      '3c251dfd6e2d85a95474c43',
+    );
+    expect(
+      hex(
+        pbkdf2HmacSha256(utf8.encode('password'), utf8.encode('salt'), 4096, 32),
+      ),
+      'c5e478d59288c841aa530db6845c4c8d962893a0'
+      '01ce4e11a4963873aa98134a',
+    );
+    expect(hex(pairingKey('K7QX3MPD')), '8c303a890ebe5b5b5d539ce23e80285'
+        '0c68a67585cb015adce5d329334007b0b');
+  });
+
+  test('manual codes use only the allowed characters', () async {
+    final harness = await _startHarness();
+    addTearDown(harness.close);
+    final pattern = RegExp(r'^[ABCDEFGHJKMNPQRSTVWXYZ23456789]{4} '
+        r'[ABCDEFGHJKMNPQRSTVWXYZ23456789]{4}$');
+    final seen = <String>{};
+    for (var i = 0; i < 12; i++) {
+      final code = harness.link.newPairingCode();
+      expect(code.manual, matches(pattern));
+      expect(code.expiresAt.difference(harness.now), _fiveMinutes);
+      seen.add(code.manual);
+    }
+    expect(seen.length, greaterThan(1));
+  });
+
+  test('pairs with the typed code and answers with a checkable proof',
+      () async {
+    final harness = await _startHarness(
+      data: PhoneLibraryData(
+        games: [_simpleGame('g1')],
+        groups: [],
+        installed: {},
+        runningId: null,
+        runningOnPhone: false,
+      ),
+    );
+    addTearDown(harness.close);
+    final code = harness.link.newPairingCode();
+    final key = pairingKey(normalizeManualCode(code.manual));
+    final serverHash = sha256.convert(singleCertificateDer(_testCert)!).bytes;
+    final phoneHash = sha256.convert(singleCertificateDer(_testCert)!).bytes;
+    final nonce = List<int>.generate(16, (_) => Random().nextInt(256));
+    final response = await harness.post('/v1/pair-code', {
+      'name': '  My Phone\t',
+      'certificate': _testCert,
+      'nonce': _b64(nonce),
+      'proof': _b64(_proofBytes(key, 'phone', serverHash, phoneHash, nonce)),
+    });
+    expect(response.status, 200);
+    final body = response.json;
+    expect(body['phoneId'], 'phone-1');
+    expect(body['pcName'], 'TestPC');
+    expect(body['secret'], isA<String>());
+    expect(
+      body['proof'],
+      _b64(_proofBytes(key, 'pc', serverHash, phoneHash, nonce)),
+    );
+    final auth = 'Bearer ${body['phoneId']}.${body['secret']}';
+    final library = await harness.get('/v1/library', auth: auth);
+    expect(library.status, 200);
+  });
+
+  test('wrong codes, wrong hashes and replays give 403 and five ends both',
+      () async {
+    final harness = await _startHarness();
+    addTearDown(harness.close);
+    Future<_Response> pairCode(String manual, List<int> serverHash) {
+      final key = pairingKey(normalizeManualCode(manual));
+      final phoneHash = sha256.convert(singleCertificateDer(_testCert)!).bytes;
+      final nonce = List<int>.generate(16, (_) => Random().nextInt(256));
+      return harness.post('/v1/pair-code', {
+        'name': 'Phone',
+        'certificate': _testCert,
+        'nonce': _b64(nonce),
+        'proof': _b64(_proofBytes(key, 'phone', serverHash, phoneHash, nonce)),
+      });
+    }
+
+    final code = harness.link.newPairingCode();
+    final token = Uri.parse(code.text).queryParameters['t']!;
+    final serverHash = sha256.convert(singleCertificateDer(_testCert)!).bytes;
+    final wrongHash = sha256.convert([1, 2, 3]).bytes;
+    var wrong = await pairCode('AAAAAAAA', serverHash);
+    expect(wrong.status, 403);
+    expect(wrong.json, {'error': 'code-expired'});
+    wrong = await pairCode(code.manual, wrongHash);
+    expect(wrong.status, 403);
+    expect(wrong.json, {'error': 'code-expired'});
+    final key = pairingKey(normalizeManualCode(code.manual));
+    final phoneHash = sha256.convert(singleCertificateDer(_testCert)!).bytes;
+    final nonce = List<int>.generate(16, (_) => Random().nextInt(256));
+    final proof = _b64(_proofBytes(key, 'phone', serverHash, phoneHash, nonce));
+    final good = await harness.post('/v1/pair-code', {
+      'name': 'Phone',
+      'certificate': _testCert,
+      'nonce': _b64(nonce),
+      'proof': proof,
+    });
+    expect(good.status, 200);
+    final replay = await harness.post('/v1/pair-code', {
+      'name': 'Phone',
+      'certificate': _testCert,
+      'nonce': _b64(nonce),
+      'proof': proof,
+    });
+    expect(replay.status, 403);
+    expect(replay.json, {'error': 'code-expired'});
+    final reuse = await harness.post('/v1/pair', {
+      'token': token,
+      'name': 'Phone',
+      'certificate': _testCert,
+    });
+    expect(reuse.status, 403);
+
+    final next = harness.link.newPairingCode();
+    final nextToken = Uri.parse(next.text).queryParameters['t']!;
+    final nextHash = sha256.convert(singleCertificateDer(_testCert)!).bytes;
+    for (var i = 0; i < 3; i++) {
+      final attempt = await harness.post('/v1/pair', {
+        'token': 'wrong-$i',
+        'name': 'Phone',
+        'certificate': _testCert,
+      });
+      expect(attempt.status, 403);
+    }
+    for (var i = 0; i < 2; i++) {
+      final attempt = await pairCode('AAAAAAAA', nextHash);
+      expect(attempt.status, 403);
+      expect(attempt.json, {'error': 'code-expired'});
+    }
+    final killedCode = await pairCode(next.manual, nextHash);
+    expect(killedCode.status, 403);
+    expect(killedCode.json, {'error': 'code-expired'});
+    final killedToken = await harness.post('/v1/pair', {
+      'token': nextToken,
+      'name': 'Phone',
+      'certificate': _testCert,
+    });
+    expect(killedToken.status, 403);
+    expect(killedToken.json, {'error': 'code-expired'});
+  });
 }

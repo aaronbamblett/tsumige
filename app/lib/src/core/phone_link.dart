@@ -7,6 +7,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
@@ -22,12 +23,16 @@ import 'phone_host.dart';
 
 const int _maxBodyBytes = 16 * 1024;
 const int _maxDrainedBytes = 1024 * 1024;
-const Duration _pairingLifetime = Duration(minutes: 10);
+const Duration _pairingLifetime = Duration(minutes: 5);
 const int _maxWrongTokens = 5;
 const int _maxConnections = 32;
 const Duration _idleTimeout = Duration(seconds: 30);
 const Duration _defaultBodyTimeout = Duration(seconds: 10);
 const String _streamApp = 'Tsumige';
+const String _pairSalt = 'tsumige-pair-v1';
+const int _pairRounds = 200000;
+const int _pairKeyLength = 32;
+const String _manualAlphabet = 'ABCDEFGHJKMNPQRSTVWXYZ23456789';
 
 class PhoneLibraryData {
   PhoneLibraryData({
@@ -62,16 +67,28 @@ abstract class PhoneLinkPhones {
 }
 
 class PairingCode {
-  PairingCode({required this.text, required this.expiresAt});
+  PairingCode({
+    required this.text,
+    required this.manual,
+    required this.expiresAt,
+  });
 
   final String text;
+  final String manual;
   final DateTime expiresAt;
 }
 
 class _Pairing {
-  _Pairing({required this.token, required this.expiresAt});
+  _Pairing({
+    required this.token,
+    required this.code,
+    required this.key,
+    required this.expiresAt,
+  });
 
   final String token;
+  final String code;
+  final Future<List<int>> key;
   final DateTime expiresAt;
 }
 
@@ -89,6 +106,53 @@ class _BodyDropped implements Exception {
   const _BodyDropped();
 }
 
+/// PBKDF2 with HMAC-SHA256. Public so tests can check it against a vector.
+List<int> pbkdf2HmacSha256(
+  List<int> password,
+  List<int> salt,
+  int rounds,
+  int dkLength,
+) {
+  final out = <int>[];
+  var block = 1;
+  while (out.length < dkLength) {
+    var u = Hmac(sha256, password).convert([
+      ...salt,
+      block >> 24 & 0xFF,
+      block >> 16 & 0xFF,
+      block >> 8 & 0xFF,
+      block & 0xFF,
+    ]).bytes;
+    final x = List<int>.from(u);
+    for (var i = 1; i < rounds; i++) {
+      u = Hmac(sha256, password).convert(u).bytes;
+      for (var j = 0; j < x.length; j++) {
+        x[j] ^= u[j];
+      }
+    }
+    out.addAll(x);
+    block++;
+  }
+  return out.sublist(0, dkLength);
+}
+
+/// The pairing key for a manual code, without separators.
+List<int> pairingKey(String code) => pbkdf2HmacSha256(
+      utf8.encode(code),
+      utf8.encode(_pairSalt),
+      _pairRounds,
+      _pairKeyLength,
+    );
+
+/// A manual code as the user may type it: case, spaces and dashes ignored.
+String normalizeManualCode(String input) =>
+    input.toUpperCase().replaceAll(RegExp(r'[ \-]'), '');
+
+/// The pairing key for one code, derived off the event loop. Top-level so
+/// the closure sent to the isolate never captures the server.
+Future<List<int>> _derivePairingKey(String code) =>
+    Isolate.run(() => pairingKey(code));
+
 String _base64(List<int> bytes) =>
     base64Url.encode(bytes).replaceAll('=', '');
 
@@ -98,6 +162,21 @@ bool _constantTimeEquals(List<int> a, List<int> b) {
     diff |= a[i] ^ b[i];
   }
   return diff == 0;
+}
+
+List<int> _pairProof(
+  List<int> key,
+  String tag,
+  List<int> serverHash,
+  List<int> phoneHash,
+  List<int> nonce,
+) {
+  return Hmac(sha256, key).convert([
+    ...utf8.encode(tag),
+    ...serverHash,
+    ...phoneHash,
+    ...nonce,
+  ]).bytes;
 }
 
 ContentType _artContentType(String path) {
@@ -148,6 +227,7 @@ class PhoneLink {
   HttpServer? _server;
   StreamSubscription<HttpRequest>? _subscription;
   String? _address;
+  List<int>? _certDer;
   String? _certHash;
   _Pairing? _pairing;
   int _wrongTokens = 0;
@@ -214,6 +294,7 @@ class PhoneLink {
       throw const PhoneHostException('The phone link could not be started.');
     }
     server.idleTimeout = _idleTimeout;
+    _certDer = der;
     _certHash = _base64(sha256.convert(der).bytes);
     _address = address;
     _server = server;
@@ -224,6 +305,7 @@ class PhoneLink {
     final server = _server;
     _server = null;
     _address = null;
+    _certDer = null;
     _certHash = null;
     await _subscription?.cancel();
     _subscription = null;
@@ -240,12 +322,22 @@ class PhoneLink {
     final token = _base64(
       List<int>.generate(32, (_) => random.nextInt(256)),
     );
+    final code = String.fromCharCodes(
+      List<int>.generate(
+        8,
+        (_) => _manualAlphabet.codeUnitAt(
+          random.nextInt(_manualAlphabet.length),
+        ),
+      ),
+    );
     final expiresAt = clock().add(_pairingLifetime);
-    _pairing = _Pairing(token: token, expiresAt: expiresAt);
+    final key = _derivePairingKey(code);
+    _pairing = _Pairing(token: token, code: code, key: key, expiresAt: expiresAt);
     _wrongTokens = 0;
     return PairingCode(
       text: 'tsumige://pair?v=1&a=$address&p=${server.port}'
           '&c=$certHash&t=$token',
+      manual: '${code.substring(0, 4)} ${code.substring(4)}',
       expiresAt: expiresAt,
     );
   }
@@ -361,7 +453,8 @@ class PhoneLink {
       segments = const ['v1', 'unknown-path'];
     }
     final pairPath = _matches(segments, const ['v1', 'pair']);
-    if (!pairPath && !await _isPaired(request)) {
+    final pairCodePath = _matches(segments, const ['v1', 'pair-code']);
+    if (!pairPath && !pairCodePath && !await _isPaired(request)) {
       throw const _HttpError(HttpStatus.unauthorized, 'not-paired');
     }
     if (pairPath) {
@@ -369,6 +462,13 @@ class PhoneLink {
         throw const _HttpError(HttpStatus.methodNotAllowed, 'method-not-allowed');
       }
       await _servePair(request);
+      return;
+    }
+    if (pairCodePath) {
+      if (request.method != 'POST') {
+        throw const _HttpError(HttpStatus.methodNotAllowed, 'method-not-allowed');
+      }
+      await _servePairCode(request);
       return;
     }
     if (_matches(segments, const ['v1', 'library'])) {
@@ -519,11 +619,61 @@ class PhoneLink {
     await _storeAndAnswer(request, name, certificate);
   }
 
+  Future<void> _servePairCode(HttpRequest request) async {
+    final body = await _readJsonBody(request);
+    final name = body['name'];
+    final certificate = body['certificate'];
+    final nonceText = body['nonce'];
+    final proofText = body['proof'];
+    if (name is! String ||
+        certificate is! String ||
+        nonceText is! String ||
+        proofText is! String) {
+      throw const _HttpError(HttpStatus.badRequest, 'bad-request');
+    }
+    final phoneDer = singleCertificateDer(certificate);
+    final List<int> nonce;
+    final List<int> proof;
+    try {
+      nonce = base64Url.decode(base64Url.normalize(nonceText));
+      proof = base64Url.decode(base64Url.normalize(proofText));
+    } catch (_) {
+      throw const _HttpError(HttpStatus.badRequest, 'bad-request');
+    }
+    if (phoneDer == null || nonce.length != 16 || proof.length != 32) {
+      throw const _HttpError(HttpStatus.badRequest, 'bad-request');
+    }
+    final pairing = _pairing;
+    if (pairing == null || clock().isAfter(pairing.expiresAt)) {
+      throw const _HttpError(HttpStatus.forbidden, 'code-expired');
+    }
+    final key = await pairing.key;
+    if (!identical(_pairing, pairing) ||
+        clock().isAfter(pairing.expiresAt)) {
+      throw const _HttpError(HttpStatus.forbidden, 'code-expired');
+    }
+    final certDer = _certDer;
+    if (certDer == null) {
+      throw const _HttpError(HttpStatus.forbidden, 'code-expired');
+    }
+    final serverHash = sha256.convert(certDer).bytes;
+    final phoneHash = sha256.convert(phoneDer).bytes;
+    final expected = _pairProof(key, 'phone', serverHash, phoneHash, nonce);
+    if (!_constantTimeEquals(proof, expected)) {
+      _countWrongToken(pairing);
+      throw const _HttpError(HttpStatus.forbidden, 'code-expired');
+    }
+    _spendPairing(pairing);
+    final replyProof = _base64(_pairProof(key, 'pc', serverHash, phoneHash, nonce));
+    await _storeAndAnswer(request, name, certificate, proof: replyProof);
+  }
+
   Future<void> _storeAndAnswer(
     HttpRequest request,
     String name,
-    String certificate,
-  ) async {
+    String certificate, {
+    String? proof,
+  }) async {
     final PhoneDevice device;
     try {
       device = await phones.add(cleanPhoneName(name), certificate);
@@ -556,6 +706,7 @@ class PhoneLink {
         'app': _streamApp,
       },
     };
+    if (proof != null) answer['proof'] = proof;
     await _sendJson(request, HttpStatus.ok, answer);
   }
 
