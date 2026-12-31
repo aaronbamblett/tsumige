@@ -180,7 +180,6 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     public static volatile boolean tsumigeQuitRequested;
     public static Game tsumigeCurrent;
     private boolean tsumigeEndReported;
-    private boolean tsumigeLaunching;
     private android.view.View tsumigeConnectingView;
     private TsumigeTheme tsumigeTheme;
     private TsumigeMenu tsumigeMenu;
@@ -623,11 +622,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 new Runnable() {
                     @Override
                     public void run() {
-                        if (self.tsumigeLaunching) {
-                            self.tsumigeQuitGame();
-                        } else {
-                            self.finish();
-                        }
+                        self.finish();
                     }
                 });
         addContentView(tsumigeConnectingView, new android.view.ViewGroup.LayoutParams(
@@ -643,7 +638,6 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     }
 
     public void tsumigeShowReady() {
-        tsumigeLaunching = false;
         hideTsumigeConnecting();
     }
 
@@ -673,11 +667,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             tsumigeMenu.hideQuit();
         } else if (tsumigeMenu != null && tsumigeMenu.isShowing()) {
             closeTsumigeMenu();
-        } else if (!connected) {
-            // While connecting, back does the same as Cancel.
+        } else if (!connected || tsumigeConnectingView != null) {
+            // While connecting or launching, back does the same as Cancel.
             finish();
-        } else if (tsumigeLaunching) {
-            tsumigeQuitGame();
         } else {
             openTsumigeMenu();
         }
@@ -718,7 +710,6 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             return;
         }
         tsumigeEndReported = true;
-        tsumigeLaunching = false;
         hideTsumigeConnecting();
         if (tsumigeListener != null) {
             tsumigeListener.onEnded(end, message, code);
@@ -2664,7 +2655,6 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                tsumigeLaunching = true;
                 TsumigeConnecting.showLaunching(tsumigeConnectingView);
 
                 connected = true;
