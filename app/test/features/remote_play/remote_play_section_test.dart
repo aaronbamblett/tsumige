@@ -15,6 +15,7 @@ import 'package:tsumige/src/core/phone_link.dart';
 import 'package:tsumige/src/features/library/domain/launch_actions.dart';
 import 'package:tsumige/src/features/remote_play/presentation/remote_play_section.dart';
 import 'package:tsumige/src/features/remote_play/remote_play_controller.dart';
+import 'package:tsumige/src/features/remote_play/remote_play_qr.dart';
 import 'package:tsumige/src/features/remote_play/remote_play_library.dart';
 import 'package:tsumige/src/utils/prefs/prefs_mixin.dart';
 
@@ -94,6 +95,7 @@ class _FakeLink implements RemotePlayLink {
   int newCodeCalls = 0;
   int cancelCalls = 0;
   final List<String> unpairs = [];
+  Object? failRemove;
   PairingCode? Function(int call)? makeCode;
 
   final _paired = StreamController<PhoneDevice>.broadcast();
@@ -133,6 +135,8 @@ class _FakeLink implements RemotePlayLink {
 
   @override
   Future<void> removePhone(String id) async {
+    final failure = failRemove;
+    if (failure != null) throw failure;
     unpairs.add(id);
   }
 
@@ -289,6 +293,48 @@ void main() {
     expect(link.newCodeCalls, greaterThanOrEqualTo(2));
   });
 
+  testWidgets('a renewed code repaints the QR', (tester) async {
+    final firstText =
+        'tsumige://pair?v=1&a=192.168.1.20&p=48170&c=${'A' * 43}&t=${'B' * 43}';
+    final secondText =
+        'tsumige://pair?v=1&a=192.168.1.20&p=48170&c=${'C' * 43}&t=${'D' * 43}';
+    final host = _FakeHost();
+    final link = _FakeLink();
+    link.makeCode = (call) => call == 1
+        ? PairingCode(
+            text: firstText,
+            manual: 'AAAA 1111',
+            expiresAt: DateTime.now()
+                .toUtc()
+                .subtract(const Duration(seconds: 1)),
+          )
+        : PairingCode(
+            text: secondText,
+            manual: 'BBBB 2222',
+            expiresAt: DateTime.now().toUtc().add(const Duration(minutes: 5)),
+          );
+    addTearDown(link.dispose);
+    await _pumpSection(tester, host: host, link: link);
+
+    await tester.tap(find.byKey(const Key('remote-play-switch')));
+    await _pumpUntil(tester, find.byKey(const Key('remote-play-qr')));
+    RemotePlayQrPainter currentQr() => tester
+        .widget<CustomPaint>(
+          find.descendant(
+            of: find.byKey(const Key('remote-play-qr')),
+            matching: find.byType(CustomPaint),
+          ),
+        )
+        .painter as RemotePlayQrPainter;
+    final before = currentQr();
+    await tester.pump(const Duration(seconds: 2));
+    await _pumpUntil(tester, find.text('BBBB 2222'));
+
+    final after = currentQr();
+    expect(after.image.moduleCount, before.image.moduleCount);
+    expect(after.shouldRepaint(before), isTrue);
+  });
+
   testWidgets('the code is cancelled when the page closes', (tester) async {
     final host = _FakeHost();
     final link = _FakeLink();
@@ -352,5 +398,42 @@ void main() {
     await _pumpUntil(tester, find.byKey(const Key('remote-play-qr')));
 
     expect(find.byKey(const Key('remote-play-message')), findsNothing);
+  });
+
+  testWidgets('offline shows neither code', (tester) async {
+    final host = _FakeHost()..address = null;
+    final link = _FakeLink();
+    link.makeCode = (_) => _code('K7QX 3MPD');
+    addTearDown(link.dispose);
+    await _pumpSection(tester, host: host, link: link);
+
+    await tester.tap(find.byKey(const Key('remote-play-switch')));
+    await _pumpUntil(tester, find.byKey(const Key('remote-play-offline')));
+
+    expect(find.byKey(const Key('remote-play-qr')), findsNothing);
+    expect(find.byKey(const Key('remote-play-code')), findsNothing);
+  });
+
+  testWidgets('a failed unpair shows the message', (tester) async {
+    final host = _FakeHost();
+    final link = _FakeLink();
+    link.makeCode = (_) => _code('K7QX 3MPD');
+    addTearDown(link.dispose);
+    await _pumpSection(tester, host: host, link: link);
+
+    await tester.tap(find.byKey(const Key('remote-play-switch')));
+    await _pumpUntil(tester, find.byKey(const Key('remote-play-qr')));
+    host.devices = [const PhoneDevice(id: 'p1', name: 'Pixel 9 Pro')];
+    link._paired.add(const PhoneDevice(id: 'p1', name: 'Pixel 9 Pro'));
+    await _pumpUntil(tester, find.text('Pixel 9 Pro'));
+
+    link.failRemove = const PhoneHostException('Could not unpair.');
+    await tester.tap(find.byKey(const Key('remote-play-unpair-p1')));
+    await _settle(tester);
+    await tester.tap(find.text('Unpair').last);
+    await _pumpUntil(tester, find.text('Could not unpair.'));
+
+    expect(find.byKey(const Key('remote-play-unpair-message')), findsOneWidget);
+    expect(find.text('Pixel 9 Pro'), findsOneWidget);
   });
 }

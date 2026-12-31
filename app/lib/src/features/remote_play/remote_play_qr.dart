@@ -18,35 +18,46 @@ class RemotePlayQr extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final image = remotePlayQrImage(text);
+    final side = image.moduleCount + 8;
+    // Even pixels per module, at least eight: the code still scans halved.
+    var px = ((size / side).ceil() / 2).ceil() * 2;
+    if (px < 8) px = 8;
+    final full = (px * side).toDouble();
     return Container(
       key: const Key('remote-play-qr'),
-      width: size,
-      height: size,
+      width: full,
+      height: full,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: const Color(0xFFF3EEFB),
         borderRadius: BorderRadius.circular(14),
       ),
-      child: CustomPaint(painter: RemotePlayQrPainter(remotePlayQrImage(text))),
+      child: CustomPaint(painter: RemotePlayQrPainter(image, text)),
     );
   }
 }
 
 class RemotePlayQrPainter extends CustomPainter {
-  RemotePlayQrPainter(this.image);
+  RemotePlayQrPainter(this.image, this.text);
 
   final QrImage image;
+  final String text;
 
   @override
   void paint(Canvas canvas, Size size) {
     final side = image.moduleCount + 8;
-    final cell = size.shortestSide / side;
+    var cell = (size.shortestSide / side).floor();
+    if (cell < 1) cell = 1;
+    final px = cell.toDouble();
+    final dx = (size.width - px * side) / 2;
+    final dy = (size.height - px * side) / 2;
     final dark = Paint()..color = const Color(0xFF211A33);
     for (var row = 0; row < image.moduleCount; row++) {
       for (var col = 0; col < image.moduleCount; col++) {
         if (image.isDark(row, col)) {
           canvas.drawRect(
-            Rect.fromLTWH((col + 4) * cell, (row + 4) * cell, cell, cell),
+            Rect.fromLTWH(dx + (col + 4) * px, dy + (row + 4) * px, px, px),
             dark,
           );
         }
@@ -55,6 +66,5 @@ class RemotePlayQrPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant RemotePlayQrPainter old) =>
-      old.image.moduleCount != image.moduleCount;
+  bool shouldRepaint(covariant RemotePlayQrPainter old) => old.text != text;
 }

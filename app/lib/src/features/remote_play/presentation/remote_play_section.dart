@@ -50,11 +50,8 @@ class _RemotePlaySectionState extends ConsumerState<RemotePlaySection> {
   @override
   void initState() {
     super.initState();
-    _pairedSub = _link.paired.listen((_) {
-      _controller.refreshPhones();
-      _renew();
-    });
-    _maybeCode();
+    _pairedSub = _link.paired.listen((_) => _requestCode(force: true));
+    _requestCode();
     _tick = Timer.periodic(const Duration(seconds: 1), (_) => _onTick());
   }
 
@@ -72,30 +69,18 @@ class _RemotePlaySectionState extends ConsumerState<RemotePlaySection> {
     if (!mounted) return;
     final code = _code;
     if (code == null) {
-      _maybeCode();
+      _requestCode();
       return;
     }
     if (!DateTime.now().toUtc().isAfter(code.expiresAt)) {
       setState(() {});
       return;
     }
-    _renew();
+    _requestCode(force: true);
   }
 
-  void _maybeCode() {
-    if (_code != null) return;
-    if (ref.read(remotePlayControllerProvider).phase != RemotePlayPhase.on) {
-      return;
-    }
-    try {
-      final code = _link.newPairingCode();
-      if (mounted) setState(() => _code = code);
-    } on PhoneHostException {
-      _code = null;
-    }
-  }
-
-  void _renew() {
+  void _requestCode({bool force = false}) {
+    if (!force && _code != null) return;
     if (ref.read(remotePlayControllerProvider).phase != RemotePlayPhase.on) {
       return;
     }
@@ -137,7 +122,7 @@ class _RemotePlaySectionState extends ConsumerState<RemotePlaySection> {
     final enabled = ref.watch(remotePlayEnabledProvider);
     final everStarted = ref.watch(remotePlayEverStartedProvider);
     ref.listen<RemotePlayState>(remotePlayControllerProvider, (_, next) {
-      if (next.phase == RemotePlayPhase.on) _maybeCode();
+      if (next.phase == RemotePlayPhase.on) _requestCode();
       if (next.phase != RemotePlayPhase.on && _code != null) {
         setState(() => _code = null);
       }
@@ -221,7 +206,23 @@ class _RemotePlaySectionState extends ConsumerState<RemotePlaySection> {
         ];
       case RemotePlayPhase.starting:
         return [
-          const Text('Starting Sunshine…', key: Key('remote-play-starting')),
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Starting Sunshine…',
+                  key: Key('remote-play-starting'),
+                ),
+              ),
+              BrandGlassButton(
+                key: const Key('remote-play-cancel'),
+                height: 40,
+                expand: false,
+                onPressed: () => _controller.disable(),
+                label: const Text('Cancel'),
+              ),
+            ],
+          ),
           if (!everStarted) ...[
             const SizedBox(height: 12),
             const Text(
@@ -230,21 +231,10 @@ class _RemotePlaySectionState extends ConsumerState<RemotePlaySection> {
               key: Key('remote-play-kde'),
             ),
           ],
-          const SizedBox(height: 12),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: BrandGlassButton(
-              key: const Key('remote-play-cancel'),
-              height: 40,
-              expand: false,
-              onPressed: () => _controller.disable(),
-              label: const Text('Cancel'),
-            ),
-          ),
         ];
       case RemotePlayPhase.on:
         return [
-          _pairGroup(context, state),
+          _pairGroup(context, state, code: state.offline ? null : _code),
           if (state.offline) ...[
             const SizedBox(height: 12),
             const Text(
@@ -259,107 +249,157 @@ class _RemotePlaySectionState extends ConsumerState<RemotePlaySection> {
         ];
       case RemotePlayPhase.failed:
         return [
-          Text(
-            state.message ?? 'Remote Play could not be started.',
-            key: const Key('remote-play-message'),
-          ),
-          const SizedBox(height: 12),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: BrandGlassButton(
-              key: const Key('remote-play-retry'),
-              height: 40,
-              expand: false,
-              onPressed: () => _controller.retry(),
-              label: const Text('Retry'),
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  state.message ?? 'Remote Play could not be started.',
+                  key: const Key('remote-play-message'),
+                ),
+              ),
+              BrandGlassButton(
+                key: const Key('remote-play-retry'),
+                height: 40,
+                expand: false,
+                onPressed: () => _controller.retry(),
+                label: const Text('Retry'),
+              ),
+            ],
           ),
         ];
     }
   }
 
-  Widget _pairGroup(BuildContext context, RemotePlayState state) {
+  Widget _stepText(int i) {
+    if (i == 1) {
+      return const Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(text: 'Tap '),
+            TextSpan(
+              text: 'Scan QR code',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+          ],
+        ),
+      );
+    }
+    return Text(_pairSteps[i]);
+  }
+
+  Widget _pairGroup(
+    BuildContext context,
+    RemotePlayState state, {
+    PairingCode? code,
+  }) {
     final theme = Theme.of(context);
     final muted = theme.colorScheme.onSurfaceVariant;
-    final code = _code;
-    return SettingsGroup(
-      title: 'Pair a phone',
-      divider: state.phones.isEmpty,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (var i = 0; i < _pairSteps.length; i++) ...[
-                  Row(
-                    children: [
-                      Container(
-                        width: 22,
-                        height: 22,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          border: Border.all(color: theme.colorScheme.outline),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Pair a phone', style: theme.textTheme.titleMedium),
+                  const SizedBox(height: 12),
+                  for (var i = 0; i < _pairSteps.length; i++) ...[
+                    Row(
+                      children: [
+                        Container(
+                          width: 22,
+                          height: 22,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: theme.colorScheme.primary,
+                          ),
+                          child: Text(
+                            '${i + 1}',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onPrimary,
+                            ),
+                          ),
                         ),
-                        child: Text(
-                          '${i + 1}',
-                          style: theme.textTheme.bodySmall,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(child: Text(_pairSteps[i])),
-                    ],
-                  ),
-                  if (i < _pairSteps.length - 1) const SizedBox(height: 14),
-                ],
-                if (code != null) ...[
-                  const SizedBox(height: 20),
-                  Text(
-                    'Or enter this code on your phone',
-                    style: theme.textTheme.bodySmall?.copyWith(color: muted),
-                  ),
-                  const SizedBox(height: 6),
-                  SelectableText(
-                    code.manual,
-                    key: const Key('remote-play-code'),
-                    style: theme.textTheme.headlineSmall?.copyWith(
-                      letterSpacing: 2,
+                        const SizedBox(width: 12),
+                        Expanded(child: _stepText(i)),
+                      ],
                     ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    _expiryText(code.expiresAt),
-                    key: const Key('remote-play-expiry'),
-                    style: theme.textTheme.bodySmall?.copyWith(color: muted),
-                  ),
+                    if (i < _pairSteps.length - 1) const SizedBox(height: 14),
+                  ],
+                  if (code != null) ...[
+                    const SizedBox(height: 20),
+                    Text(
+                      'Or enter this code on your phone',
+                      style: theme.textTheme.bodySmall?.copyWith(color: muted),
+                    ),
+                    const SizedBox(height: 6),
+                    SelectableText(
+                      code.manual,
+                      key: const Key('remote-play-code'),
+                      style: theme.textTheme.headlineSmall?.copyWith(
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 2,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      _expiryText(code.expiresAt),
+                      key: const Key('remote-play-expiry'),
+                      style: theme.textTheme.bodySmall?.copyWith(color: muted),
+                    ),
+                  ],
                 ],
-              ],
+              ),
+            ),
+            if (code != null) ...[
+              const SizedBox(width: 24),
+              RemotePlayQr(text: code.text),
+            ],
+          ],
+        ),
+        if (state.phones.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            child: Divider(
+              height: 1,
+              color: theme.colorScheme.outlineVariant,
             ),
           ),
-          if (code != null) ...[
-            const SizedBox(width: 24),
-            RemotePlayQr(text: code.text),
-          ],
-        ],
-      ),
+      ],
     );
   }
 
   Widget _devicesGroup(BuildContext context, RemotePlayState state) {
+    final accent = brandBrightAccent(Theme.of(context).colorScheme);
     return SettingsGroup(
       title: 'Paired devices',
       divider: false,
       child: Column(
         key: const Key('remote-play-devices'),
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (state.message != null && !state.offline)
+            Padding(
+              padding: const EdgeInsets.only(top: 14),
+              child: Text(
+                state.message!,
+                key: const Key('remote-play-unpair-message'),
+              ),
+            ),
           for (final device in state.phones)
             Padding(
               padding: const EdgeInsets.only(top: 14),
               child: Row(
                 children: [
-                  const Icon(FluentIcons.phone_24_regular, size: 22),
+                  Icon(
+                    FluentIcons.phone_24_regular,
+                    size: 22,
+                    color: accent,
+                  ),
                   const SizedBox(width: 14),
                   Expanded(child: Text(device.name)),
                   BrandGlassButton(
