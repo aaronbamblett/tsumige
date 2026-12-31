@@ -7,8 +7,12 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:qr/qr.dart';
 
-QrImage remotePlayQrImage(String text) =>
-    QrImage(QrCode(payload: QrPayload.fromString(text)));
+QrImage remotePlayQrImage(String text) => QrImage(
+  QrCode(
+    payload: QrPayload.fromString(text),
+    errorCorrectLevel: QrErrorCorrectLevel.low,
+  ),
+);
 
 class RemotePlayQr extends StatelessWidget {
   const RemotePlayQr({super.key, required this.text, this.size = 220});
@@ -18,35 +22,43 @@ class RemotePlayQr extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final image = remotePlayQrImage(text);
+    final side = image.moduleCount + 8;
+    final px = (size / side).ceil();
+    final full = (px * side).toDouble();
     return Container(
       key: const Key('remote-play-qr'),
-      width: size,
-      height: size,
+      width: full,
+      height: full,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: const Color(0xFFF3EEFB),
         borderRadius: BorderRadius.circular(14),
       ),
-      child: CustomPaint(painter: RemotePlayQrPainter(remotePlayQrImage(text))),
+      child: CustomPaint(painter: RemotePlayQrPainter(image, text)),
     );
   }
 }
 
 class RemotePlayQrPainter extends CustomPainter {
-  RemotePlayQrPainter(this.image);
+  RemotePlayQrPainter(this.image, this.text);
 
   final QrImage image;
+  final String text;
 
   @override
   void paint(Canvas canvas, Size size) {
     final side = image.moduleCount + 8;
-    final cell = size.shortestSide / side;
+    final cell = (size.shortestSide / side).floor();
+    final px = cell.toDouble();
+    final dx = (size.width - px * side) / 2;
+    final dy = (size.height - px * side) / 2;
     final dark = Paint()..color = const Color(0xFF211A33);
     for (var row = 0; row < image.moduleCount; row++) {
       for (var col = 0; col < image.moduleCount; col++) {
         if (image.isDark(row, col)) {
           canvas.drawRect(
-            Rect.fromLTWH((col + 4) * cell, (row + 4) * cell, cell, cell),
+            Rect.fromLTWH(dx + (col + 4) * px, dy + (row + 4) * px, px, px),
             dark,
           );
         }
@@ -55,6 +67,5 @@ class RemotePlayQrPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant RemotePlayQrPainter old) =>
-      old.image.moduleCount != image.moduleCount;
+  bool shouldRepaint(covariant RemotePlayQrPainter old) => old.text != text;
 }

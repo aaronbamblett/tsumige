@@ -28,13 +28,13 @@ import 'package:tsumige/src/utils/platform/platform_runtime.dart';
 import 'package:tsumige/src/utils/prefs/prefs_mixin.dart';
 import 'package:tsumige/src/utils/theme/app_theme_builder.dart';
 
-const _shotDir = '/var/tmp/tsumige-work/phone-ui/built';
-const _pairText =
-    'tsumige://pair?v=1&a=192.168.1.20&p=48170&c=ABC123&t=tok99';
+final String _pairText =
+    'tsumige://pair?v=1&a=192.168.1.20&p=48170&c=${'H' * 43}&t=${'T' * 43}';
 
 class _FakeHost implements PhoneHost {
   bool installed = true;
   bool running = false;
+  String? address = '192.168.1.20';
   Completer<void>? gateInstall;
   Completer<void>? gateStart;
   Object? failStart;
@@ -84,7 +84,7 @@ class _FakeHost implements PhoneHost {
   Future<bool> get isRunning async => running;
 
   @override
-  Future<String?> lookupAddress() async => '192.168.1.20';
+  Future<String?> lookupAddress() async => address;
 
   @override
   Future<List<PhoneDevice>> phones() async => const [
@@ -241,7 +241,12 @@ Future<void> _pumpUntil(
   expect(finder, findsWidgets);
 }
 
-Future<void> _shot(WidgetTester tester, GlobalKey key, String name) async {
+Future<void> _shot(
+  WidgetTester tester,
+  GlobalKey key,
+  String dir,
+  String name,
+) async {
   final boundary =
       key.currentContext!.findRenderObject() as RenderRepaintBoundary;
   final bytes = await tester.runAsync(() async {
@@ -249,21 +254,25 @@ Future<void> _shot(WidgetTester tester, GlobalKey key, String name) async {
     final data = await image.toByteData(format: ImageByteFormat.png);
     return data!.buffer.asUint8List();
   });
-  File('$_shotDir/$name').writeAsBytesSync(bytes!, flush: true);
+  File('$dir/$name').writeAsBytesSync(bytes!, flush: true);
 }
 
 void main() {
   setUpAll(_loadRealFonts);
 
-  testWidgets('remote play settings shots', tags: ['remote-play-shot'], (
-    tester,
-  ) async {
+  testWidgets(
+    'remote play settings shots',
+    tags: ['remote-play-shot'],
+    skip: Platform.environment['TSUMIGE_SHOTS'] == null,
+    (tester) async {
     tester.view.physicalSize = const Size(2560, 1800);
     tester.view.devicePixelRatio = 2;
     addTearDown(() {
       tester.view.resetPhysicalSize();
       tester.view.resetDevicePixelRatio();
     });
+    final shotDir = '${Platform.environment['TSUMIGE_SHOTS']!}/built';
+    Directory(shotDir).createSync(recursive: true);
     SettingsDialog.lastSection = SettingsSection.remotePlay;
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
@@ -278,7 +287,7 @@ void main() {
     final shotKey = GlobalKey();
     final theme = buildAppTheme(
       theme: kDefaultAppTheme,
-      brightness: Brightness.light,
+      brightness: Brightness.dark,
       customSeed: const Color(0xFF7C7BFF),
     );
     await tester.pumpWidget(
@@ -313,24 +322,33 @@ void main() {
       ),
     );
     await tester.pump();
-    await _shot(tester, shotKey, 'pc-off.png');
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await _shot(tester, shotKey, shotDir, 'pc-off.png');
 
     host.gateInstall = Completer<void>();
     await tester.tap(find.byKey(const Key('remote-play-switch')));
     await _pumpUntil(tester, find.byKey(const Key('remote-play-progress')));
-    await _shot(tester, shotKey, 'pc-downloading.png');
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await _shot(tester, shotKey, shotDir, 'pc-downloading.png');
 
     host.gateInstall!.complete();
     host.gateStart = Completer<void>();
     await _pumpUntil(tester, find.byKey(const Key('remote-play-starting')));
-    await _shot(tester, shotKey, 'pc-starting.png');
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await _shot(tester, shotKey, shotDir, 'pc-starting.png');
 
     host.gateStart!.complete();
     await _pumpUntil(tester, find.byKey(const Key('remote-play-qr')));
     for (var i = 0; i < 6; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
-    await _shot(tester, shotKey, 'pc-on.png');
+    await _shot(tester, shotKey, shotDir, 'pc-on.png');
 
     final paint =
         tester
@@ -362,7 +380,21 @@ void main() {
     await tester.pump();
     await tester.tap(find.byKey(const Key('remote-play-switch')));
     await _pumpUntil(tester, find.byKey(const Key('remote-play-retry')));
-    await _shot(tester, shotKey, 'pc-failed.png');
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await _shot(tester, shotKey, shotDir, 'pc-failed.png');
+
+    await container.read(remotePlayControllerProvider.notifier).disable();
+    host.failStart = null;
+    host.address = null;
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('remote-play-switch')));
+    await _pumpUntil(tester, find.byKey(const Key('remote-play-offline')));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await _shot(tester, shotKey, shotDir, 'pc-offline.png');
 
     final bytes = <String, List<int>>{};
     for (final name in [
@@ -371,8 +403,9 @@ void main() {
       'pc-starting.png',
       'pc-on.png',
       'pc-failed.png',
+      'pc-offline.png',
     ]) {
-      final file = File('$_shotDir/$name');
+      final file = File('$shotDir/$name');
       expect(file.existsSync(), isTrue, reason: name);
       bytes[name] = file.readAsBytesSync();
       expect(bytes[name], isNotEmpty, reason: name);
@@ -383,5 +416,6 @@ void main() {
       expect(seen, isNot(contains(digest)), reason: entry.key);
       seen.add(digest);
     }
-  });
+    }
+  );
 }
