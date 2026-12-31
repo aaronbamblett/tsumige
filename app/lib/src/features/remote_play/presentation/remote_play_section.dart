@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/phone_host.dart';
 import '../../../core/phone_link.dart';
+import '../../../utils/prefs/app_prefs.dart';
 import '../../../utils/theme/brand.dart';
 import '../../settings/presentation/sections/settings_widgets.dart';
 import '../remote_play_controller.dart';
@@ -42,7 +43,7 @@ class _RemotePlaySectionState extends ConsumerState<RemotePlaySection> {
   PairingCode? _code;
   Timer? _tick;
   StreamSubscription<PhoneDevice>? _pairedSub;
-  late final RemotePlayLink _link = ref.read(remotePlayLinkProvider);
+  late final PhoneLink _link = ref.read(remotePlayLinkProvider);
 
   RemotePlayController get _controller =>
       ref.read(remotePlayControllerProvider.notifier);

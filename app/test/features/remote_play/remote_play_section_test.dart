@@ -15,10 +15,9 @@ import 'package:tsumige/src/core/phone_link.dart';
 import 'package:tsumige/src/features/library/domain/launch_actions.dart';
 import 'package:tsumige/src/features/remote_play/presentation/remote_play_section.dart';
 import 'package:tsumige/src/features/remote_play/remote_play_controller.dart';
-import 'package:tsumige/src/features/remote_play/remote_play_library.dart';
 import 'package:tsumige/src/utils/prefs/prefs_mixin.dart';
 
-class _FakeHost implements RemotePlayHost {
+class _FakeHost implements PhoneHost {
   bool supported = true;
   bool installed = true;
   bool running = false;
@@ -86,9 +85,12 @@ class _FakeHost implements RemotePlayHost {
   Future<void> removePhone(String id) async {
     devices.removeWhere((device) => device.id == id);
   }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _FakeLink implements RemotePlayLink {
+class _FakeLink implements PhoneLink {
   bool running = false;
   String? boundAddress;
   int newCodeCalls = 0;
@@ -102,7 +104,7 @@ class _FakeLink implements RemotePlayLink {
   bool get isRunning => running;
 
   @override
-  Future<void> start(String address) async {
+  Future<void> start(String address, {int port = PhoneLink.port}) async {
     running = true;
     boundAddress = address;
   }
@@ -139,6 +141,9 @@ class _FakeLink implements RemotePlayLink {
   void dispose() {
     _paired.close();
   }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 PairingCode _code(String manual, {Duration lifetime = const Duration(minutes: 5)}) =>
@@ -163,7 +168,6 @@ Future<ProviderContainer> _pumpSection(
         remotePlayHostProvider.overrideWithValue(host),
         remotePlayLinkProvider.overrideWithValue(link),
         phoneScriptLoaderProvider.overrideWithValue(() async => '#!/bin/sh'),
-        remotePlayPhoneGameIdProvider.overrideWithValue(null),
       ],
       child: const MaterialApp(
         debugShowCheckedModeBanner: false,

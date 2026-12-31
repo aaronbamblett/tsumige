@@ -343,6 +343,24 @@ class CheckForUpdatesOnLaunch extends _$CheckForUpdatesOnLaunch
   void set(bool value) => state = value;
 }
 
+@riverpod
+class RemotePlayEnabled extends _$RemotePlayEnabled with PrefsMixin<bool> {
+  @override
+  bool build() => initBool(keys.PrefKey.remotePlayEnabled);
+
+  void set(bool value) => state = value;
+}
+
+/// Whether Remote Play has started at least once, so KDE's question is behind.
+@riverpod
+class RemotePlayEverStarted extends _$RemotePlayEverStarted
+    with PrefsMixin<bool> {
+  @override
+  bool build() => initBool(keys.PrefKey.remotePlayEverStarted);
+
+  void set(bool value) => state = value;
+}
+
 /// Version string the user chose to skip from launch update prompts.
 @riverpod
 class DismissedUpdateVersion extends _$DismissedUpdateVersion

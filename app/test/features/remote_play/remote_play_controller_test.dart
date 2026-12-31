@@ -5,6 +5,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -13,10 +14,10 @@ import 'package:tsumige/src/core/phone_host.dart';
 import 'package:tsumige/src/core/phone_link.dart';
 import 'package:tsumige/src/features/library/domain/launch_actions.dart';
 import 'package:tsumige/src/features/remote_play/remote_play_controller.dart';
-import 'package:tsumige/src/features/remote_play/remote_play_library.dart';
+import 'package:tsumige/src/utils/prefs/app_prefs.dart';
 import 'package:tsumige/src/utils/prefs/prefs_mixin.dart';
 
-class _FakeHost implements RemotePlayHost {
+class _FakeHost implements PhoneHost {
   _FakeHost(this.events);
 
   final List<String> events;
@@ -28,6 +29,9 @@ class _FakeHost implements RemotePlayHost {
   bool cancelInstallCalled = false;
   Object? failInstall;
   Object? failStart;
+  void Function()? onStart;
+  Completer<void>? gateStart;
+  Completer<void>? _waitingStart;
   int installCalls = 0;
   int startCalls = 0;
   Duration? lastReadyTimeout;
@@ -69,6 +73,14 @@ class _FakeHost implements RemotePlayHost {
     startCalls++;
     lastScript = screenScript;
     lastReadyTimeout = readyTimeout;
+    onStart?.call();
+    if (address == null) {
+      throw const PhoneHostException('This PC is not connected to a network.');
+    }
+    final gate = _waitingStart = gateStart;
+    gateStart = null;
+    if (gate != null) await gate.future;
+    _waitingStart = null;
     final failure = failStart;
     if (failure != null) throw failure;
     running = true;
@@ -77,14 +89,22 @@ class _FakeHost implements RemotePlayHost {
   @override
   Future<void> stop() async {
     events.add('host-stop');
+    _abortStart();
+  }
+
+  void _abortStart() {
+    _waitingStart?.completeError(
+      const PhoneHostException('Sunshine was stopped.'),
+    );
+    _waitingStart = null;
     running = false;
   }
 
   @override
   Future<void> stopSoon() async {
     events.add('host-stop-soon');
+    _abortStart();
     if (hangStopSoon) await Completer<void>().future;
-    running = false;
   }
 
   @override
@@ -100,15 +120,18 @@ class _FakeHost implements RemotePlayHost {
   Future<void> removePhone(String id) async {
     devices.removeWhere((device) => device.id == id);
   }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _FakeLink implements RemotePlayLink {
+class _FakeLink implements PhoneLink {
   _FakeLink(this.events);
 
   final List<String> events;
   bool running = false;
   String? boundAddress;
-  Object? failStart;
+  Object? failUnpair;
 
   final _paired = StreamController<PhoneDevice>.broadcast();
 
@@ -116,10 +139,8 @@ class _FakeLink implements RemotePlayLink {
   bool get isRunning => running;
 
   @override
-  Future<void> start(String address) async {
+  Future<void> start(String address, {int port = PhoneLink.port}) async {
     events.add('link-start');
-    final failure = failStart;
-    if (failure != null) throw failure;
     running = true;
     boundAddress = address;
   }
@@ -142,18 +163,31 @@ class _FakeLink implements RemotePlayLink {
   @override
   Future<void> removePhone(String id) async {
     events.add('link-unpair:$id');
+    final failure = failUnpair;
+    if (failure != null) throw failure;
   }
 
   void dispose() {
     _paired.close();
   }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeLaunchActions implements LaunchActions {
+  @override
+  String? phoneGameId;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 Future<ProviderContainer> _container({
   required _FakeHost host,
   required _FakeLink link,
   Map<String, Object>? prefs,
-  String? phoneGameId,
+  _FakeLaunchActions? actions,
 }) async {
   SharedPreferences.setMockInitialValues(prefs ?? {});
   final shared = await SharedPreferences.getInstance();
@@ -163,7 +197,7 @@ Future<ProviderContainer> _container({
       remotePlayHostProvider.overrideWithValue(host),
       remotePlayLinkProvider.overrideWithValue(link),
       phoneScriptLoaderProvider.overrideWithValue(() async => '#!/bin/sh'),
-      remotePlayPhoneGameIdProvider.overrideWithValue(phoneGameId),
+      launchActionsProvider.overrideWithValue(actions ?? _FakeLaunchActions()),
     ],
   );
   addTearDown(() {
@@ -343,20 +377,28 @@ void main() {
     final events = <String>[];
     final host = _FakeHost(events);
     final link = _FakeLink(events);
+    final actions = _FakeLaunchActions();
     final container = await _container(
       host: host,
       link: link,
-      phoneGameId: 'g1',
+      actions: actions,
     );
     final controller = _controller(container);
 
     await controller.enable();
-    final starts = host.startCalls;
+    await controller.recheckAddress();
+    actions.phoneGameId = 'g1';
     host.address = '192.168.1.99';
     await controller.recheckAddress();
 
-    expect(host.startCalls, starts);
+    expect(host.startCalls, 1);
     expect(link.boundAddress, '192.168.1.20');
+
+    actions.phoneGameId = null;
+    await controller.recheckAddress();
+
+    expect(host.startCalls, 2);
+    expect(link.boundAddress, '192.168.1.99');
   });
 
   test('no network stays on and says so', () async {
@@ -461,5 +503,288 @@ void main() {
       container.read(remotePlayControllerProvider).phones.map((d) => d.id),
       ['p1'],
     );
+  });
+
+  test('off while it is starting is off at once and stays off', () async {
+    final events = <String>[];
+    final host = _FakeHost(events);
+    final link = _FakeLink(events);
+    final container = await _container(host: host, link: link);
+    final controller = _controller(container);
+    RemotePlayState state() => container.read(remotePlayControllerProvider);
+
+    host.gateStart = Completer<void>();
+    final enabling = controller.enable();
+    await pumpEventQueue();
+    expect(state().phase, RemotePlayPhase.starting);
+    expect(host.startCalls, 1);
+
+    final disabling = controller.disable();
+    expect(state().phase, RemotePlayPhase.off);
+    await disabling;
+    await enabling;
+
+    expect(state().phase, RemotePlayPhase.off);
+    expect(host.running, isFalse);
+    expect(link.running, isFalse);
+  });
+
+  test('on, off, on in quick succession ends on', () async {
+    final events = <String>[];
+    final host = _FakeHost(events);
+    final link = _FakeLink(events);
+    final container = await _container(host: host, link: link);
+    final controller = _controller(container);
+    RemotePlayState state() => container.read(remotePlayControllerProvider);
+
+    host.gateStart = Completer<void>();
+    final first = controller.enable();
+    await pumpEventQueue();
+    final off = controller.disable();
+    final second = controller.enable();
+    await Future.wait([first, off, second]);
+
+    expect(state().phase, RemotePlayPhase.on);
+    expect(container.read(remotePlayEnabledProvider), isTrue);
+    expect(host.running, isTrue);
+    expect(link.running, isTrue);
+  });
+
+  test('off during an address change stays off', () async {
+    final events = <String>[];
+    final host = _FakeHost(events);
+    final link = _FakeLink(events);
+    final container = await _container(host: host, link: link);
+    final controller = _controller(container);
+    RemotePlayState state() => container.read(remotePlayControllerProvider);
+
+    await controller.enable();
+    host.address = '192.168.1.31';
+    host.gateStart = Completer<void>();
+    final checking = controller.recheckAddress();
+    await pumpEventQueue();
+    expect(host.startCalls, 2);
+    await controller.disable();
+    await checking;
+
+    expect(state().phase, RemotePlayPhase.off);
+    expect(host.running, isFalse);
+    expect(link.running, isFalse);
+  });
+
+  test('two checks at the same moment restart once', () async {
+    final events = <String>[];
+    final host = _FakeHost(events);
+    final link = _FakeLink(events);
+    final container = await _container(host: host, link: link);
+    final controller = _controller(container);
+
+    await controller.enable();
+    host.address = '192.168.1.31';
+    await Future.wait([
+      controller.recheckAddress(),
+      controller.recheckAddress(),
+    ]);
+
+    expect(host.startCalls, 2);
+    expect(link.boundAddress, '192.168.1.31');
+  });
+
+  test('no network at app start comes up at the next check', () async {
+    final events = <String>[];
+    final host = _FakeHost(events);
+    final link = _FakeLink(events);
+    final container = await _container(
+      host: host,
+      link: link,
+      prefs: {'remotePlay.enabled': true},
+    );
+    final controller = _controller(container);
+    RemotePlayState state() => container.read(remotePlayControllerProvider);
+
+    host.address = null;
+    await controller.startup();
+    expect(state().phase, RemotePlayPhase.on);
+    expect(state().offline, isTrue);
+
+    host.address = '192.168.1.20';
+    await controller.recheckAddress();
+    expect(state().phase, RemotePlayPhase.on);
+    expect(state().offline, isFalse);
+    expect(link.boundAddress, '192.168.1.20');
+  });
+
+  test('address gone during a restart is offline, then comes up', () async {
+    final events = <String>[];
+    final host = _FakeHost(events);
+    final link = _FakeLink(events);
+    final container = await _container(host: host, link: link);
+    final controller = _controller(container);
+    RemotePlayState state() => container.read(remotePlayControllerProvider);
+
+    await controller.enable();
+    host.address = '192.168.1.31';
+    host.onStart = () => host.address = null;
+    await controller.recheckAddress();
+    expect(state().phase, RemotePlayPhase.on);
+    expect(state().offline, isTrue);
+
+    host
+      ..address = '192.168.1.31'
+      ..onStart = null;
+    await controller.recheckAddress();
+    expect(state().offline, isFalse);
+    expect(link.boundAddress, '192.168.1.31');
+  });
+
+  test('a failed restart shows the message and is tried again', () async {
+    final events = <String>[];
+    final host = _FakeHost(events);
+    final link = _FakeLink(events);
+    final container = await _container(host: host, link: link);
+    final controller = _controller(container);
+    RemotePlayState state() => container.read(remotePlayControllerProvider);
+
+    await controller.enable();
+    host.address = '192.168.1.31';
+    host.failStart = const PhoneHostException('Could not start Sunshine.');
+    await pumpEventQueue();
+    final seen = <RemotePlayPhase>[];
+    container.listen(
+      remotePlayControllerProvider,
+      (_, next) => seen.add(next.phase),
+    );
+    await controller.recheckAddress();
+    expect(seen, [RemotePlayPhase.starting, RemotePlayPhase.failed]);
+    expect(state().message, 'Could not start Sunshine.');
+
+    host.failStart = null;
+    await controller.recheckAddress();
+    expect(state().phase, RemotePlayPhase.on);
+    expect(state().message, isNull);
+  });
+
+  test('a failed first switch-on waits for Retry', () async {
+    final events = <String>[];
+    final host = _FakeHost(events);
+    final link = _FakeLink(events);
+    final container = await _container(host: host, link: link);
+    final controller = _controller(container);
+    RemotePlayState state() => container.read(remotePlayControllerProvider);
+
+    host.failStart = const PhoneHostException('Could not start Sunshine.');
+    await controller.enable();
+    host.failStart = null;
+    await controller.recheckAddress();
+
+    expect(state().phase, RemotePlayPhase.failed);
+    expect(host.startCalls, 1);
+  });
+
+  test('Sunshine that died is started again, also during a phone game', () async {
+    final events = <String>[];
+    final host = _FakeHost(events);
+    final link = _FakeLink(events);
+    final actions = _FakeLaunchActions();
+    final container = await _container(
+      host: host,
+      link: link,
+      actions: actions,
+    );
+    final controller = _controller(container);
+    RemotePlayState state() => container.read(remotePlayControllerProvider);
+
+    await controller.enable();
+    actions.phoneGameId = 'g1';
+    host.running = false;
+    await controller.recheckAddress();
+
+    expect(host.startCalls, 2);
+    expect(state().phase, RemotePlayPhase.on);
+  });
+
+  test('any other exception ends as failed with a message', () async {
+    final events = <String>[];
+    final host = _FakeHost(events);
+    final link = _FakeLink(events);
+    final container = await _container(host: host, link: link);
+    final controller = _controller(container);
+    RemotePlayState state() => container.read(remotePlayControllerProvider);
+
+    host.failStart = const FileSystemException('No space left on device');
+    await controller.enable();
+
+    expect(state().phase, RemotePlayPhase.failed);
+    expect(state().message, 'Remote Play could not be started.');
+  });
+
+  test('a failed unpair shows the message', () async {
+    final events = <String>[];
+    final host = _FakeHost(events);
+    final link = _FakeLink(events);
+    final container = await _container(host: host, link: link);
+    final controller = _controller(container);
+    RemotePlayState state() => container.read(remotePlayControllerProvider);
+
+    await controller.enable();
+    link.failUnpair = const PhoneHostException(
+      'The phone link could not save a phone.',
+    );
+    await controller.unpair('p1');
+
+    expect(state().message, 'The phone link could not save a phone.');
+  });
+
+  test('quitting during a start stops Sunshine and starts nothing', () async {
+    final events = <String>[];
+    final host = _FakeHost(events);
+    final link = _FakeLink(events);
+    final container = await _container(host: host, link: link);
+    final controller = _controller(container);
+
+    host.gateStart = Completer<void>();
+    final enabling = controller.enable();
+    await pumpEventQueue();
+    events.clear();
+    await controller.shutdown();
+    await enabling;
+
+    expect(events, ['link-stop', 'host-stop-soon']);
+    expect(host.running, isFalse);
+  });
+
+  test('quitting runs nothing when Remote Play never ran', () async {
+    final events = <String>[];
+    final host = _FakeHost(events);
+    final link = _FakeLink(events);
+    final container = await _container(host: host, link: link);
+    final controller = _controller(container);
+
+    await controller.startup();
+    await controller.shutdown();
+
+    expect(events, isEmpty);
+  });
+
+  test('Remote Play comes back when the window is opened before the quit', () async {
+    final events = <String>[];
+    final host = _FakeHost(events);
+    final link = _FakeLink(events);
+    final container = await _container(
+      host: host,
+      link: link,
+      prefs: {'remotePlay.enabled': true},
+    );
+    final controller = _controller(container);
+    RemotePlayState state() => container.read(remotePlayControllerProvider);
+
+    await controller.startup();
+    final quitting = controller.shutdown();
+    await controller.startup();
+    await quitting;
+
+    expect(state().phase, RemotePlayPhase.on);
+    expect(host.running, isTrue);
+    expect(link.running, isTrue);
   });
 }

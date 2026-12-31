@@ -150,6 +150,14 @@ void main() {
     bin.writeAsStringSync('#!/bin/sh\n');
   }
 
+  void seedLogin() {
+    final state = File(
+      p.join(temp.path, 'phone', 'host', 'sunshine', 'sunshine_state.json'),
+    );
+    state.parent.createSync(recursive: true);
+    state.writeAsStringSync('{"username":"u"}');
+  }
+
   Directory hostDirOf(Directory root) =>
       Directory(p.join(root.path, 'phone', 'host'));
 
@@ -423,6 +431,58 @@ void main() {
       );
       expect(startedAt, greaterThanOrEqualTo(0));
       expect(stoppedAt, greaterThan(startedAt));
+    });
+
+    test('stop ends a start that is waiting for Sunshine', () async {
+      fakeInstalled(temp);
+      seedLogin();
+      final runner = _FakeRunner(handler: notRunning);
+      final asked = Completer<void>();
+      final host = makeHost(
+        runner: runner,
+        httpClient: MockClient((_) async {
+          if (!asked.isCompleted) asked.complete();
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+          return http.Response('busy', 500);
+        }),
+      );
+      final starting = expectLater(
+        host.start(_screenScript, readyTimeout: const Duration(minutes: 2)),
+        throwsA(isA<PhoneHostException>()),
+      );
+      await asked.future;
+      await host.stop().timeout(const Duration(seconds: 5));
+      await starting;
+      expect(runner.calls[runner.calls.length - 2].args, [
+        '--user',
+        'stop',
+        PhoneHost.unitService,
+      ]);
+    });
+
+    test('quitting stops without waiting and keeps a start from launching',
+        () async {
+      fakeInstalled(temp);
+      seedLogin();
+      final runner = _FakeRunner(handler: notRunning);
+      final host = makeHost(
+        runner: runner,
+        httpClient: MockClient((_) async => http.Response('{}', 200)),
+      );
+      final starting = expectLater(
+        host.start(_screenScript),
+        throwsA(isA<PhoneHostException>()),
+      );
+      await host.stopSoon();
+      await starting;
+      expect(
+        runner.calls.singleWhere((call) => call.args.contains('stop')).args,
+        ['--user', 'stop', '--no-block', PhoneHost.unitService],
+      );
+      expect(
+        runner.calls.where((call) => call.executable == 'systemd-run'),
+        isEmpty,
+      );
     });
   });
 

@@ -9,189 +9,29 @@ import 'dart:io';
 
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
-import '../../constants/pref_keys.dart' as keys;
 import '../../core/phone_host.dart';
 import '../../core/phone_link.dart';
-import '../../utils/prefs/prefs_mixin.dart';
+import '../../utils/platform/platform_runtime.dart';
+import '../../utils/prefs/app_prefs.dart';
 import '../library/data/library_repository.dart';
 import '../library/domain/launch_actions.dart';
 import 'remote_play_library.dart';
 
-final remotePlayEnabledProvider =
-    NotifierProvider<RemotePlayEnabledNotifier, bool>(
-      RemotePlayEnabledNotifier.new,
-    );
-
-class RemotePlayEnabledNotifier extends Notifier<bool> {
-  @override
-  bool build() {
-    final prefs = ref.watch(sharedPreferencesProvider);
-    listenSelf((_, next) {
-      unawaited(
-        prefs.setBool(keys.PrefKey.remotePlayEnabled.key, next),
-      );
-    });
-    return prefs.getBool(keys.PrefKey.remotePlayEnabled.key) ??
-        keys.PrefKey.remotePlayEnabled.defaultValue as bool;
-  }
-
-  void set(bool value) {
-    if (state != value) state = value;
-  }
-}
-
-final remotePlayEverStartedProvider =
-    NotifierProvider<RemotePlayEverStartedNotifier, bool>(
-      RemotePlayEverStartedNotifier.new,
-    );
-
-class RemotePlayEverStartedNotifier extends Notifier<bool> {
-  @override
-  bool build() {
-    final prefs = ref.watch(sharedPreferencesProvider);
-    listenSelf((_, next) {
-      unawaited(
-        prefs.setBool(keys.PrefKey.remotePlayEverStarted.key, next),
-      );
-    });
-    return prefs.getBool(keys.PrefKey.remotePlayEverStarted.key) ??
-        keys.PrefKey.remotePlayEverStarted.defaultValue as bool;
-  }
-
-  void set(bool value) {
-    if (state != value) state = value;
-  }
-}
-
-abstract class RemotePlayHost {
-  bool get isSupported;
-
-  bool get isInstalled;
-
-  Future<void> install({void Function(int received, int total)? onProgress});
-
-  void cancelInstall();
-
-  Future<void> start(
-    String screenScript, {
-    Duration readyTimeout = PhoneHost.defaultReadyTimeout,
-  });
-
-  Future<void> stop();
-
-  Future<void> stopSoon();
-
-  Future<bool> get isRunning;
-
-  Future<String?> lookupAddress();
-
-  Future<List<PhoneDevice>> phones();
-
-  Future<void> removePhone(String id);
-}
-
-abstract class RemotePlayLink {
-  bool get isRunning;
-
-  Future<void> start(String address);
-
-  Future<void> stop();
-
-  Stream<PhoneDevice> get paired;
-
-  PairingCode newPairingCode();
-
-  void cancelPairingCode();
-
-  Future<void> removePhone(String id);
-}
-
-class PhoneHostAdapter implements RemotePlayHost {
-  PhoneHostAdapter(this._host);
-
-  final PhoneHost _host;
-
-  @override
-  bool get isSupported => _host.isSupported;
-
-  @override
-  bool get isInstalled => _host.isInstalled;
-
-  @override
-  Future<void> install({
-    void Function(int received, int total)? onProgress,
-  }) => _host.install(onProgress: onProgress);
-
-  @override
-  void cancelInstall() => _host.cancelInstall();
-
-  @override
-  Future<void> start(
-    String screenScript, {
-    Duration readyTimeout = PhoneHost.defaultReadyTimeout,
-  }) => _host.start(screenScript, readyTimeout: readyTimeout);
-
-  @override
-  Future<void> stop() => _host.stop();
-
-  @override
-  Future<void> stopSoon() => _host.stopSoon();
-
-  @override
-  Future<bool> get isRunning => _host.isRunning;
-
-  @override
-  Future<String?> lookupAddress() => _host.lookupAddress();
-
-  @override
-  Future<List<PhoneDevice>> phones() => _host.phones();
-
-  @override
-  Future<void> removePhone(String id) => _host.removePhone(id);
-}
-
-class PhoneLinkAdapter implements RemotePlayLink {
-  PhoneLinkAdapter(this._link);
-
-  final PhoneLink _link;
-
-  @override
-  bool get isRunning => _link.isRunning;
-
-  @override
-  Future<void> start(String address) => _link.start(address);
-
-  @override
-  Future<void> stop() => _link.stop();
-
-  @override
-  Stream<PhoneDevice> get paired => _link.paired;
-
-  @override
-  PairingCode newPairingCode() => _link.newPairingCode();
-
-  @override
-  void cancelPairingCode() => _link.cancelPairingCode();
-
-  @override
-  Future<void> removePhone(String id) => _link.removePhone(id);
-}
-
-final remotePlayHostProvider = Provider<RemotePlayHost>(
-  (ref) => PhoneHostAdapter(ref.watch(phoneHostRawProvider)),
+final remotePlayHostProvider = Provider<PhoneHost>(
+  (ref) => PhoneHost(
+    dir: ref.watch(dataDirProvider),
+    platform: ref.watch(hostPlatformProvider),
+  ),
 );
 
-final remotePlayLinkProvider = Provider<RemotePlayLink>((ref) {
-  ref.keepAlive();
-  return PhoneLinkAdapter(
-    PhoneLink(
-      dir: ref.watch(dataDirProvider),
-      library: ref.watch(appPhoneLibraryProvider),
-      phones: ref.watch(appPhonePhonesProvider),
-      pcName: () => Platform.localHostname,
-    ),
-  );
-});
+final remotePlayLinkProvider = Provider<PhoneLink>(
+  (ref) => PhoneLink(
+    dir: ref.watch(dataDirProvider),
+    library: ref.watch(appPhoneLibraryProvider),
+    phones: AppPhonePhones(ref.watch(remotePlayHostProvider)),
+    pcName: () => Platform.localHostname,
+  ),
+);
 
 enum RemotePlayPhase { off, downloading, starting, on, failed }
 
@@ -231,229 +71,222 @@ final remotePlayControllerProvider =
     );
 
 class RemotePlayController extends Notifier<RemotePlayState> {
-  Timer? _addressTimer;
+  /// New at each switch-on, null while off. Work of an older session ends.
+  Object? _session;
+
+  /// The one connect or check in progress.
+  Future<void>? _work;
+
+  Timer? _checkTimer;
   StreamSubscription<PhoneDevice>? _pairedSub;
-  bool _startedByUs = false;
-  bool _busy = false;
+  bool _everRan = false;
   String? _address;
-  int _generation = 0;
 
-  RemotePlayHost get _host => ref.read(remotePlayHostProvider);
+  PhoneHost get _host => ref.read(remotePlayHostProvider);
 
-  RemotePlayLink get _link => ref.read(remotePlayLinkProvider);
+  PhoneLink get _link => ref.read(remotePlayLinkProvider);
 
   @override
   RemotePlayState build() {
-    ref.keepAlive();
     ref.onDispose(() {
-      _addressTimer?.cancel();
+      _session = null;
+      _checkTimer?.cancel();
       _pairedSub?.cancel();
     });
     return const RemotePlayState(phase: RemotePlayPhase.off);
   }
 
   Future<void> startup() async {
-    if (!ref.read(remotePlayEnabledProvider)) return;
-    await _ensureStarted();
+    if (ref.read(remotePlayEnabledProvider)) await _begin();
   }
 
   Future<void> enable() async {
-    if (_busy) return;
-    _busy = true;
-    try {
-      ref.read(remotePlayEnabledProvider.notifier).set(true);
-      await _ensureStarted();
-    } finally {
-      _busy = false;
-    }
+    ref.read(remotePlayEnabledProvider.notifier).set(true);
+    await _begin();
   }
 
   Future<void> retry() => enable();
 
   Future<void> disable() async {
-    _generation++;
-    _addressTimer?.cancel();
-    _addressTimer = null;
-    final paired = _pairedSub;
-    _pairedSub = null;
-    if (paired != null) unawaited(paired.cancel());
     ref.read(remotePlayEnabledProvider.notifier).set(false);
-    try {
-      if (_link.isRunning) await _link.stop();
-    } catch (_) {}
-    try {
-      await _host.stop();
-    } catch (_) {}
-    _startedByUs = false;
-    _address = null;
     state = const RemotePlayState(phase: RemotePlayPhase.off);
+    _end();
+    await _stopBoth();
   }
 
-  Future<void> cancelDownload() async {
-    _host.cancelInstall();
-    await disable();
-  }
+  Future<void> cancelDownload() => disable();
 
   Future<void> shutdown() async {
-    _generation++;
-    _addressTimer?.cancel();
-    _addressTimer = null;
-    final paired = _pairedSub;
-    _pairedSub = null;
-    if (paired != null) unawaited(paired.cancel());
+    if (!_everRan) return;
+    _end();
     try {
       await Future.wait<void>([
         _link.stop(),
         _host.stopSoon(),
       ]).timeout(const Duration(seconds: 1));
     } catch (_) {}
-    _startedByUs = false;
-    _address = null;
   }
 
   Future<void> unpair(String id) async {
     try {
       await _link.removePhone(id);
-    } on PhoneHostException catch (error) {
-      state = state.copyWith(message: () => error.message);
-      return;
+      if (!state.offline) state = state.copyWith(message: () => null);
+    } catch (error) {
+      state = state.copyWith(
+        message: () => error is PhoneHostException
+            ? error.message
+            : 'The phone could not be unpaired.',
+      );
     }
     await refreshPhones();
   }
 
   Future<void> refreshPhones() async {
     try {
-      state = state.copyWith(phones: await _host.phones());
+      final phones = await _host.phones();
+      state = state.copyWith(phones: phones);
     } catch (_) {}
   }
 
+  /// Runs every minute and when the window gets the focus.
   Future<void> recheckAddress() async {
-    if (state.phase != RemotePlayPhase.on) return;
-    if (ref.read(remotePlayPhoneGameIdProvider) != null) return;
-    String? fresh;
-    try {
-      fresh = await _host.lookupAddress();
-    } catch (_) {
+    if (_session == null || _work != null) return;
+    if (state.phase == RemotePlayPhase.failed &&
+        !ref.read(remotePlayEverStartedProvider)) {
       return;
     }
-    if (fresh == null || fresh.isEmpty) {
-      state = state.copyWith(
-        offline: true,
-        message: () => 'This PC is not connected to a network.',
-      );
-      return;
-    }
-    if (fresh == _address && _link.isRunning) {
-      if (state.offline || state.message != null) {
-        state = state.copyWith(offline: false, message: () => null);
-      }
-      return;
-    }
-    try {
-      await _link.stop();
-      await _host.stop();
-      final script = await ref.read(phoneScriptLoaderProvider)();
-      await _host.start(script);
-      await _link.start(fresh);
-      _address = fresh;
-      _startedByUs = true;
-      state = state.copyWith(offline: false, message: () => null);
-      unawaited(refreshPhones());
-    } on PhoneHostException catch (error) {
-      state = state.copyWith(
-        phase: RemotePlayPhase.failed,
-        message: () => error.message,
-        offline: false,
-      );
-    }
+    await _run(_check);
   }
 
-  Future<void> _ensureStarted() async {
-    final generation = ++_generation;
-    bool alive() => generation == _generation;
-    final host = _host;
-    final link = _link;
-    try {
-      if (!host.isInstalled) {
-        state = RemotePlayState(
-          phase: RemotePlayPhase.downloading,
-          progress: 0,
-          phones: state.phones,
-        );
-        await host.install(
-          onProgress: (received, total) {
-            if (!alive()) return;
-            state = RemotePlayState(
-              phase: RemotePlayPhase.downloading,
-              progress: total > 0 ? received / total : null,
-              phones: state.phones,
-            );
-          },
-        );
-        if (!alive()) return;
-      }
-      if (await host.isRunning && !_startedByUs) {
-        await host.stop();
-        if (!alive()) return;
-      }
-      final everStarted = ref.read(remotePlayEverStartedProvider);
-      state = RemotePlayState(
-        phase: RemotePlayPhase.starting,
-        phones: state.phones,
-      );
-      final script = await ref.read(phoneScriptLoaderProvider)();
-      if (!alive()) return;
-      await host.start(
-        script,
-        readyTimeout: everStarted
-            ? PhoneHost.defaultReadyTimeout
-            : const Duration(minutes: 2),
-      );
-      if (!alive()) return;
-      _startedByUs = true;
-      final address = await host.lookupAddress();
-      if (!alive()) return;
-      if (address == null || address.isEmpty) {
-        _address = null;
-        state = RemotePlayState(
-          phase: RemotePlayPhase.on,
-          offline: true,
-          message: 'This PC is not connected to a network.',
-          phones: state.phones,
-        );
-      } else {
-        await link.start(address);
-        if (!alive()) return;
-        _address = address;
-        state = RemotePlayState(
-          phase: RemotePlayPhase.on,
-          phones: state.phones,
-        );
-      }
-      ref.read(remotePlayEverStartedProvider.notifier).set(true);
-      unawaited(refreshPhones());
-      _watchPaired();
-      _startAddressTimer();
-    } on PhoneHostException catch (error) {
-      if (!alive()) return;
-      _startedByUs = false;
-      state = RemotePlayState(
-        phase: RemotePlayPhase.failed,
-        message: error.message,
-        phones: state.phones,
-      );
+  Future<void> _begin() async {
+    if (_session != null && state.phase != RemotePlayPhase.failed) {
+      return _work;
     }
+    _session = Object();
+    _everRan = true;
+    state = _starting;
+    _pairedSub ??= _link.paired.listen((_) => refreshPhones());
+    _checkTimer ??= Timer.periodic(
+      const Duration(minutes: 1),
+      (_) => recheckAddress(),
+    );
+    await _run(_connect);
   }
 
-  void _watchPaired() {
-    _pairedSub ??= _link.paired.listen((_) {
-      unawaited(refreshPhones());
+  void _end() {
+    _session = null;
+    _checkTimer?.cancel();
+    _checkTimer = null;
+    _host.cancelInstall();
+  }
+
+  Future<void> _stopBoth() async {
+    try {
+      await Future.wait<void>([_link.stop(), _host.stop()]);
+    } catch (_) {}
+  }
+
+  Future<void> _run(Future<void> Function(bool Function() current) work) {
+    final session = _session;
+    final previous = _work;
+    bool current() => identical(session, _session);
+    Future<void> run() async {
+      await previous;
+      if (!current()) return;
+      try {
+        await work(current);
+      } catch (error) {
+        if (current()) await _fail(error, current);
+      }
+    }
+
+    final running = run();
+    _work = running;
+    return running.whenComplete(() {
+      if (identical(_work, running)) _work = null;
     });
   }
 
-  void _startAddressTimer() {
-    _addressTimer ??= Timer.periodic(const Duration(minutes: 1), (_) {
-      unawaited(recheckAddress());
-    });
+  Future<void> _check(bool Function() current) async {
+    final address = await _host.lookupAddress();
+    final sunshineRuns = await _host.isRunning;
+    if (!current()) return;
+    if (sunshineRuns && ref.read(launchActionsProvider).phoneGameId != null) {
+      return;
+    }
+    if (address == null) {
+      state = _offline;
+    } else if (!sunshineRuns || !_link.isRunning || address != _address) {
+      await _connect(current);
+    } else if (state.offline) {
+      state = RemotePlayState(phase: RemotePlayPhase.on, phones: state.phones);
+    }
   }
+
+  Future<void> _connect(bool Function() current) async {
+    state = _starting;
+    await _link.stop();
+    await _host.stop();
+    final address = await _host.lookupAddress();
+    if (!current()) return;
+    if (address == null) {
+      state = _offline;
+      return;
+    }
+    if (!_host.isInstalled) {
+      void show(double? progress) => state = RemotePlayState(
+        phase: RemotePlayPhase.downloading,
+        progress: progress,
+        phones: state.phones,
+      );
+      show(0);
+      await _host.install(
+        onProgress: (received, total) {
+          if (current()) show(total > 0 ? received / total : null);
+        },
+      );
+      if (!current()) return;
+      state = _starting;
+    }
+    final script = await ref.read(phoneScriptLoaderProvider)();
+    if (!current()) return;
+    await _host.start(
+      script,
+      readyTimeout: ref.read(remotePlayEverStartedProvider)
+          ? PhoneHost.defaultReadyTimeout
+          : const Duration(minutes: 2),
+    );
+    if (!current()) return;
+    await _link.start(address);
+    if (!current()) return _link.stop();
+    _address = address;
+    state = RemotePlayState(phase: RemotePlayPhase.on, phones: state.phones);
+    ref.read(remotePlayEverStartedProvider.notifier).set(true);
+    unawaited(refreshPhones());
+  }
+
+  Future<void> _fail(Object error, bool Function() current) async {
+    await _stopBoth();
+    final address = await _host.lookupAddress();
+    if (!current()) return;
+    state = address == null
+        ? _offline
+        : RemotePlayState(
+            phase: RemotePlayPhase.failed,
+            message: error is PhoneHostException
+                ? error.message
+                : 'Remote Play could not be started.',
+            phones: state.phones,
+          );
+  }
+
+  RemotePlayState get _starting =>
+      RemotePlayState(phase: RemotePlayPhase.starting, phones: state.phones);
+
+  RemotePlayState get _offline => RemotePlayState(
+    phase: RemotePlayPhase.on,
+    offline: true,
+    message: 'This PC is not connected to a network.',
+    phones: state.phones,
+  );
 }

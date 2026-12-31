@@ -22,28 +22,8 @@ import '../library/domain/installed_state.dart';
 import '../library/domain/launch_actions.dart';
 import '../library/domain/running_games.dart';
 
-final phoneHostRawProvider = Provider<PhoneHost>((ref) {
-  ref.keepAlive();
-  return PhoneHost(
-    dir: ref.watch(dataDirProvider),
-    platform: ref.watch(hostPlatformProvider),
-  );
-});
-
 final appPhoneLibraryProvider = Provider<PhoneLinkLibrary>(
   (ref) => _AppPhoneLibrary(ref),
-);
-
-final appPhonePhonesProvider = Provider<PhoneLinkPhones>(
-  (ref) => _AppPhonePhones(ref.watch(phoneHostRawProvider)),
-);
-
-final remotePlayPhoneGameIdProvider = Provider<String?>(
-  (ref) => ref.watch(launchActionsProvider).phoneGameId,
-);
-
-final remotePlayPhoneCloserProvider = Provider<Future<bool> Function()>(
-  (ref) => ref.watch(launchActionsProvider).closePhoneGame,
 );
 
 Future<File?> remotePlayArt(
@@ -76,7 +56,7 @@ class _AppPhoneLibrary implements PhoneLinkLibrary {
   Future<PhoneLibraryData> read() async {
     final loaded = await _ref.read(libraryProvider.future);
     final states = _ref.read(installedStatesProvider);
-    final phoneGameId = _ref.read(remotePlayPhoneGameIdProvider);
+    final phoneGameId = _ref.read(launchActionsProvider).phoneGameId;
     final running = _ref.read(runningGamesProvider);
     final String? runningId;
     final bool onPhone;
@@ -124,13 +104,14 @@ class _AppPhoneLibrary implements PhoneLinkLibrary {
 
   @override
   Future<bool> quit(String gameId) async {
-    if (_ref.read(remotePlayPhoneGameIdProvider) != gameId) return false;
-    return _ref.read(remotePlayPhoneCloserProvider)();
+    final actions = _ref.read(launchActionsProvider);
+    if (actions.phoneGameId != gameId) return false;
+    return actions.closePhoneGame();
   }
 }
 
-class _AppPhonePhones implements PhoneLinkPhones {
-  _AppPhonePhones(this._host);
+class AppPhonePhones implements PhoneLinkPhones {
+  AppPhonePhones(this._host);
 
   final PhoneHost _host;
 

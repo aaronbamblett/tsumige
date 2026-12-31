@@ -138,6 +138,8 @@ Future<void> main() async {
   final container = ProviderContainer(
     overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
   );
+  RemotePlayController remotePlay() =>
+      container.read(remotePlayControllerProvider.notifier);
   var showWindowOnStartup = true;
   final appReadyToShow = Completer<void>();
   AppInstance? appInstance;
@@ -149,10 +151,12 @@ Future<void> main() async {
           playRequestedOnPhone(container, width, height, log: log),
       onShowWindow: () async {
         await appReadyToShow.future;
+        unawaited(remotePlay().startup());
         await showDesktopWindow();
       },
       onPendingChanged: (count) =>
           container.read(pendingPlayCountProvider.notifier).setCount(count),
+      onAppQuit: () => remotePlay().shutdown(),
     );
     showWindowOnStartup = await appInstance.init();
   }
@@ -164,14 +168,13 @@ Future<void> main() async {
         : () =>
               appInstance!.hasPendingPlay ||
               container.read(launchActionsProvider).phoneGameId != null,
-    onAppQuit: () =>
-        container.read(remotePlayControllerProvider.notifier).shutdown(),
+    onAppQuit: () => remotePlay().shutdown(),
   );
   registerFontLicenses();
   runApp(
     UncontrolledProviderScope(container: container, child: const TsumigeApp()),
   );
-  unawaited(container.read(remotePlayControllerProvider.notifier).startup());
+  unawaited(remotePlay().startup());
   appReadyToShow.complete();
   if (Platform.isLinux && showWindowOnStartup) {
     await ensureDesktopWindowVisible();

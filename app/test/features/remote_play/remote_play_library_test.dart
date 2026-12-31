@@ -46,6 +46,21 @@ class _FakeRepository implements LibraryRepository {
   Future<ThumbReport> ensureThumbnails(Library library) async => ThumbReport();
 }
 
+class _FakeLaunchActions implements LaunchActions {
+  @override
+  String? phoneGameId;
+  int closes = 0;
+
+  @override
+  Future<bool> closePhoneGame() async {
+    closes++;
+    return true;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 Game _game(String id) => Game(id: id, title: 'Game $id');
 
 Game _steamGame(String id) => Game(
@@ -58,8 +73,7 @@ Future<ProviderContainer> _container({
   required Directory temp,
   required Library library,
   Map<String, InstalledState> states = const {},
-  String? phoneGameId,
-  Future<bool> Function()? closer,
+  _FakeLaunchActions? actions,
 }) async {
   SharedPreferences.setMockInitialValues({});
   final shared = await SharedPreferences.getInstance();
@@ -77,9 +91,7 @@ Future<ProviderContainer> _container({
       phoneSelectionProvider.overrideWithValue(
         PhoneSelection(dir: DataDir(temp.path)),
       ),
-      remotePlayPhoneGameIdProvider.overrideWithValue(phoneGameId),
-      if (closer != null)
-        remotePlayPhoneCloserProvider.overrideWithValue(closer),
+      if (actions != null) launchActionsProvider.overrideWithValue(actions),
     ],
   );
   addTearDown(container.dispose);
@@ -137,19 +149,29 @@ void main() {
     expect(data.runningOnPhone, isFalse);
   });
 
-  test('a phone game wins the running flag', () async {
+  test('a phone game wins the running flag from start to end', () async {
+    final actions = _FakeLaunchActions();
     final container = await _container(
       temp: temp,
       library: Library(games: [_game('g1'), _game('g2')]),
-      phoneGameId: 'g2',
+      actions: actions,
     );
     container
         .read(runningGamesProvider.notifier)
         .setPhase('g1', LaunchPhase.running);
 
-    final data = await container.read(appPhoneLibraryProvider).read();
+    final view = container.read(appPhoneLibraryProvider);
+    expect((await view.read()).runningId, 'g1');
+
+    actions.phoneGameId = 'g2';
+    var data = await view.read();
     expect(data.runningId, 'g2');
     expect(data.runningOnPhone, isTrue);
+
+    actions.phoneGameId = null;
+    data = await view.read();
+    expect(data.runningId, 'g1');
+    expect(data.runningOnPhone, isFalse);
   });
 
   test('the answer is stable when nothing changed', () async {
@@ -236,36 +258,19 @@ void main() {
   });
 
   test('quit only closes the running phone game', () async {
-    var closes = 0;
+    final actions = _FakeLaunchActions();
     final container = await _container(
       temp: temp,
       library: Library(games: [_game('g1'), _game('g2')]),
-      phoneGameId: 'g1',
-      closer: () async {
-        closes++;
-        return true;
-      },
+      actions: actions,
     );
     final view = container.read(appPhoneLibraryProvider);
 
-    expect(await view.quit('g1'), isTrue);
-    expect(closes, 1);
+    expect(await view.quit('g1'), isFalse);
+    actions.phoneGameId = 'g1';
     expect(await view.quit('g2'), isFalse);
-    expect(closes, 1);
-  });
-
-  test('quit is false when no phone game runs', () async {
-    var closes = 0;
-    final container = await _container(
-      temp: temp,
-      library: Library(games: [_game('g1')]),
-      closer: () async {
-        closes++;
-        return true;
-      },
-    );
-
-    expect(await container.read(appPhoneLibraryProvider).quit('g1'), isFalse);
-    expect(closes, 0);
+    expect(actions.closes, 0);
+    expect(await view.quit('g1'), isTrue);
+    expect(actions.closes, 1);
   });
 }

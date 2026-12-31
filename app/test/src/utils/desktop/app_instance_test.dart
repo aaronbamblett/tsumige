@@ -324,4 +324,22 @@ void main() {
       expect(instance.hasPendingPlay, isFalse);
     },
   );
+
+  test('flushMarkers quits before a showWindow right behind it', () async {
+    final calls = <String>[];
+    final instance = AppInstance(
+      onPlayWithLog: (_, _) async => 0,
+      onShowWindow: () async => calls.add('show'),
+      onAppQuit: () async => calls.add('quit'),
+    );
+    addTearDown(instance.dispose);
+    await instance.init();
+
+    final flushed = invokeFromNative('flushMarkers');
+    final shown = invokeFromNative('showWindow');
+
+    expect(await flushed, isTrue);
+    expect(await shown, isTrue);
+    expect(calls, ['quit', 'show']);
+  });
 }

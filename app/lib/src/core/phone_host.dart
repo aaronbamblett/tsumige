@@ -196,6 +196,8 @@ class PhoneHost {
 
   Future<void> _tail = Future<void>.value();
   void Function()? _cancelInstall;
+  int _stops = 0;
+  Future<ProcessResult>? _launching;
 
   Future<T> _enqueue<T>(Future<T> Function() work) {
     final done = Completer<T>();
@@ -240,7 +242,9 @@ class PhoneHost {
 
   bool get isInstalled => File(_sunshineBinary).existsSync();
 
-  Future<bool> get isRunning async {
+  Future<bool> get isRunning => _enqueue(_isActive);
+
+  Future<bool> _isActive() async {
     try {
       final result = await _runHost('systemctl', [
         '--user',
@@ -266,26 +270,45 @@ class PhoneHost {
     String screenScript, {
     Duration readyTimeout = defaultReadyTimeout,
   }) {
+    final stops = _stops;
     return _enqueue(
-      () => _start(screenScript, readyTimeout: readyTimeout),
+      () => _start(screenScript, readyTimeout: readyTimeout, stops: stops),
     );
   }
 
   Future<String?> lookupAddress() => _addressLookup();
 
-  Future<void> stopSoon() {
-    return _enqueue(() async {
-      try {
-        await _runHost('systemctl', ['--user', 'stop', unitService]);
-      } catch (_) {}
-    });
+  /// For quitting: skips the queue and does not wait for Sunshine to end.
+  Future<void> stopSoon() async {
+    _stops++;
+    try {
+      await _launching;
+    } catch (_) {}
+    try {
+      await _runHost('systemctl', [
+        '--user',
+        'stop',
+        '--no-block',
+        unitService,
+      ]);
+    } catch (_) {}
   }
 
-  Future<void> stop() => _enqueue(_stop);
+  /// Also ends a start that is waiting or still queued.
+  Future<void> stop() {
+    _stops++;
+    return _enqueue(_stop);
+  }
+
+  void _throwIfStopped(int stops) {
+    if (stops != _stops) {
+      throw const PhoneHostException('Sunshine was stopped.');
+    }
+  }
 
   Future<PhoneDevice> addPhone(String name, String certificatePem) {
     PhoneDevice? added;
-    return _enqueue(() => _editPhones((root) {
+    return _editPhones((root) {
           final certificate = _singleCertificate(certificatePem);
           if (certificate == null) {
             throw const PhoneHostException('That certificate is not valid.');
@@ -310,13 +333,13 @@ class PhoneHost {
             'enabled': true,
           });
           added = PhoneDevice(id: id, name: clean);
-        })).then((_) => added!);
+        }).then((_) => added!);
   }
 
   Future<void> removePhone(String id) {
-    return _enqueue(() => _editPhones((root) {
+    return _editPhones((root) {
       _namedDevices(root).removeWhere((device) => device['uuid'] == id);
-    }));
+    });
   }
 
   Future<List<PhoneDevice>> phones() async {
@@ -435,7 +458,6 @@ class PhoneHost {
     }
     _throwIfBadDataDir();
     if (isInstalled) return;
-    await _ensureHostDir();
     final target = File(
       p.join(_hostDir.path, 'sunshine-$sunshineVersion.AppImage'),
     );
@@ -453,6 +475,7 @@ class PhoneHost {
     };
     _cancelInstall = cancelThis;
     try {
+      await _ensureHostDir();
       final output = part.openWrite();
       try {
         await streamVerifiedDownload(
@@ -530,6 +553,7 @@ class PhoneHost {
   Future<void> _start(
     String screenScript, {
     required Duration readyTimeout,
+    required int stops,
   }) async {
     if (!isSupported) {
       throw const PhoneHostException(
@@ -540,7 +564,7 @@ class PhoneHost {
     if (!isInstalled) {
       throw const PhoneHostException('Sunshine is not installed.');
     }
-    if (await isRunning) return;
+    if (await _isActive()) return;
     await _ensureHostDir();
     final address = await _addressLookup();
     if (address == null || address.isEmpty) {
@@ -553,14 +577,16 @@ class PhoneHost {
     await _writeWrappers();
     await _writeAppsFile();
     await _ensureLogin();
-    await _launch(address, readyTimeout: readyTimeout);
+    await _launch(address, readyTimeout: readyTimeout, stops: stops);
   }
 
   Future<void> _launch(
     String address, {
     required Duration readyTimeout,
+    required int stops,
   }) async {
-    final started = await _runHost('systemd-run', [
+    _throwIfStopped(stops);
+    final launching = _launching = _runHost('systemd-run', [
       '--user',
       '--quiet',
       '--collect',
@@ -574,12 +600,14 @@ class PhoneHost {
       '--setenv=SUNSHINE_MIGRATE_CONFIG=0',
       _sunshineBinary,
     ]);
+    final started = await launching;
     if (started.exitCode != 0) {
       throw const PhoneHostException('Could not start Sunshine.');
     }
     final uri = Uri.parse('http://$address:$phonePort/serverinfo');
     final deadline = DateTime.now().add(readyTimeout);
     while (DateTime.now().isBefore(deadline)) {
+      _throwIfStopped(stops);
       try {
         final response = await _httpClient
             .get(uri)
@@ -598,7 +626,7 @@ class PhoneHost {
     try {
       await _runHost('systemctl', ['--user', 'stop', unitService]);
     } catch (_) {}
-    if (await isRunning) {
+    if (await _isActive()) {
       throw const PhoneHostException('Could not stop Sunshine.');
     }
   }
@@ -741,10 +769,16 @@ class PhoneHost {
     }
   }
 
-  Future<void> _editPhones(
+  Future<void> _editPhones(void Function(Map<String, dynamic> root) mutate) {
+    final stops = _stops;
+    return _enqueue(() => _editPhonesNow(mutate, stops));
+  }
+
+  Future<void> _editPhonesNow(
     void Function(Map<String, dynamic> root) mutate,
+    int stops,
   ) async {
-    final wasRunning = await isRunning;
+    final wasRunning = await _isActive();
     if (wasRunning) await _stop();
     Object? editError;
     StackTrace? editStack;
@@ -785,12 +819,16 @@ class PhoneHost {
           );
         }
         await _writeSettings(address);
-        await _launch(address, readyTimeout: defaultReadyTimeout);
+        await _launch(
+          address,
+          readyTimeout: defaultReadyTimeout,
+          stops: stops,
+        );
       } catch (_) {
         if (editError != null) {
           Error.throwWithStackTrace(editError, editStack!);
         }
-        rethrow;
+        if (stops == _stops) rethrow;
       }
     }
     if (editError != null) Error.throwWithStackTrace(editError, editStack!);

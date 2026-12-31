@@ -244,4 +244,21 @@ void main() {
     );
     expect(calls, isNot(contains('destroy')));
   });
+
+  test('a play that ends while the window hides still runs the quit hook',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    visible = false;
+    final answers = [true, false, false];
+    final listener = WindowGeometryListener(
+      prefs,
+      shouldHideOnClose: () => answers.removeAt(0),
+      onAppQuit: () async => calls.add('quit'),
+    );
+
+    await listener.onWindowClose();
+
+    expect(calls.sublist(calls.length - 2), ['quit', 'destroy']);
+  });
 }

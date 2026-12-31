@@ -104,7 +104,7 @@ class WindowGeometryListener with WindowListener {
           final visible = await windowManager.isVisible();
           if (!visible && !(shouldHideOnClose?.call() ?? false)) {
             destroyed = true;
-            await windowManager.destroy();
+            await _quit();
           }
         }
       } finally {
@@ -112,6 +112,10 @@ class WindowGeometryListener with WindowListener {
       }
       return;
     }
+    await _quit();
+  }
+
+  Future<void> _quit() async {
     try {
       await onAppQuit?.call();
     } catch (_) {}

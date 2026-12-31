@@ -46,6 +46,7 @@ class AppInstance {
     required this._onShowWindow,
     this._channel = appInstanceChannel,
     this.onPendingChanged,
+    this.onAppQuit,
   });
 
   final PlayGameWithLogHandler _onPlayWithLog;
@@ -53,6 +54,7 @@ class AppInstance {
   final ShowWindowHandler _onShowWindow;
   final MethodChannel _channel;
   final void Function(int count)? onPendingChanged;
+  final Future<void> Function()? onAppQuit;
 
   int _pendingPlayCount = 0;
 
@@ -85,7 +87,8 @@ class AppInstance {
         await _onShowWindow();
         return true;
       case 'flushMarkers':
-        await flushActiveRunningMarkers();
+        // Call onAppQuit first: a showWindow right behind this one undoes it.
+        await Future.wait([?onAppQuit?.call(), flushActiveRunningMarkers()]);
         return true;
       default:
         throw MissingPluginException('Unknown method ${call.method}');

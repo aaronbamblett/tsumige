@@ -21,7 +21,6 @@ import 'package:tsumige/src/core/phone_link.dart';
 import 'package:tsumige/src/features/library/domain/launch_actions.dart';
 import 'package:tsumige/src/features/remote_play/presentation/remote_play_section.dart';
 import 'package:tsumige/src/features/remote_play/remote_play_controller.dart';
-import 'package:tsumige/src/features/remote_play/remote_play_library.dart';
 import 'package:tsumige/src/features/remote_play/remote_play_qr.dart';
 import 'package:tsumige/src/features/settings/presentation/settings_dialog.dart';
 import 'package:tsumige/src/l10n/generated/app_localizations.dart';
@@ -33,7 +32,7 @@ const _shotDir = '/var/tmp/tsumige-work/phone-ui/built';
 const _pairText =
     'tsumige://pair?v=1&a=192.168.1.20&p=48170&c=ABC123&t=tok99';
 
-class _FakeHost implements RemotePlayHost {
+class _FakeHost implements PhoneHost {
   bool installed = true;
   bool running = false;
   Completer<void>? gateInstall;
@@ -94,9 +93,12 @@ class _FakeHost implements RemotePlayHost {
 
   @override
   Future<void> removePhone(String id) async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _FakeLink implements RemotePlayLink {
+class _FakeLink implements PhoneLink {
   bool running = false;
   PairingCode? Function()? makeCode;
 
@@ -106,7 +108,7 @@ class _FakeLink implements RemotePlayLink {
   bool get isRunning => running;
 
   @override
-  Future<void> start(String address) async {
+  Future<void> start(String address, {int port = PhoneLink.port}) async {
     running = true;
   }
 
@@ -137,6 +139,9 @@ class _FakeLink implements RemotePlayLink {
   void dispose() {
     _paired.close();
   }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 Future<void> _loadFont(String family, List<String> candidates) async {
@@ -283,7 +288,6 @@ void main() {
           remotePlayHostProvider.overrideWithValue(host),
           remotePlayLinkProvider.overrideWithValue(link),
           phoneScriptLoaderProvider.overrideWithValue(() async => '#!/bin/sh'),
-          remotePlayPhoneGameIdProvider.overrideWithValue(null),
           hostPlatformProvider.overrideWithValue(
             const HostPlatform(HostOs.linux),
           ),
