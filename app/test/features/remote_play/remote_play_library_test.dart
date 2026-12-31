@@ -74,6 +74,7 @@ Future<ProviderContainer> _container({
   required Library library,
   Map<String, InstalledState> states = const {},
   _FakeLaunchActions? actions,
+  PhoneScreenHost? screenHost,
 }) async {
   SharedPreferences.setMockInitialValues({});
   final shared = await SharedPreferences.getInstance();
@@ -92,6 +93,8 @@ Future<ProviderContainer> _container({
         PhoneSelection(dir: DataDir(temp.path)),
       ),
       if (actions != null) launchActionsProvider.overrideWithValue(actions),
+      if (screenHost != null)
+        phoneScreenHostProvider.overrideWithValue(screenHost),
     ],
   );
   addTearDown(container.dispose);
@@ -272,5 +275,32 @@ void main() {
     expect(actions.closes, 0);
     expect(await view.quit('g1'), isTrue);
     expect(actions.closes, 1);
+  });
+
+  test('shown asks the screen script once per read', () async {
+    final seen = <List<String>>[];
+    var code = 0;
+    Future<ProcessResult> fakeRunner(String exe, List<String> args) async {
+      seen.add([exe, ...args]);
+      return ProcessResult(0, code, '', '');
+    }
+
+    final container = await _container(
+      temp: temp,
+      library: Library(games: [_game('g1')]),
+      screenHost: PhoneScreenHost(
+        dir: DataDir(temp.path),
+        runCommand: fakeRunner,
+      ),
+    );
+    final view = container.read(appPhoneLibraryProvider);
+
+    expect(await view.shown(), isTrue);
+    code = 1;
+    expect(await view.shown(), isFalse);
+    expect(seen, [
+      [p.join(temp.path, 'phone', phoneScreenScriptName), 'shown'],
+      [p.join(temp.path, 'phone', phoneScreenScriptName), 'shown'],
+    ]);
   });
 }

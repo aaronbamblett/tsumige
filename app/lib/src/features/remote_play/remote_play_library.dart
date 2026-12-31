@@ -108,6 +108,15 @@ class _AppPhoneLibrary implements PhoneLinkLibrary {
     if (actions.phoneGameId != gameId) return false;
     return actions.closePhoneGame();
   }
+
+  @override
+  Future<bool> shown() {
+    try {
+      return _ref.read(phoneScreenHostProvider).shown();
+    } catch (_) {
+      return Future.value(false);
+    }
+  }
 }
 
 class AppPhonePhones implements PhoneLinkPhones {

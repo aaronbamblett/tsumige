@@ -1737,6 +1737,73 @@ void main() {
       expect(await run.exitCode.timeout(const Duration(seconds: 10)), 143);
     });
 
+    test('shown takes no arguments and is listed in the usage', () async {
+      final f = Phone();
+      final r = await f.script(['shown', 'x']);
+      expect(r.exitCode, 2);
+      expect(r.stderr, contains('shown'));
+      final usage = await f.script([]);
+      expect(usage.exitCode, 2);
+      expect(usage.stderr, contains('shown'));
+    });
+
+    test('shown is 0 only for a placed game with the live token', () async {
+      final f = Phone();
+      var r = await f.script(['shown']);
+      expect(r.exitCode, 1);
+
+      Directory(f.stateDir).createSync(recursive: true);
+      r = await f.script(['shown']);
+      expect(r.exitCode, 1);
+
+      _writeLive(f, 'token-1');
+      File(p.join(f.stateDir, 'phase')).writeAsStringSync('starting\n');
+      r = await f.script(['shown']);
+      expect(r.exitCode, 1);
+
+      File(p.join(f.stateDir, 'phase')).writeAsStringSync('placed token-1\n');
+      r = await f.script(['shown']);
+      expect(r.exitCode, 1);
+
+      final holder = await Process.start(
+        'flock',
+        [p.join(f.stateDir, 'run.lock'), 'sleep', '30'],
+        environment: f.env,
+        includeParentEnvironment: false,
+      );
+      addTearDown(() {
+        try {
+          holder.kill(ProcessSignal.sigkill);
+        } catch (_) {}
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+
+      final watch = Stopwatch()..start();
+      r = await f.script(['shown']);
+      watch.stop();
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(watch.elapsed, lessThan(const Duration(seconds: 10)));
+      // The probe changes nothing and asks nothing of the stubbed tools.
+      expect(_readLive(f), 'token-1');
+      expect(_readPhase(f), 'placed token-1');
+      expect(File(p.join(f.stateDir, 'close')).existsSync(), isFalse);
+      expect(f.calls(), isEmpty);
+
+      _writeLive(f, 'token-2');
+      r = await f.script(['shown']);
+      expect(r.exitCode, 1);
+
+      _writeLive(f, 'token-1');
+      File(p.join(f.stateDir, 'phase')).writeAsStringSync('released\n');
+      r = await f.script(['shown']);
+      expect(r.exitCode, 1);
+
+      File(p.join(f.stateDir, 'phase')).writeAsStringSync('placing token-1\n');
+      r = await f.script(['shown']);
+      expect(r.exitCode, 1);
+      holder.kill(ProcessSignal.sigkill);
+    });
+
     test('hooks work when folders contain spaces, quotes, % and \$', () async {
       final f = Phone(prefix: 'odd \'sq\' %pct% \$dol ');
       f.put('kscreen.txt', kscreenBefore());

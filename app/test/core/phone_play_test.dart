@@ -155,6 +155,7 @@ void main() {
       expect(await host().attach(), 125);
       expect(await host().closeGame(), isFalse);
       expect(await host().releaseGame(), isFalse);
+      expect(await host().shown(), isFalse);
     });
 
     test('attach, close and release run the installed script', () async {
@@ -163,10 +164,12 @@ void main() {
       expect(await h.attach(), 0);
       expect(await h.closeGame(), isTrue);
       expect(await h.releaseGame(), isTrue);
+      expect(await h.shown(), isTrue);
       await h.install('#!/bin/sh\nexit 3\n');
       expect(await h.attach(), 3);
       expect(await h.closeGame(), isFalse);
       expect(await h.releaseGame(), isFalse);
+      expect(await h.shown(), isFalse);
     });
 
     test('install leaves no temp files behind', () async {
@@ -197,6 +200,7 @@ void main() {
       expect(await host.attach(), 0);
       expect(await host.closeGame(), isTrue);
       expect(await host.releaseGame(), isTrue);
+      expect(await host.shown(), isTrue);
       expect(seen, [
         [
           'flatpak-spawn',
@@ -208,6 +212,7 @@ void main() {
         ],
         ['flatpak-spawn', '--host', '--', host.scriptPath, 'close'],
         ['flatpak-spawn', '--host', '--', host.scriptPath, 'release'],
+        ['flatpak-spawn', '--host', '--', host.scriptPath, 'shown'],
       ]);
     });
 
@@ -227,10 +232,12 @@ void main() {
       expect(await host.attach(), 0);
       expect(await host.closeGame(), isTrue);
       expect(await host.releaseGame(), isTrue);
+      expect(await host.shown(), isTrue);
       expect(seen, [
         [host.scriptPath, 'attach'],
         [host.scriptPath, 'close'],
         [host.scriptPath, 'release'],
+        [host.scriptPath, 'shown'],
       ]);
     });
 

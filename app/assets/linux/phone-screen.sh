@@ -18,7 +18,7 @@ die() {
 }
 
 usage() {
-  die "Usage: phone-screen.sh check | up W H | run W H -- CMD... | finish | attach | release | close | hook stop|post [UNIT]" 2
+  die "Usage: phone-screen.sh check | up W H | run W H -- CMD... | finish | attach | shown | release | close | hook stop|post [UNIT]" 2
 }
 
 tick() {
@@ -549,6 +549,24 @@ cmd_attach() {
   done
 }
 
+cmd_shown() {
+  [ $# -eq 0 ] || usage
+  # A status probe: one quick look, no writes, no waiting.
+  [ -n "${XDG_RUNTIME_DIR:-}" ] || exit 1
+  STATE=$XDG_RUNTIME_DIR/tsumige-phone
+  case $STATE in
+    *$'\n'*) exit 1 ;;
+  esac
+  [ -d "$STATE" ] || exit 1
+  local live phase
+  live=$(cat "$STATE/live" 2>/dev/null | tr -d '\n')
+  [ -n "$live" ] || exit 1
+  phase=$(cat "$STATE/phase" 2>/dev/null | tr -d '\n')
+  [ "$phase" = "placed $live" ] || exit 1
+  held_by_other || exit 1
+  exit 0
+}
+
 cmd_release() {
   [ $# -eq 0 ] || usage
   state_dir
@@ -599,6 +617,7 @@ case $cmd in
   run) cmd_run "$@" ;;
   finish) cmd_finish "$@" ;;
   attach) cmd_attach "$@" ;;
+  shown) cmd_shown "$@" ;;
   release) cmd_release "$@" ;;
   close) cmd_close "$@" ;;
   hook) cmd_hook "$@" ;;

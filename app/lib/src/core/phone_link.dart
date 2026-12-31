@@ -60,6 +60,8 @@ abstract class PhoneLinkLibrary {
   Future<void> choose(String gameId);
 
   Future<bool> quit(String gameId);
+
+  Future<bool> shown();
 }
 
 abstract class PhoneLinkPhones {
@@ -847,7 +849,28 @@ class PhoneLink {
 
   Future<void> _serveStatus(HttpRequest request) async {
     final PhoneLibraryData snapshot = await library.read();
-    await _sendJson(request, HttpStatus.ok, _runningBody(snapshot));
+    final runningId = snapshot.runningId;
+    if (runningId == null) {
+      await _sendJson(request, HttpStatus.ok, const {
+        'running': null,
+      });
+      return;
+    }
+    var ready = true;
+    if (snapshot.runningOnPhone) {
+      try {
+        ready = await library.shown();
+      } catch (_) {
+        ready = false;
+      }
+    }
+    await _sendJson(request, HttpStatus.ok, {
+      'running': {
+        'gameId': runningId,
+        'onPhone': snapshot.runningOnPhone,
+        'ready': ready,
+      },
+    });
   }
 
   Future<void> _servePlay(HttpRequest request) async {

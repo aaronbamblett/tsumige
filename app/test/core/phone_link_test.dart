@@ -108,6 +108,18 @@ class _FakeLibrary implements PhoneLinkLibrary {
     if (gate != null) await gate.future;
     return quitResult;
   }
+
+  int shownCalls = 0;
+  bool shownResult = true;
+  Object? shownError;
+
+  @override
+  Future<bool> shown() async {
+    final error = shownError;
+    if (error != null) throw error;
+    shownCalls++;
+    return shownResult;
+  }
 }
 
 class _FakePhones implements PhoneLinkPhones {
@@ -897,6 +909,66 @@ void main() {
     expect(answers[0].status, 204);
     expect(answers[1].status, 204);
     expect(harness.library.quitCalls, ['g1']);
+  });
+
+  test('status reports ready once the game is on the hidden screen', () async {
+    final harness = await _startHarness(
+      data: PhoneLibraryData(
+        games: [_simpleGame('g1')],
+        groups: [],
+        installed: {},
+        runningId: 'g1',
+        runningOnPhone: true,
+      ),
+    );
+    addTearDown(harness.close);
+    final paired = await _pair(harness, token: _pairToken(harness.link));
+    final auth = 'Bearer ${paired['phoneId']}.${paired['secret']}';
+
+    harness.library.shownResult = false;
+    var status = await harness.get('/v1/status', auth: auth);
+    expect(status.status, 200);
+    expect(status.json, {
+      'running': {'gameId': 'g1', 'onPhone': true, 'ready': false},
+    });
+
+    harness.library.shownResult = true;
+    status = await harness.get('/v1/status', auth: auth);
+    expect(status.status, 200);
+    expect(status.json, {
+      'running': {'gameId': 'g1', 'onPhone': true, 'ready': true},
+    });
+    expect(harness.library.shownCalls, 2);
+
+    harness.library.shownError = StateError('probe failed');
+    status = await harness.get('/v1/status', auth: auth);
+    expect(status.status, 200);
+    expect(status.json, {
+      'running': {'gameId': 'g1', 'onPhone': true, 'ready': false},
+    });
+    harness.library.shownError = null;
+
+    harness.library.data = PhoneLibraryData(
+      games: [_simpleGame('g1')],
+      groups: [],
+      installed: {},
+      runningId: 'g1',
+      runningOnPhone: false,
+    );
+    harness.library.shownCalls = 0;
+    status = await harness.get('/v1/status', auth: auth);
+    expect(status.status, 200);
+    expect(status.json, {
+      'running': {'gameId': 'g1', 'onPhone': false, 'ready': true},
+    });
+    expect(harness.library.shownCalls, 0);
+
+    final library = await harness.get('/v1/library', auth: auth);
+    expect(library.status, 200);
+    expect(
+      (library.json['running'] as Map<String, dynamic>).keys.toSet(),
+      {'gameId', 'onPhone'},
+    );
   });
 
   test('huge and broken bodies fail but the server keeps answering', () async {

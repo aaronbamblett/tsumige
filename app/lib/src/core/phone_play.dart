@@ -102,6 +102,14 @@ class PhoneScreenHost {
     }
   }
 
+  Future<bool> shown() async {
+    try {
+      return await _runScript(const ['shown']) == 0;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<bool> releaseGame() async {
     try {
       return await _runScript(const ['release']) == 0;
