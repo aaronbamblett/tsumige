@@ -99,7 +99,7 @@ class LibraryState {
   final bool? online;
   final bool refreshing;
 
-  /// The PC answered 401; the stored pairing stays until a new pairing replaces it.
+  /// 401 keeps the stored pairing; only forget or a new pairing clears it.
   final bool notPaired;
 }
 
@@ -189,6 +189,8 @@ class PlayController {
   final LinkService _service;
 
   Future<void> choose(String gameId) => _service.choose(gameId);
+
+  Future<void> quit(String gameId) => _service.quit(gameId);
 
   Future<LinkRunning?> status() => _service.status();
 }
