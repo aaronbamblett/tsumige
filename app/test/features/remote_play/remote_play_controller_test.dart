@@ -700,6 +700,10 @@ void main() {
       container.read(remotePlayControllerProvider).message,
       'Could not start Sunshine.',
     );
+    expect(await attempts(), 0);
+    final beforeTenth = host.startCalls;
+    await controller.recheckAddress();
+    expect(host.startCalls - beforeTenth, 1);
 
     host.address = '192.168.1.32';
     expect(await attempts(), 3);

@@ -84,7 +84,7 @@ class RemotePlayController extends Notifier<RemotePlayState> {
   String? _checkedAddress;
   int _failedChecks = 0;
 
-  static const _maxFailedChecks = 3;
+  static const _initialFailedChecks = 3;
 
   PhoneHost get _host => ref.read(remotePlayHostProvider);
 
@@ -237,7 +237,8 @@ class RemotePlayController extends Notifier<RemotePlayState> {
       }
     } else if (address == null) {
       state = _offline;
-    } else if (_failedChecks < _maxFailedChecks) {
+    } else if (_failedChecks < _initialFailedChecks ||
+        _failedChecks % 10 == 0) {
       await _connect(current);
     }
   }
