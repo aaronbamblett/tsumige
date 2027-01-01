@@ -39,6 +39,7 @@ dependencies:
   crypto: ^3.0.8
   cupertino_icons: ^1.0.9
   cupertino_ui: ^1.1.4
+  dbus: ^0.7.15
   desktop_drop: ^0.8.4
   file_picker: ^13.6.3
   flex_color_picker: ^4.0.0
