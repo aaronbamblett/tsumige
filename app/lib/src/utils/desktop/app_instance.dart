@@ -57,17 +57,14 @@ class AppInstance {
   final Future<void> Function()? onAppQuit;
 
   int _pendingPlayCount = 0;
-  bool _startedInBackground = false;
 
   bool get hasPendingPlay => _pendingPlayCount > 0;
   int get pendingPlayCount => _pendingPlayCount;
-  bool get startedInBackground => _startedInBackground;
 
   Future<bool> init() async {
     _channel.setMethodCallHandler(_handleMethodCall);
     try {
       final result = await _channel.invokeMapMethod<Object?, Object?>('ready');
-      _startedInBackground = result?['background'] == true;
       return result?['showWindow'] != false;
     } on MissingPluginException {
       return true;
@@ -79,11 +76,7 @@ class AppInstance {
   Future<void> setResident(bool value) async {
     try {
       await _channel.invokeMethod<void>('setResident', value);
-    } on MissingPluginException {
-      // No native side to mark resident.
-    } on PlatformException {
-      // No native side to mark resident.
-    }
+    } catch (_) {}
   }
 
   void dispose() {
