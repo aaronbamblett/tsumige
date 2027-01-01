@@ -213,10 +213,9 @@ Future<void> quitGame(WidgetRef ref, BuildContext context, String gameId) async 
   final container = ProviderScope.containerOf(context, listen: false);
   if (container.read(playBusyProvider)) return;
   container.read(playBusyProvider.notifier).state = true;
-  final runningId = gameId;
   Object? failure;
   try {
-    await container.read(playProvider).quit(runningId);
+    await container.read(playProvider).quit(gameId);
   } on LinkNotPaired {
     container.read(playBusyProvider.notifier).state = false;
     await refreshLibraryIn(container);
@@ -229,7 +228,7 @@ Future<void> quitGame(WidgetRef ref, BuildContext context, String gameId) async 
   if (failure != null) {
     final library = container.read(libraryProvider).library;
     final running = library?.running;
-    if (running == null || running.gameId != runningId) return;
+    if (running == null || running.gameId != gameId) return;
     if (context.mounted) {
       final game = findGame(library, running.gameId);
       if (game != null) {
