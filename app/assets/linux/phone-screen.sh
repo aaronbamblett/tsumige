@@ -348,6 +348,11 @@ cmd_up() {
     fi
   fi
   make_sink
+  # Sunshine records the microphone when its sink is missing.
+  if command -v pactl >/dev/null 2>&1 && [ -z "$(sink_modules)" ]; then
+    exec 8>&-
+    fail_up "The phone's sound output could not be created."
+  fi
   pw=$(head -c 24 /dev/urandom | base64 | tr -d '/+=\n' | head -c 20)
   printf '%s\n' "$pw" > "$STATE/live.tmp.$$"
   mv "$STATE/live.tmp.$$" "$STATE/live"

@@ -662,7 +662,7 @@ void main() {
       expect(f.callsTo('systemctl'), isEmpty);
     });
 
-    test('the recorded ExecStopPost only removes our sink on a deliberate stop', () async {
+    test('up needs its sink and the recorded ExecStopPost removes only that one', () async {
       final f = await _upWithSunshine();
       f.put(
         'modules.txt',
@@ -680,6 +680,23 @@ void main() {
         File(p.join(f.stub.path, 'modules.txt')).readAsStringSync(),
         _otherSink,
       );
+
+      final pactl = File(p.join(f.bin.path, 'pactl'))
+        ..writeAsStringSync('#!/bin/bash\nexit 1\n');
+      f.log.writeAsStringSync('');
+      final refused = await f.script(['up', '1920', '1080']);
+      expect(refused.exitCode, 1);
+      expect(
+        refused.stderr,
+        contains("The phone's sound output could not be created."),
+      );
+      expect(_readLive(f), isNull);
+      expect(f.callsTo('systemctl').last, ['--user', 'stop', 'tsumige-screen.service']);
+
+      pactl.deleteSync();
+      final silent = await f.script(['up', '1920', '1080']);
+      expect(silent.exitCode, 0, reason: '${silent.stderr}');
+      expect(_readLive(f), isNotNull);
     });
 
     test('the recorded ExecStop removes live and stops Sunshine while krfb is alive', () async {
