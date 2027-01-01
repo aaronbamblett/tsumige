@@ -405,7 +405,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         backgroundTouchView.setOnTouchListener(this);
 
         tsumigeTheme = new TsumigeTheme(this, getIntent());
-        tsumigeControls = new TsumigeControls(this, tsumigeTheme, tsumigeControlsOutput);
+        tsumigeControls = new TsumigeControls(this, tsumigeTheme, tsumigeControlsOutput, this);
         addContentView(tsumigeControls, new android.view.ViewGroup.LayoutParams(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT));
@@ -1827,7 +1827,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         if (view == streamView) {
             return event.getX(pointerIndex) * snapScale + snapTx;
         }
-        return event.getX(pointerIndex) - streamView.getX();
+        return event.getX(pointerIndex) - streamView.getLeft();
     }
 
     private float tsumigeScreenY(View view, MotionEvent event, int pointerIndex,
@@ -1835,7 +1835,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         if (view == streamView) {
             return event.getY(pointerIndex) * snapScale + snapTy;
         }
-        return event.getY(pointerIndex) - streamView.getY();
+        return event.getY(pointerIndex) - streamView.getTop();
     }
 
     private void applyTsumigeActions(java.util.List<TsumigeTouch.Action> actions) {

@@ -44,11 +44,19 @@ public final class TsumigeControls extends FrameLayout {
     private DpadView dpadView;
     private LinearLayout keyColumn;
     private boolean keysLeft;
+    private final View gameLayer;
 
-    public TsumigeControls(Context context, TsumigeTheme theme, Output output) {
+    public TsumigeControls(Context context, TsumigeTheme theme, Output output,
+            View.OnTouchListener gameTouch) {
         super(context);
         this.theme = theme;
         this.output = output;
+        gameLayer = new View(context);
+        gameLayer.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        gameLayer.setFocusable(false);
+        gameLayer.setClickable(false);
+        gameLayer.setOnTouchListener(gameTouch);
         setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setClickable(false);
@@ -77,6 +85,7 @@ public final class TsumigeControls extends FrameLayout {
     public void showPad() {
         release();
         removeAllViews();
+        addView(gameLayer);
         holdButtons.clear();
         keyColumn = null;
         addTrigger("LT", Gravity.TOP | Gravity.START, 12, 12, 0, 0, true);
@@ -120,6 +129,7 @@ public final class TsumigeControls extends FrameLayout {
     public void showKeys(String[] labels, int[] androidKeyCodes) {
         release();
         removeAllViews();
+        addView(gameLayer);
         holdButtons.clear();
         dpadView = null;
         LinearLayout column = new LinearLayout(getContext());
