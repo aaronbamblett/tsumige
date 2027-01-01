@@ -508,6 +508,39 @@ void main() {
     expect(fakePlayer.plays, 1);
   });
 
+  testWidgets('quit and start starts the new game when the refresh fails', (
+    tester,
+  ) async {
+    final fakePlay = FakePlay();
+    final fakePlayer = FakePlayerClient();
+    final games = [
+      game(id: 'tsu', title: 'Tsukihime'),
+      game(id: 's428', title: '428: Shibuya Scramble'),
+    ];
+    final phone = await pumpPhone(
+      tester,
+      libraryState: LibraryState(
+        library: library(
+          games: games,
+          running: const LinkRunning(gameId: 's428', onPhone: true),
+        ),
+        online: true,
+      ),
+      player: fakePlayer,
+      play: fakePlay,
+    );
+    await openGame(tester, phone.router, 'tsu');
+    await tester.tap(find.text('Play'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Quit and start'));
+    await tester.pumpAndSettle();
+    expect(fakePlay.quitIds, ['s428']);
+    expect(fakePlay.chosen, ['tsu']);
+    expect(fakePlayer.plays, 1);
+    expect(find.text('Connection Error'), findsNothing);
+    expect(find.text('Quit current game and start'), findsNothing);
+  });
+
   testWidgets('a game running at the PC switches play off', (tester) async {
     final fakePlay = FakePlay();
     final phone = await pumpPhone(

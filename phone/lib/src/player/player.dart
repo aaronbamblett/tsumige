@@ -47,12 +47,16 @@ String offlineMessage() => '$offlineTitle\n$offlineBody';
 Future<void> playGame(
   WidgetRef ref,
   BuildContext context,
-  LinkGame game,
-) async {
+  LinkGame game, {
+  String? quitId,
+}) async {
   final container = ProviderScope.containerOf(context, listen: false);
   if (container.read(playBusyProvider)) return;
   final running = container.read(libraryProvider).library?.running;
-  if (running != null && running.onPhone && running.gameId != game.id) {
+  if (running != null &&
+      running.onPhone &&
+      running.gameId != game.id &&
+      running.gameId != quitId) {
     if (!context.mounted) return;
     await showSwitchDialog(context, ref, game, running.gameId);
     return;
@@ -186,14 +190,15 @@ Future<void> quitAndStart(
     }
     return;
   }
-  if (running != null) {
+  if (running != null && failure != null) {
     if (context.mounted) {
       await showConnectionError(context, ref, game, '$failure');
     }
     return;
   }
   if (!context.mounted) return;
-  await playGame(ref, context, game);
+  // The cache may still name the quit game after a failed refresh.
+  await playGame(ref, context, game, quitId: runningId);
 }
 
 Future<void> quitGame(WidgetRef ref, BuildContext context) async {
