@@ -28,6 +28,7 @@ import 'src/utils/app_scroll_behavior.dart';
 import 'src/utils/desktop/app_instance.dart';
 import 'src/utils/desktop/desktop_fullscreen.dart';
 import 'src/utils/desktop/desktop_window.dart';
+import 'src/utils/desktop/linux_autostart.dart';
 import 'src/utils/desktop/linux_tray.dart';
 import 'src/utils/font_licenses.dart';
 import 'src/utils/platform/platform_runtime.dart';
@@ -110,9 +111,6 @@ Future<int> playRequestedOnPhone(
 }) =>
     container.read(launchActionsProvider).playOnPhone(width, height, log: log);
 
-/// App entry. Never loads the library: the root widget does that through
-/// [libraryProvider] so startup always lands on a loading, error, or library
-/// screen instead of failing before the first frame.
 // Installed beside the executable, not bundled as a Flutter asset.
 Future<Uint8List> loadTrayIcon() async {
   try {
@@ -128,6 +126,9 @@ Future<Uint8List> loadTrayIcon() async {
   }
 }
 
+/// App entry. Never loads the library: the root widget does that through
+/// [libraryProvider] so startup always lands on a loading, error, or library
+/// screen instead of failing before the first frame.
 Future<void> main() async {
   appMainEntry = DateTime.now();
   WidgetsFlutterBinding.ensureInitialized();
@@ -194,6 +195,19 @@ Future<void> main() async {
       onQuit: () => quitDesktopApp(),
     );
     unawaited(tray.start());
+    final startupEntry = StartupEntry(
+      prefs: prefs,
+      autostart: LinuxAutostart(
+        platform: container.read(hostPlatformProvider),
+      ),
+      wanted: () => container.read(runAtStartupProvider),
+      onRefused: () =>
+          container.read(runAtStartupProvider.notifier).set(false),
+    );
+    unawaited(startupEntry.sync());
+    container.listen(runAtStartupProvider, (_, _) {
+      unawaited(startupEntry.sync());
+    });
   }
   bool staysInTray() =>
       !desktopQuitRequested &&
