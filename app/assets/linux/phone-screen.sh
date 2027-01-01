@@ -482,6 +482,8 @@ cmd_run() {
         placed_token=
         attempt_token=
         release_game
+      elif [ $((i % 25)) -eq 0 ]; then
+        make_sink
       fi
     else
       if [ -n "$cur" ] && [ "$cur" != "$failed_token" ] && [ "$cur" != "$attempt_token" ]; then

@@ -1298,6 +1298,12 @@ void main() {
           'sleep',
         ]),
       );
+      File(p.join(f.stub.path, 'modules.txt')).writeAsStringSync('');
+      for (var i = 0; i < 250 && !_hasPhoneSink(f); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(_hasPhoneSink(f), isTrue);
+      expect(_readPhase(f), 'placed token-1');
       File(p.join(f.stateDir, 'live')).deleteSync();
       await _waitForPhase(f, 'released');
       expect(_hasPhoneSink(f), isFalse);
