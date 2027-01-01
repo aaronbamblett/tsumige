@@ -361,7 +361,6 @@ class PlayerSession(
                 PreferenceConfiguration.getDefaultBitrate("${width}x${height}", "60"),
             )
             .putString("video_format", "auto")
-            .putBoolean("checkbox_host_audio", true)
             .putString("list_audio_config", "2")
             .putBoolean("checkbox_disable_warnings", true)
             .putBoolean("checkbox_enable_hdr", false)
