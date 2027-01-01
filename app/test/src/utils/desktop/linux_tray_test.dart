@@ -184,7 +184,7 @@ void main() {
         (pixmaps as DBusArray)
             .children
             .map((p) => p.asStruct()[0].asInt32()),
-        [64, 32]);
+        [64, 48, 32, 24, 22]);
 
     await tray.dispose();
   });

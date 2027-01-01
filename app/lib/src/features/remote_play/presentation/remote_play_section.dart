@@ -51,6 +51,8 @@ class _RemotePlaySectionState extends ConsumerState<RemotePlaySection> {
   PairingCode? _code;
   Timer? _tick;
   StreamSubscription<PhoneDevice>? _pairedSub;
+  AppLifecycleListener? _lifecycle;
+  bool _hidden = false;
   late final PhoneLink _link = ref.read(remotePlayLinkProvider);
 
   RemotePlayController get _controller =>
@@ -60,6 +62,12 @@ class _RemotePlaySectionState extends ConsumerState<RemotePlaySection> {
   void initState() {
     super.initState();
     _pairedSub = _link.paired.listen((_) => _requestCode(force: true));
+    _lifecycle = AppLifecycleListener(
+      onHide: _onHidden,
+      onPause: _onHidden,
+      onShow: _onShown,
+      onResume: _onShown,
+    );
     _requestCode();
     _tick = Timer.periodic(const Duration(seconds: 1), (_) => _onTick());
   }
@@ -68,6 +76,7 @@ class _RemotePlaySectionState extends ConsumerState<RemotePlaySection> {
   void dispose() {
     _tick?.cancel();
     _pairedSub?.cancel();
+    _lifecycle?.dispose();
     try {
       _link.cancelPairingCode();
     } catch (_) {}
@@ -88,7 +97,22 @@ class _RemotePlaySectionState extends ConsumerState<RemotePlaySection> {
     _requestCode(force: true);
   }
 
+  void _onHidden() {
+    _hidden = true;
+    try {
+      _link.cancelPairingCode();
+    } catch (_) {}
+    if (mounted && _code != null) setState(() => _code = null);
+  }
+
+  void _onShown() {
+    if (!_hidden) return;
+    _hidden = false;
+    _requestCode(force: true);
+  }
+
   void _requestCode({bool force = false}) {
+    if (_hidden) return;
     if (!force && _code != null) return;
     if (ref.read(remotePlayControllerProvider).phase != RemotePlayPhase.on) {
       return;

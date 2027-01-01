@@ -131,9 +131,13 @@ class LinuxTray {
       if (decoded == null) {
         return [];
       }
-      return [64, 32].map((size) {
-        final resized =
-            img.copyResize(decoded, width: size, height: size);
+      return [64, 48, 32, 24, 22].map((size) {
+        final resized = img.copyResize(
+          decoded,
+          width: size,
+          height: size,
+          interpolation: img.Interpolation.average,
+        );
         final bytes = <int>[];
         for (var y = 0; y < resized.height; y++) {
           for (var x = 0; x < resized.width; x++) {
