@@ -211,6 +211,15 @@ List<LinkGame> visibleGroupMembers(
 }
 
 LinkGame? recentGame(LinkLibrary library, AdultFilter adult) {
+  final runningId = library.running?.gameId;
+  if (runningId != null) {
+    for (final game in library.games) {
+      if (game.id != runningId) continue;
+      if (adult == AdultFilter.hide && game.adult) break;
+      if (adult == AdultFilter.only && !game.adult) break;
+      return game;
+    }
+  }
   LinkGame? best;
   for (final game in library.games) {
     if (adult == AdultFilter.hide && game.adult) continue;

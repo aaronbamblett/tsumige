@@ -954,6 +954,54 @@ void main() {
     expect(find.text('Old'), findsNothing);
     expect(find.text('Clean'), findsOneWidget);
     expect(phone.router.state.uri.toString(), '/');
+    final runningLib = library(
+      games: [
+        game(id: 'runner', title: 'Runner'),
+        game(
+          id: 'latest',
+          title: 'Latest',
+          lastPlayedAt: yesterday.toIso8601String(),
+        ),
+      ],
+      running: const LinkRunning(gameId: 'runner', onPhone: true),
+    );
+    expect(recentGame(runningLib, AdultFilter.all)?.id, 'runner');
+    await tester.pumpWidget(Container());
+    await tester.pumpAndSettle();
+    await pumpPhone(
+      tester,
+      libraryState: LibraryState(library: runningLib, online: true),
+      extraOverrides: [
+        adultFilterProvider.overrideWith((_) => AdultFilter.all),
+      ],
+    );
+    expect(find.text('Recently played'), findsOneWidget);
+    expect(find.text('Runner'), findsNWidgets(2));
+    expect(find.text('Latest'), findsOneWidget);
+    final hiddenRunningLib = library(
+      games: [
+        game(id: 'spicy-run', title: 'Spicy Run', adult: true),
+        game(
+          id: 'latest',
+          title: 'Latest',
+          lastPlayedAt: yesterday.toIso8601String(),
+        ),
+      ],
+      running: const LinkRunning(gameId: 'spicy-run', onPhone: true),
+    );
+    expect(recentGame(hiddenRunningLib, AdultFilter.hide)?.id, 'latest');
+    await tester.pumpWidget(Container());
+    await tester.pumpAndSettle();
+    await pumpPhone(
+      tester,
+      libraryState: LibraryState(library: hiddenRunningLib, online: true),
+      extraOverrides: [
+        adultFilterProvider.overrideWith((_) => AdultFilter.hide),
+      ],
+    );
+    expect(find.text('Recently played'), findsOneWidget);
+    expect(find.text('Latest'), findsNWidgets(2));
+    expect(find.text('Spicy Run'), findsNothing);
   });
 
   testWidgets('system back closes the search first', (tester) async {
