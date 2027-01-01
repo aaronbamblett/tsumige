@@ -9,10 +9,58 @@ import 'dart:io';
 
 import 'package:dbus/dbus.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:tsumige/src/constants/pref_keys.dart';
 import 'package:tsumige/src/core/host_platform.dart';
 import 'package:tsumige/src/utils/desktop/linux_autostart.dart';
 
 enum _PortalMode { granted, refused, otherHandle }
+
+class _GatedAutostart extends LinuxAutostart {
+  _GatedAutostart()
+      : super(
+          platform: const HostPlatform(HostOs.linux),
+          environment: const {},
+          resolvedExecutable: '/usr/bin/tsumige',
+        );
+
+  final calls = <bool>[];
+  Completer<void>? gate;
+
+  @override
+  Future<bool> set(bool enabled) async {
+    calls.add(enabled);
+    final held = gate;
+    if (held != null) {
+      gate = null;
+      await held.future;
+    }
+    return true;
+  }
+
+  @override
+  Future<bool> rewriteIfStale() async => false;
+}
+
+class _DeniedAutostart extends LinuxAutostart {
+  _DeniedAutostart()
+      : super(
+          platform: const HostPlatform(HostOs.linux),
+          environment: const {},
+          resolvedExecutable: '/usr/bin/tsumige',
+        );
+
+  var calls = 0;
+
+  @override
+  Future<bool> set(bool enabled) async {
+    calls++;
+    return false;
+  }
+
+  @override
+  Future<bool> rewriteIfStale() async => false;
+}
 
 class _FakePortal extends DBusObject {
   _FakePortal(this.mode)
@@ -79,7 +127,7 @@ void main() {
       '[Desktop Entry]\n'
       'Type=Application\n'
       'Name=Tsumige\n'
-      'Exec="/tmp/a b\\\$c%%d/tsumige" --background\n'
+      'Exec="/tmp/a b\\\\\$c%%d/tsumige" --background\n'
       'Icon=app.tsumige.Tsumige\n'
       'Terminal=false\n',
     );
@@ -216,5 +264,83 @@ void main() {
 
     expect(await autostart.set(true), isTrue);
     expect(portal.calls, hasLength(1));
+  });
+
+  test('applies the latest wish when it changes during a run', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final autostart = _GatedAutostart()..gate = Completer<void>();
+    final held = autostart.gate!;
+    var want = true;
+    var refused = 0;
+    final entry = StartupEntry(
+      prefs: prefs,
+      autostart: autostart,
+      wanted: () => want,
+      onRefused: () => refused++,
+    );
+    final first = entry.sync();
+    while (autostart.calls.isEmpty) {
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+    }
+    want = false;
+    await entry.sync();
+    held.complete();
+    await first;
+    expect(autostart.calls, [true, false]);
+    expect(prefs.getBool(PrefKey.startupEntryApplied.key), isFalse);
+    expect(refused, 0);
+  });
+
+  test('refusal keeps the stored value and notifies', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final autostart = _DeniedAutostart();
+    var refused = 0;
+    final entry = StartupEntry(
+      prefs: prefs,
+      autostart: autostart,
+      wanted: () => true,
+      onRefused: () => refused++,
+    );
+    await entry.sync();
+    expect(autostart.calls, 1);
+    expect(refused, 1);
+    expect(prefs.getBool(PrefKey.startupEntryApplied.key), isNot(isTrue));
+  });
+
+  test('rewrites a moved AppImage entry but keeps a removed one', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final home =
+        Directory.systemTemp.createTempSync('tsumige_autostart_test_');
+    addTearDown(() => home.deleteSync(recursive: true));
+    final env = {
+      'HOME': home.path,
+      'APPIMAGE': '/old/Tsumige.AppImage',
+    };
+    final autostart = LinuxAutostart(
+      platform: const HostPlatform(HostOs.linux, inAppImage: true),
+      environment: env,
+      resolvedExecutable: '/ignored/tsumige',
+    );
+    final entry = StartupEntry(
+      prefs: prefs,
+      autostart: autostart,
+      wanted: () => true,
+      onRefused: () {},
+    );
+    await entry.sync();
+    final file =
+        File('${home.path}/.config/autostart/app.tsumige.Tsumige.desktop');
+    expect(file.readAsStringSync(), contains('/old/Tsumige.AppImage'));
+    env['APPIMAGE'] = '/new/Tsumige.AppImage';
+    await entry.sync();
+    expect(file.readAsStringSync(), contains('/new/Tsumige.AppImage'));
+    expect(prefs.getBool(PrefKey.startupEntryApplied.key), isTrue);
+    await file.delete();
+    await entry.sync();
+    expect(file.existsSync(), isFalse);
+    expect(prefs.getBool(PrefKey.startupEntryApplied.key), isTrue);
   });
 }

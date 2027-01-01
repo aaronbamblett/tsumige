@@ -9,7 +9,9 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:dbus/dbus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../constants/pref_keys.dart';
 import '../../core/atomic_write.dart';
 import '../../core/host_platform.dart';
 
@@ -39,13 +41,7 @@ class LinuxAutostart {
 
   Future<bool> _setFile(bool enabled) async {
     try {
-      final env = _environment;
-      final xdg = env['XDG_CONFIG_HOME'];
-      final configHome = (xdg != null && xdg.isNotEmpty)
-          ? xdg
-          : "${env['HOME'] ?? ''}/.config";
-      final file =
-          File('$configHome/autostart/app.tsumige.Tsumige.desktop');
+      final file = _entryFile();
       if (!enabled) {
         try {
           await file.delete();
@@ -54,22 +50,50 @@ class LinuxAutostart {
         }
         return true;
       }
-      final raw =
-          (platform.inAppImage ? env['APPIMAGE'] : null) ??
-          _resolvedExecutable;
-      if (raw.isEmpty) {
+      final raw = _rawExecutable();
+      if (raw == null) {
         return false;
       }
-      await Directory('$configHome/autostart').create(recursive: true);
-      await writeFileAtomically(
-        file,
-        '[Desktop Entry]\n'
-        'Type=Application\n'
-        'Name=Tsumige\n'
-        'Exec=${_quoteExec(raw)} --background\n'
-        'Icon=app.tsumige.Tsumige\n'
-        'Terminal=false\n',
-      );
+      await Directory(file.parent.path).create(recursive: true);
+      await writeFileAtomically(file, _entryContent(raw));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  File _entryFile() {
+    final xdg = _environment['XDG_CONFIG_HOME'];
+    final configHome = (xdg != null && xdg.isNotEmpty)
+        ? xdg
+        : "${_environment['HOME'] ?? ''}/.config";
+    return File('$configHome/autostart/app.tsumige.Tsumige.desktop');
+  }
+
+  String? _rawExecutable() {
+    final raw = (platform.inAppImage ? _environment['APPIMAGE'] : null) ??
+        _resolvedExecutable;
+    return raw.isEmpty ? null : raw;
+  }
+
+  Future<bool> rewriteIfStale() async {
+    if (platform.inFlatpak) {
+      return false;
+    }
+    try {
+      final file = _entryFile();
+      if (!await file.exists()) {
+        return false;
+      }
+      final raw = _rawExecutable();
+      if (raw == null) {
+        return false;
+      }
+      final expected = _entryContent(raw);
+      if (await file.readAsString() == expected) {
+        return false;
+      }
+      await writeFileAtomically(file, expected);
       return true;
     } catch (_) {
       return false;
@@ -162,6 +186,73 @@ class LinuxAutostart {
   }
 }
 
+String _entryContent(String raw) =>
+    '[Desktop Entry]\n'
+    'Type=Application\n'
+    'Name=Tsumige\n'
+    'Exec=${_quoteExec(raw)} --background\n'
+    'Icon=app.tsumige.Tsumige\n'
+    'Terminal=false\n';
+
+class StartupEntry {
+  StartupEntry({
+    required this.prefs,
+    required this.autostart,
+    required this.wanted,
+    required this.onRefused,
+  });
+
+  final SharedPreferences prefs;
+  final LinuxAutostart autostart;
+  final bool Function() wanted;
+  final void Function() onRefused;
+  bool _busy = false;
+  bool _again = false;
+
+  Future<void> sync() async {
+    if (_busy) {
+      _again = true;
+      return;
+    }
+    _busy = true;
+    try {
+      do {
+        _again = false;
+        await _once();
+      } while (_again);
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Future<void> _once() async {
+    while (true) {
+      final want = wanted();
+      final applied =
+          prefs.getBool(PrefKey.startupEntryApplied.key) ?? false;
+      if (want == applied) {
+        if (want) {
+          await autostart.rewriteIfStale();
+        }
+        final fresh = wanted();
+        final stored =
+            prefs.getBool(PrefKey.startupEntryApplied.key) ?? false;
+        if (fresh == stored) {
+          return;
+        }
+        continue;
+      }
+      if (!await autostart.set(want)) {
+        if (want) {
+          onRefused();
+        }
+        return;
+      }
+      await prefs.setBool(PrefKey.startupEntryApplied.key, want);
+    }
+  }
+}
+
 String _quoteExec(String value) {
   final escaped = value.replaceAll('%', '%%');
   if (!RegExp(r'''[ \t\n"'\\><~|&;$*?#()`]''').hasMatch(escaped)) {
@@ -169,5 +260,5 @@ String _quoteExec(String value) {
   }
   final quoted =
       escaped.replaceAllMapped(RegExp(r'[\\"$\`]'), (m) => '\\${m[0]}');
-  return '"$quoted"';
+  return '"${quoted.replaceAll('\\', '\\\\')}"';
 }
