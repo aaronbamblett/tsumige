@@ -515,8 +515,26 @@ void main() {
       adultVndb: true,
       playStatus: PlayStatus.playing,
     );
+    final tagged = Game(
+      id: 'g-tags',
+      title: 'Tagged Game',
+      tags: ['Mine', 'Wishlist'],
+      vndbTags: const [
+        VndbTag(name: 'Below', rating: 0.9, spoiler: 0, category: 'cont'),
+        VndbTag(name: 'Edge', rating: 1.0, spoiler: 0, category: 'cont'),
+        VndbTag(name: 'Top', rating: 2.0, spoiler: 0, category: 'cont'),
+        VndbTag(name: 'Shared', rating: 2.5, spoiler: 1, category: 'cont'),
+      ],
+    );
+    final friend = Game(
+      id: 'g-friend',
+      title: 'Friend Game',
+      vndbTags: const [
+        VndbTag(name: 'Shared', rating: 3.0, spoiler: 0, category: 'cont'),
+      ],
+    );
     harness.library.data = PhoneLibraryData(
-      games: [game],
+      games: [game, tagged, friend],
       groups: [GameGroup(id: 'gr1', name: 'Group', memberIds: ['g-full'])],
       installed: {},
       runningId: null,
@@ -531,9 +549,19 @@ void main() {
     final library = response.json;
     expect(
       library.keys.toSet(),
-      {'pcName', 'running', 'games', 'groups'},
+      {'pcName', 'running', 'games', 'vndbTags', 'groups'},
     );
-    final entry = (library['games'] as List).single as Map<String, dynamic>;
+    expect(library['vndbTags'], [
+      ['Romance', 1],
+      ['Shared', 1],
+      ['Top', 1],
+    ]);
+    final entries = <String, Map<String, dynamic>>{};
+    for (final gameEntry in library['games'] as List) {
+      final map = gameEntry as Map<String, dynamic>;
+      entries[map['id'] as String] = map;
+    }
+    final entry = entries['g-full']!;
     expect(entry.keys.toSet(), {
       'id',
       'title',
@@ -550,6 +578,8 @@ void main() {
       'language',
       'description',
       'tags',
+      'userTags',
+      'vndbTags',
       'status',
       'favourite',
       'adult',
@@ -559,6 +589,13 @@ void main() {
       'installed',
       'refusal',
     });
+    expect(entry['userTags'], isEmpty);
+    expect(entry['vndbTags'], [0]);
+    final taggedEntry = entries['g-tags']!;
+    expect(taggedEntry['userTags'], ['Mine', 'Wishlist']);
+    expect(taggedEntry['vndbTags'], [2, 1]);
+    expect(taggedEntry['tags'], ['Top', 'Edge', 'Below']);
+    expect(entries['g-friend']!['vndbTags'], [1]);
     expect(entry['title'], 'Full Game');
     expect(entry['originalTitle'], 'Original Title');
     expect(entry['cover'], isA<String>());
