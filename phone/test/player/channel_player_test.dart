@@ -50,7 +50,7 @@ PairedPc _pc() => PairedPc(
   secret: 's',
   certificateDer: Uint8List.fromList(List.generate(32, (i) => i)),
   address: '127.0.0.1',
-  port: 48170,
+  port: 28070,
   pcName: 'Desk',
   streamHttpPort: 47989,
   streamHttpsPort: 47984,

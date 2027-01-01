@@ -25,7 +25,7 @@ String testQrText({String address = '192.168.1.2'}) {
   String hash(int seed) => base64Url
       .encode(List.generate(32, (i) => (seed + i) % 256))
       .replaceAll('=', '');
-  return 'tsumige://pair?v=1&a=$address&p=48170&c=${hash(1)}&t=${hash(9)}';
+  return 'tsumige://pair?v=1&a=$address&p=28070&c=${hash(1)}&t=${hash(9)}';
 }
 
 /// Camera picture with no camera: answers permission, replays one scan on tap.
@@ -140,7 +140,7 @@ PairedPc testPairedPc({String pcName = 'My PC'}) => PairedPc(
   secret: 'secret',
   certificateDer: Uint8List.fromList(List.generate(32, (i) => i)),
   address: '192.168.1.2',
-  port: 48170,
+  port: 28070,
   pcName: pcName,
   streamHttpPort: 8080,
   streamHttpsPort: 8443,

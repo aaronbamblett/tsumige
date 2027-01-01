@@ -41,7 +41,8 @@ class LinkService {
   final DiscoverPcs discover;
   final bool allowLoopback;
 
-  static const defaultPort = 48170;
+  // Below 32768 to stay clear of Linux ephemeral ports.
+  static const defaultPort = 28070;
   static const pairingTimeout = Duration(seconds: 40);
   static const searchTimeout = Duration(seconds: 8);
   static const quitTimeout = Duration(seconds: 40);

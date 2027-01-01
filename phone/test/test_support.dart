@@ -109,7 +109,7 @@ class FakePairedPc extends PairedPcNotifier {
     secret: 'test-secret',
     certificateDer: Uint8List.fromList(const [0]),
     address: '127.0.0.1',
-    port: 48170,
+    port: 28070,
     pcName: 'My PC',
     streamHttpPort: 8080,
     streamHttpsPort: 8443,

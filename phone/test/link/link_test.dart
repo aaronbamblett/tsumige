@@ -280,7 +280,7 @@ class _FakePc {
         'phoneId': 'p1',
         'secret': secret,
         'pcName': 'TestPC',
-        'stream': {'httpPort': 48189, 'httpsPort': 48184, 'app': 'Tsumige'},
+        'stream': {'httpPort': 28089, 'httpsPort': 28084, 'app': 'Tsumige'},
         'proof': proof,
       });
       return;
@@ -298,7 +298,7 @@ class _FakePc {
       'phoneId': 'p1',
       'secret': secret,
       'pcName': 'TestPC',
-      'stream': {'httpPort': 48189, 'httpsPort': 48184, 'app': 'Tsumige'},
+      'stream': {'httpPort': 28089, 'httpsPort': 28084, 'app': 'Tsumige'},
     });
   }
 
@@ -537,8 +537,8 @@ void main() {
           phonePem,
         );
         expect(pc.pcName, 'TestPC');
-        expect(pc.streamHttpPort, 48189);
-        expect(pc.streamHttpsPort, 48184);
+        expect(pc.streamHttpPort, 28089);
+        expect(pc.streamHttpsPort, 28084);
         expect(pc.streamApp, 'Tsumige');
         expect(
           PairingCodeCrypto.sha256Bytes(pc.certificateDer),
