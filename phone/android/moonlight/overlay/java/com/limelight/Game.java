@@ -218,10 +218,35 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         public void onConfirmQuit() {
             tsumigeQuitGame();
         }
+        @Override
+        public boolean isGamepadOn() {
+            return tsumigeGamepadOn;
+        }
+        @Override
+        public void onSetGamepad(boolean on) {
+            tsumigeGamepadOn = on;
+            applyTsumigeControls();
+        }
+        @Override
+        public java.util.List<TsumigeKeys.Key> chosenKeys() {
+            return new java.util.ArrayList<TsumigeKeys.Key>(tsumigeKeys);
+        }
+        @Override
+        public void onSetKeys(java.util.List<TsumigeKeys.Key> keys) {
+            tsumigeKeys = new java.util.ArrayList<TsumigeKeys.Key>(keys);
+            tsumigeGamepadOn = false;
+            applyTsumigeControls();
+        }
     };
+
+    private void applyTsumigeControls() {
+    }
 
     private TsumigeTouch tsumigeTouch;
     private boolean tsumigeTouchpadOn;
+    private boolean tsumigeGamepadOn;
+    private java.util.List<TsumigeKeys.Key> tsumigeKeys =
+            new java.util.ArrayList<TsumigeKeys.Key>();
     private float tsumigeScale = 1.0f;
     private float tsumigeTx;
     private float tsumigeTy;
@@ -666,7 +691,11 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         if (tsumigeMenu != null && tsumigeMenu.isQuitShowing()) {
             tsumigeMenu.hideQuit();
         } else if (tsumigeMenu != null && tsumigeMenu.isShowing()) {
-            closeTsumigeMenu();
+            if (tsumigeMenu.isPickerShowing()) {
+                tsumigeMenu.showMenu();
+            } else {
+                closeTsumigeMenu();
+            }
         } else if (!connected || tsumigeConnectingView != null) {
             // While connecting or launching, back does the same as Cancel.
             finish();
