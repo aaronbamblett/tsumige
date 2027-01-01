@@ -683,7 +683,7 @@ guard_sunshine() {
   local unit=$1 missed=0
   # $$ stays the main process, which cmd_guard turns into Sunshine.
   while sleep "$(tick 10)" && kill -0 $$ 2>/dev/null; do
-    if ! app_gone; then
+    if game_running || ! app_gone; then
       missed=0
       continue
     fi
