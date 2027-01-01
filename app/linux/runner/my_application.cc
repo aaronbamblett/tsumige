@@ -1052,21 +1052,9 @@ static gint my_application_command_line(GApplication* application,
     return 2;
   }
 
-  if (is_background && parsed != PlayArgResult::kNone) {
-    g_application_command_line_printerr(cmdline, "%s", kPlayUsage);
-    g_application_command_line_set_exit_status(cmdline, 2);
-    return 2;
-  }
-
   if (is_background) {
-    if (g_application_command_line_get_is_remote(cmdline)) {
-      g_application_command_line_set_exit_status(cmdline, 0);
-      return 0;
-    }
     self->resident = TRUE;
-    if (self->window == nullptr) {
-      ensure_window_and_engine(self, FALSE);
-    }
+    ensure_window_and_engine(self, FALSE);
     g_application_command_line_set_exit_status(cmdline, 0);
     return 0;
   }
@@ -1145,12 +1133,10 @@ static gboolean my_application_local_command_line(GApplication* application,
     }
     g_autoptr(GError) bg_error = nullptr;
     if (!g_application_register(application, nullptr, &bg_error)) {
-      g_warning("Session bus unavailable, starting standalone: %s",
-                bg_error->message);
-      g_application_set_flags(
-          application,
-          static_cast<GApplicationFlags>(g_application_get_flags(application) |
-                                         G_APPLICATION_NON_UNIQUE));
+      g_printerr("tsumige: could not register background instance: %s\n",
+                 bg_error != nullptr ? bg_error->message : "unknown error");
+      *exit_status = 1;
+      return TRUE;
     }
     if (g_application_get_is_remote(application)) {
       *exit_status = 0;
