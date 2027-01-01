@@ -90,7 +90,12 @@ class LinuxAutostart {
         return;
       }
       final expected = _entryContent(raw);
-      if (await file.readAsString() == expected) {
+      final current = await file.readAsString();
+      if (current == expected) {
+        return;
+      }
+      if (current.contains('Hidden=true') ||
+          current.contains('X-GNOME-Autostart-enabled=false')) {
         return;
       }
       await writeFileAtomically(file, expected);

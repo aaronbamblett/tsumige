@@ -333,6 +333,23 @@ void main() {
     await entry.sync();
     expect(file.readAsStringSync(), contains('/new/Tsumige.AppImage'));
     expect(prefs.getBool(PrefKey.startupEntryApplied.key), isTrue);
+    file.writeAsStringSync('${file.readAsStringSync()}Hidden=true\n');
+    env['APPIMAGE'] = '/newer/Tsumige.AppImage';
+    await entry.sync();
+    expect(file.readAsStringSync(), contains('Hidden=true'));
+    expect(file.readAsStringSync(), contains('/new/Tsumige.AppImage'));
+    expect(file.readAsStringSync(), isNot(contains('/newer/Tsumige.AppImage')));
+    await autostart.set(true);
+    file.writeAsStringSync(
+        '${file.readAsStringSync()}X-GNOME-Autostart-enabled=false\n');
+    env['APPIMAGE'] = '/newest/Tsumige.AppImage';
+    await entry.sync();
+    expect(
+        file.readAsStringSync(),
+        contains('X-GNOME-Autostart-enabled=false'));
+    expect(file.readAsStringSync(), contains('/newer/Tsumige.AppImage'));
+    expect(
+        file.readAsStringSync(), isNot(contains('/newest/Tsumige.AppImage')));
     await file.delete();
     await entry.sync();
     expect(file.existsSync(), isFalse);

@@ -210,7 +210,7 @@ Future<void> main() async {
   bool staysInTray() =>
       !desktopQuitRequested &&
       container.read(minimizeToTrayProvider) &&
-      ((tray?.isShown ?? false) || container.read(remotePlayEnabledProvider));
+      (tray?.isShown ?? false);
   await initDesktopWindow(
     prefs,
     showOnStartup: showWindowOnStartup,
