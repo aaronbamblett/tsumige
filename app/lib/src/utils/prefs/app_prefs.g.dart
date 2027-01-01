@@ -1132,6 +1132,109 @@ abstract class _$RemotePlayEnabled extends $Notifier<bool> {
   }
 }
 
+@ProviderFor(MinimizeToTray)
+final minimizeToTrayProvider = MinimizeToTrayProvider._();
+
+final class MinimizeToTrayProvider
+    extends $NotifierProvider<MinimizeToTray, bool> {
+  MinimizeToTrayProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'minimizeToTrayProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$minimizeToTrayHash();
+
+  @$internal
+  @override
+  MinimizeToTray create() => MinimizeToTray();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(bool value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<bool>(value),
+    );
+  }
+}
+
+String _$minimizeToTrayHash() => r'3975f67f163bfd93a9def13fc2b6ce4f9bb6d4e0';
+
+abstract class _$MinimizeToTray extends $Notifier<bool> {
+  bool build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<bool, bool>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<bool, bool>,
+              bool,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}
+
+@ProviderFor(RunAtStartup)
+final runAtStartupProvider = RunAtStartupProvider._();
+
+final class RunAtStartupProvider extends $NotifierProvider<RunAtStartup, bool> {
+  RunAtStartupProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'runAtStartupProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$runAtStartupHash();
+
+  @$internal
+  @override
+  RunAtStartup create() => RunAtStartup();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(bool value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<bool>(value),
+    );
+  }
+}
+
+String _$runAtStartupHash() => r'9f2c648b27f5d6263d7c4c3fe73fd32dba6e784a';
+
+abstract class _$RunAtStartup extends $Notifier<bool> {
+  bool build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<bool, bool>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<bool, bool>,
+              bool,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}
+
 /// Version string the user chose to skip from launch update prompts.
 
 @ProviderFor(DismissedUpdateVersion)

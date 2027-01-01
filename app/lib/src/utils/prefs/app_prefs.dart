@@ -351,6 +351,33 @@ class RemotePlayEnabled extends _$RemotePlayEnabled with PrefsMixin<bool> {
   void set(bool value) => state = value;
 }
 
+@riverpod
+class MinimizeToTray extends _$MinimizeToTray with PrefsMixin<bool> {
+  @override
+  bool build() => initBool(keys.PrefKey.minimizeToTray);
+
+  void set(bool value) => state = value;
+}
+
+@riverpod
+class RunAtStartup extends _$RunAtStartup with PrefsMixin<bool> {
+  @override
+  bool build() {
+    persistOnChange((next) async {
+      // Following Remote Play must not store anything.
+      if (prefs.getBool(keys.PrefKey.runAtStartup.key) != null ||
+          next != ref.read(remotePlayEnabledProvider)) {
+        return prefs.setBool(keys.PrefKey.runAtStartup.key, next);
+      }
+      return false;
+    });
+    return prefs.getBool(keys.PrefKey.runAtStartup.key) ??
+        ref.watch(remotePlayEnabledProvider);
+  }
+
+  void set(bool value) => state = value;
+}
+
 /// Version string the user chose to skip from launch update prompts.
 @riverpod
 class DismissedUpdateVersion extends _$DismissedUpdateVersion
