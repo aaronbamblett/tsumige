@@ -140,8 +140,9 @@ class _RemotePlaySectionState extends ConsumerState<RemotePlaySection> {
       children: [
         SettingsGroup(
           title: 'Enable Remote Play',
-          subtitle:
-              'Play your visual novels on your phone, on your home network.',
+          subtitle: enabled
+              ? 'Your phone can connect while Tsumige is open or in the system tray.'
+              : 'Play your visual novels on your phone, on your home network.',
           control: Switch(
             key: const Key('remote-play-switch'),
             value: enabled,

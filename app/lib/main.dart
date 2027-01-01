@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'src/constants/app_theme.dart';
@@ -27,8 +28,10 @@ import 'src/utils/app_scroll_behavior.dart';
 import 'src/utils/desktop/app_instance.dart';
 import 'src/utils/desktop/desktop_fullscreen.dart';
 import 'src/utils/desktop/desktop_window.dart';
+import 'src/utils/desktop/linux_tray.dart';
 import 'src/utils/font_licenses.dart';
 import 'src/utils/platform/platform_runtime.dart';
+import 'src/utils/prefs/app_prefs.dart';
 import 'src/utils/prefs/prefs_mixin.dart';
 import 'src/utils/startup_time.dart';
 import 'src/utils/theme/app_theme_builder.dart';
@@ -110,6 +113,21 @@ Future<int> playRequestedOnPhone(
 /// App entry. Never loads the library: the root widget does that through
 /// [libraryProvider] so startup always lands on a loading, error, or library
 /// screen instead of failing before the first frame.
+// Installed beside the executable, not bundled as a Flutter asset.
+Future<Uint8List> loadTrayIcon() async {
+  try {
+    return await File(
+      p.join(
+        p.dirname(Platform.resolvedExecutable),
+        'data',
+        'tsumige-256.png',
+      ),
+    ).readAsBytes();
+  } catch (_) {
+    return Uint8List(0);
+  }
+}
+
 Future<void> main() async {
   appMainEntry = DateTime.now();
   WidgetsFlutterBinding.ensureInitialized();
@@ -142,7 +160,14 @@ Future<void> main() async {
       container.read(remotePlayControllerProvider.notifier);
   var showWindowOnStartup = true;
   final appReadyToShow = Completer<void>();
+  Future<void> showTsumigeWindow() async {
+    await appReadyToShow.future;
+    unawaited(remotePlay().startup());
+    await showDesktopWindow();
+  }
+
   AppInstance? appInstance;
+  LinuxTray? tray;
   if (Platform.isLinux) {
     appInstance = AppInstance(
       onPlayWithLog: (gameId, log) =>
@@ -157,17 +182,23 @@ Future<void> main() async {
         unawaited(remotePlay().pokeAfterPhonePlay());
         return code;
       },
-      onShowWindow: () async {
-        await appReadyToShow.future;
-        unawaited(remotePlay().startup());
-        await showDesktopWindow();
-      },
+      onShowWindow: showTsumigeWindow,
       onPendingChanged: (count) =>
           container.read(pendingPlayCountProvider.notifier).setCount(count),
       onAppQuit: () => remotePlay().shutdown(),
     );
     showWindowOnStartup = await appInstance.init();
+    tray = LinuxTray(
+      iconPng: await loadTrayIcon(),
+      onOpen: (_) => showTsumigeWindow(),
+      onQuit: () => quitDesktopApp(),
+    );
+    unawaited(tray.start());
   }
+  bool staysInTray() =>
+      !desktopQuitRequested &&
+      container.read(minimizeToTrayProvider) &&
+      ((tray?.isShown ?? false) || container.read(remotePlayEnabledProvider));
   await initDesktopWindow(
     prefs,
     showOnStartup: showWindowOnStartup,
@@ -175,8 +206,12 @@ Future<void> main() async {
         ? null
         : () =>
               appInstance!.hasPendingPlay ||
-              container.read(launchActionsProvider).phoneGameId != null,
+              container.read(launchActionsProvider).phoneGameId != null ||
+              staysInTray(),
     onAppQuit: () => remotePlay().shutdown(),
+    onHide: appInstance == null
+        ? null
+        : () => appInstance!.setResident(staysInTray()),
   );
   registerFontLicenses();
   runApp(

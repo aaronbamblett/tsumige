@@ -12,11 +12,11 @@ import 'package:flutter/foundation.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
-import 'package:window_manager/window_manager.dart';
 
 import '../../../../constants/app_distribution.dart';
 import '../../../../core/app_update.dart';
 import '../../../../utils/desktop/app_instance.dart';
+import '../../../../utils/desktop/desktop_window.dart';
 import '../../../library/domain/running_games.dart';
 import 'about_section.dart';
 
@@ -201,7 +201,7 @@ class _AppUpdateDialogState extends ConsumerState<_AppUpdateDialog> {
           const ['--finish-update'],
           mode: ProcessStartMode.detached,
         );
-        await windowManager.close();
+        await quitDesktopApp();
         launched = true;
         return;
       }
@@ -227,7 +227,7 @@ class _AppUpdateDialogState extends ConsumerState<_AppUpdateDialog> {
         }
         await launchLinuxAppImageAfterExit(target);
         await deletePendingAppUpdate();
-        await windowManager.close();
+        await quitDesktopApp();
         launched = true;
         return;
       }
