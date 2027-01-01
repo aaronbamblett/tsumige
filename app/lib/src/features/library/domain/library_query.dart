@@ -95,14 +95,16 @@ class GroupTile extends LibraryTile {
   String get title => group.name;
 }
 
+// Lower-case filter name; any spoiler passes.
+bool matchesVndbTag(VndbTag tag, String lowerName) =>
+    tag.rating >= 1.0 && tag.name.toLowerCase() == lowerName;
+
 /// Whether [entry] (a user tag, or a `vndb:` tag name) matches [g].
 bool _matchesTag(Game g, String entry) {
   final tag = entry.toLowerCase();
   if (tag.startsWith(vndbTagPrefix)) {
     final name = tag.substring(vndbTagPrefix.length);
-    return g.vndbTags.any(
-      (t) => t.rating >= 1.0 && t.name.toLowerCase() == name,
-    );
+    return g.vndbTags.any((t) => matchesVndbTag(t, name));
   }
   return g.tags.any((t) => t.toLowerCase() == tag);
 }

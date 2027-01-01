@@ -15,6 +15,7 @@ import 'package:flutter/widgets.dart';
 import 'package:path/path.dart' as p;
 
 import '../features/library/domain/cover_source.dart';
+import '../features/library/domain/library_query.dart';
 import '../features/library/domain/vndb_markup.dart';
 import 'atomic_write.dart';
 import 'model.dart';
@@ -778,11 +779,21 @@ class PhoneLink {
   Future<Map<String, Object?>> _gameBody(
     Game game,
     PhoneLibraryData snapshot,
+    Map<String, int> vndbTagIndexes,
   ) async {
     final cover = await _artVersion(game, background: false);
     final background = await _artVersion(game, background: true);
     final tags = game.vndbTags.where((tag) => tag.spoiler == 0).toList()
       ..sort((a, b) => b.rating.compareTo(a.rating));
+    final vndbIndexes = <int>[];
+    final seenIndexes = <int>{};
+    for (final tag in game.vndbTags) {
+      final lower = tag.name.toLowerCase();
+      if (!matchesVndbTag(tag, lower)) continue;
+      final index = vndbTagIndexes[lower];
+      if (index == null || !seenIndexes.add(index)) continue;
+      vndbIndexes.add(index);
+    }
     return {
       'id': game.id,
       'title': game.title,
@@ -799,6 +810,8 @@ class PhoneLink {
       'language': languageName(game.originalLanguage),
       'description': vndbPlainText(game.description),
       'tags': [for (final tag in tags.take(12)) tag.name],
+      'userTags': game.tags,
+      'vndbTags': vndbIndexes,
       'status': game.playStatus?.label,
       'favourite': game.favourite,
       'adult': game.isAdult,
@@ -812,14 +825,22 @@ class PhoneLink {
 
   Future<void> _serveLibrary(HttpRequest request) async {
     final PhoneLibraryData snapshot = await library.read();
+    final vndbCounts = vndbTagCounts(snapshot.games);
+    final vndbTagIndexes = <String, int>{
+      for (var i = 0; i < vndbCounts.length; i++)
+        vndbCounts[i].$1.toLowerCase(): i,
+    };
     final games = <Map<String, Object?>>[];
     for (final game in snapshot.games) {
-      games.add(await _gameBody(game, snapshot));
+      games.add(await _gameBody(game, snapshot, vndbTagIndexes));
     }
     final bytes = utf8.encode(jsonEncode({
       'pcName': pcName(),
       'running': _runningBody(snapshot)['running'],
       'games': games,
+      'vndbTags': [
+        for (final entry in vndbCounts) [entry.$1, entry.$2],
+      ],
       'groups': [
         for (final group in snapshot.groups)
           {
