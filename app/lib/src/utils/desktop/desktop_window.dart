@@ -39,6 +39,7 @@ Future<void> initDesktopWindow(
   bool showOnStartup = true,
   bool Function()? shouldHideOnClose,
   Future<void> Function()? onAppQuit,
+  Future<void> Function()? onHide,
 }) async {
   if (!isDesktopPlatform) return;
 
@@ -89,6 +90,7 @@ Future<void> initDesktopWindow(
       prefs,
       shouldHideOnClose: shouldHideOnClose,
       onAppQuit: onAppQuit,
+      onHide: onHide,
     );
     if (showOnStartup) {
       // Show after Flutter's first frame, not here — the rest of startup still
@@ -101,8 +103,18 @@ Future<void> initDesktopWindow(
   });
 }
 
+bool _desktopQuitRequested = false;
+
+bool get desktopQuitRequested => _desktopQuitRequested;
+
+Future<void> quitDesktopApp() async {
+  _desktopQuitRequested = true;
+  await windowManager.close();
+}
+
 Future<void> showDesktopWindow() async {
   if (!isDesktopPlatform) return;
+  _desktopQuitRequested = false;
   await windowManager.setPreventClose(true);
   await windowManager.show();
   await windowManager.focus();
