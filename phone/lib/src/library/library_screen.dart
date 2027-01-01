@@ -4,6 +4,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import 'dart:async';
+
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:go_router/go_router.dart';
@@ -42,6 +44,29 @@ class LibraryScreen extends HookConsumerWidget {
     final scheme = Theme.of(context).colorScheme;
     final state = watchLibrary(ref);
     final online = state.online;
+    useEffect(() {
+      if (online != false) return null;
+      var busy = false;
+      final timer = Timer.periodic(
+        const Duration(seconds: 10),
+        (_) async {
+          if (busy) return;
+          if (WidgetsBinding.instance.lifecycleState !=
+              AppLifecycleState.resumed) {
+            return;
+          }
+          if (ref.read(playBusyProvider)) return;
+          if (ref.read(libraryProvider).refreshing) return;
+          busy = true;
+          try {
+            await refreshLibrary(ref);
+          } finally {
+            busy = false;
+          }
+        },
+      );
+      return timer.cancel;
+    }, [online]);
     return PopScope(
       canPop: !searching.value,
       onPopInvokedWithResult: (didPop, _) {
