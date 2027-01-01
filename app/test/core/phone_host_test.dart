@@ -19,10 +19,8 @@ import 'package:tsumige/src/core/phone_host.dart';
 
 const _testVersion = 'test.1';
 const _screenScript = '#!/usr/bin/env bash\n# screen\n';
-const _certA =
-    '-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----';
-const _certB =
-    '-----BEGIN CERTIFICATE-----\nREVG\n-----END CERTIFICATE-----';
+const _certA = '-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----';
+const _certB = '-----BEGIN CERTIFICATE-----\nREVG\n-----END CERTIFICATE-----';
 
 class _Call {
   _Call(this.executable, this.args, this.workingDirectory, this.environment);
@@ -98,10 +96,8 @@ void main() {
       runCommand: runner?.call,
       httpClient: httpClient,
       downloadClientFactory:
-          downloadClientFactory ?? () => MockClient.streaming((
-            _,
-            _,
-          ) async {
+          downloadClientFactory ??
+          () => MockClient.streaming((_, _) async {
             return http.StreamedResponse(
               Stream.value(payload),
               200,
@@ -205,9 +201,8 @@ void main() {
       );
       await expectLater(bad.install(), throwsA(isA<PhoneHostException>()));
       expect(
-        Directory(
-          p.join(temp.path, 'phone', 'host', 'app-$_testVersion'),
-        ).existsSync(),
+        Directory(p.join(temp.path, 'phone', 'host', 'app-$_testVersion'))
+            .existsSync(),
         isFalse,
       );
 
@@ -239,9 +234,8 @@ void main() {
       );
       await controller.close();
       expect(
-        Directory(
-          p.join(temp.path, 'phone', 'host', 'app-$_testVersion'),
-        ).existsSync(),
+        Directory(p.join(temp.path, 'phone', 'host', 'app-$_testVersion'))
+            .existsSync(),
         isFalse,
       );
     });
@@ -302,13 +296,12 @@ void main() {
       final launched = runner.calls.firstWhere(
         (call) => call.executable == 'systemd-run',
       );
+      expect(launched.args, contains('--setenv=SUNSHINE_MIGRATE_CONFIG=0'));
       expect(
         launched.args,
-        contains('--setenv=SUNSHINE_MIGRATE_CONFIG=0'),
-      );
-      expect(
-        launched.args,
-        contains('--setenv=CONFIGURATION_DIRECTORY=${p.join(temp.path, 'phone', 'host')}'),
+        contains(
+          '--setenv=CONFIGURATION_DIRECTORY=${p.join(temp.path, 'phone', 'host')}',
+        ),
       );
       expect(
         launched.args,
@@ -360,24 +353,18 @@ void main() {
         'capture = kwin\n'
         'output_name = Virtual-tsumige\n',
       );
-      final apps =
-          jsonDecode(
-                File(
-                  p.join(temp.path, 'phone', 'host', 'sunshine', 'apps.json'),
-                ).readAsStringSync(),
-              )
-              as Map<String, dynamic>;
+      final apps = jsonDecode(
+        File(p.join(temp.path, 'phone', 'host', 'sunshine', 'apps.json'))
+            .readAsStringSync(),
+      ) as Map<String, dynamic>;
       final entry = (apps['apps'] as List).single as Map<String, dynamic>;
       final hostPath = p.join(temp.path, 'phone', 'host');
       expect(entry['name'], 'Tsumige');
       expect(entry['cmd'], '"${p.join(hostPath, 'sunshine-play.sh')}"');
-      expect(
-        (entry['prep-cmd'] as List).single,
-        {
-          'do': '"${p.join(hostPath, 'sunshine-prep.sh')}"',
-          'undo': '"${p.join(hostPath, 'sunshine-finish.sh')}"',
-        },
-      );
+      expect((entry['prep-cmd'] as List).single, {
+        'do': '"${p.join(hostPath, 'sunshine-prep.sh')}"',
+        'undo': '"${p.join(hostPath, 'sunshine-finish.sh')}"',
+      });
       expect(entry['auto-detach'], isFalse);
       expect(entry['wait-all'], isTrue);
       expect(entry['exit-timeout'], 15);
@@ -386,10 +373,7 @@ void main() {
     test('no network means start fails and nothing is started', () async {
       fakeInstalled(temp);
       final runner = _FakeRunner(handler: notRunning);
-      final host = makeHost(
-        runner: runner,
-        addressLookup: () async => null,
-      );
+      final host = makeHost(runner: runner, addressLookup: () async => null);
       await expectLater(
         host.start(_screenScript),
         throwsA(
@@ -426,8 +410,7 @@ void main() {
         (call) => call.executable == 'systemd-run',
       );
       final stoppedAt = runner.calls.indexWhere(
-        (call) =>
-            call.executable == 'systemctl' && call.args.contains('stop'),
+        (call) => call.executable == 'systemctl' && call.args.contains('stop'),
       );
       expect(startedAt, greaterThanOrEqualTo(0));
       expect(stoppedAt, greaterThan(startedAt));
@@ -460,30 +443,74 @@ void main() {
       ]);
     });
 
-    test('quitting stops without waiting and keeps a start from launching',
-        () async {
-      fakeInstalled(temp);
-      seedLogin();
-      final runner = _FakeRunner(handler: notRunning);
-      final host = makeHost(
-        runner: runner,
-        httpClient: MockClient((_) async => http.Response('{}', 200)),
-      );
-      final starting = expectLater(
-        host.start(_screenScript),
-        throwsA(isA<PhoneHostException>()),
-      );
-      await host.stopSoon();
-      await starting;
-      expect(
-        runner.calls.singleWhere((call) => call.args.contains('stop')).args,
-        ['--user', 'stop', '--no-block', PhoneHost.unitService],
-      );
-      expect(
-        runner.calls.where((call) => call.executable == 'systemd-run'),
-        isEmpty,
-      );
-    });
+    test(
+      'quitting stops without waiting and keeps a start from launching',
+      () async {
+        fakeInstalled(temp);
+        seedLogin();
+        final runner = _FakeRunner(handler: notRunning);
+        final host = makeHost(
+          runner: runner,
+          httpClient: MockClient((_) async => http.Response('{}', 200)),
+        );
+        final starting = expectLater(
+          host.start(_screenScript),
+          throwsA(isA<PhoneHostException>()),
+        );
+        await host.stopSoon();
+        await starting;
+        expect(
+          runner.calls.singleWhere((call) => call.args.contains('stop')).args,
+          ['--user', 'stop', '--no-block', PhoneHost.unitService],
+        );
+        expect(
+          runner.calls.where((call) => call.executable == 'systemd-run'),
+          isEmpty,
+        );
+      },
+    );
+  });
+
+  test('poke stops once Sunshine reports no current game', () async {
+    Future<ProcessResult> running(
+      String executable,
+      List<String> args, {
+      String? workingDirectory,
+      Map<String, String>? environment,
+    }) async {
+      if (executable == 'systemctl' && args.contains('is-active')) {
+        return ProcessResult(0, 0, '', '');
+      }
+      return ProcessResult(0, 0, '', '');
+    }
+
+    var calls = 0;
+    final runner = _FakeRunner(handler: running);
+    final host = makeHost(
+      runner: runner,
+      httpClient: MockClient((_) async {
+        calls++;
+        if (calls == 1) {
+          return http.Response(
+            '<root><currentgame>881448767</currentgame></root>',
+            200,
+          );
+        }
+        return http.Response('<root><currentgame>0</currentgame></root>', 200);
+      }),
+    );
+    await host.pokeAfterPhonePlay();
+    expect(calls, 2);
+    expect(
+      runner.calls.where((call) => call.executable == 'systemd-run'),
+      isEmpty,
+    );
+    expect(
+      runner.calls.where(
+        (call) => call.executable == 'systemctl' && call.args.contains('stop'),
+      ),
+      isEmpty,
+    );
   });
 
   test('address lookup picks the default route and skips tunnels', () {
@@ -502,10 +529,7 @@ void main() {
       }, types),
       '192.168.1.10',
     );
-    expect(
-      pickBindAddress('Iface\tDestination\n', const {}, const {}),
-      isNull,
-    );
+    expect(pickBindAddress('Iface\tDestination\n', const {}, const {}), isNull);
     expect(
       pickBindAddress(table, const {
         'eth0': ['127.0.0.1'],
@@ -552,10 +576,7 @@ void main() {
         "#!/bin/sh\nprintf '%s\\n' \"\$@\" > '${playArgs.path}'\n",
       );
     for (final file in [screen, tsumige]) {
-      expect(
-        Process.runSync('chmod', ['700', file.path]).exitCode,
-        0,
-      );
+      expect(Process.runSync('chmod', ['700', file.path]).exitCode, 0);
     }
     fakeInstalled(tricky);
     final trickyState = File(
@@ -577,25 +598,26 @@ void main() {
       'sunshine-play.sh',
       'sunshine-finish.sh',
     ]) {
-      expect(
-        FileStat.statSync(p.join(hostPath, name)).mode & 0x1FF,
-        0x1C0,
-      );
+      expect(FileStat.statSync(p.join(hostPath, name)).mode & 0x1FF, 0x1C0);
     }
-    var result = Process.runSync('bash', [
-      p.join(hostPath, 'sunshine-prep.sh'),
-    ], environment: {
-      'SUNSHINE_CLIENT_WIDTH': '1280',
-      'SUNSHINE_CLIENT_HEIGHT': '800',
-    });
+    var result = Process.runSync(
+      'bash',
+      [p.join(hostPath, 'sunshine-prep.sh')],
+      environment: {
+        'SUNSHINE_CLIENT_WIDTH': '1280',
+        'SUNSHINE_CLIENT_HEIGHT': '800',
+      },
+    );
     expect(result.exitCode, 0);
     expect(screenArgs.readAsStringSync(), 'up\n1280\n800\n');
-    result = Process.runSync('bash', [
-      p.join(hostPath, 'sunshine-play.sh'),
-    ], environment: {
-      'SUNSHINE_CLIENT_WIDTH': '1280',
-      'SUNSHINE_CLIENT_HEIGHT': '800',
-    });
+    result = Process.runSync(
+      'bash',
+      [p.join(hostPath, 'sunshine-play.sh')],
+      environment: {
+        'SUNSHINE_CLIENT_WIDTH': '1280',
+        'SUNSHINE_CLIENT_HEIGHT': '800',
+      },
+    );
     expect(result.exitCode, 0);
     expect(playArgs.readAsStringSync(), '--phone-play\n1280x800\n');
 
@@ -665,13 +687,10 @@ void main() {
       httpClient: MockClient((_) async => http.Response('{}', 200)),
     );
     await host.start(_screenScript);
-    final apps =
-        jsonDecode(
-              File(
-                p.join(tricky.path, 'phone', 'host', 'sunshine', 'apps.json'),
-              ).readAsStringSync(),
-            )
-            as Map<String, dynamic>;
+    final apps = jsonDecode(
+      File(p.join(tricky.path, 'phone', 'host', 'sunshine', 'apps.json'))
+          .readAsStringSync(),
+    ) as Map<String, dynamic>;
     final entry = (apps['apps'] as List).single as Map<String, dynamic>;
     final commands = [
       entry['cmd'] as String,
@@ -719,9 +738,8 @@ void main() {
       isTrue,
     );
     expect(
-      File(
-        p.join(temp.path, 'phone', 'host', 'sunshine-play.sh'),
-      ).readAsStringSync(),
+      File(p.join(temp.path, 'phone', 'host', 'sunshine-play.sh'))
+          .readAsStringSync(),
       contains('flatpak run app.tsumige.Tsumige'),
     );
   });
@@ -737,17 +755,10 @@ void main() {
 
     Map<String, dynamic> readState() {
       return jsonDecode(
-            File(
-              p.join(
-                temp.path,
-                'phone',
-                'host',
-                'sunshine',
-                'sunshine_state.json',
-              ),
-            ).readAsStringSync(),
-          )
-          as Map<String, dynamic>;
+        File(
+          p.join(temp.path, 'phone', 'host', 'sunshine', 'sunshine_state.json'),
+        ).readAsStringSync(),
+      ) as Map<String, dynamic>;
     }
 
     test('add creates root, keeps keys, dedupes and refuses bad pem', () async {
@@ -758,11 +769,7 @@ void main() {
         'salt': 's',
         'password': 'p',
         'other': 1,
-        'root': {
-          'uniqueid': 'r1',
-          'extra': true,
-          'named_devices': [],
-        },
+        'root': {'uniqueid': 'r1', 'extra': true, 'named_devices': []},
       });
       final added = await host.addPhone('  Pixel\t9\n', _certA);
       expect(added.name, 'Pixel9');
@@ -775,14 +782,19 @@ void main() {
       expect(state['other'], 1);
       expect((state['root'] as Map)['uniqueid'], 'r1');
       expect((state['root'] as Map)['extra'], isTrue);
-      final devices =
-          (state['root'] as Map)['named_devices'] as List;
+      final devices = (state['root'] as Map)['named_devices'] as List;
       expect(devices.single['cert'], _certA.trim());
       expect(devices.single['enabled'], isTrue);
       expect(
         FileStat.statSync(
-          p.join(temp.path, 'phone', 'host', 'sunshine', 'sunshine_state.json'),
-        ).mode &
+              p.join(
+                temp.path,
+                'phone',
+                'host',
+                'sunshine',
+                'sunshine_state.json',
+              ),
+            ).mode &
             0x1FF,
         0x180,
       );
@@ -900,9 +912,8 @@ void main() {
         ),
       );
       expect(
-        File(
-          p.join(temp.path, 'phone', 'host', 'sunshine', 'sunshine.conf'),
-        ).readAsStringSync(),
+        File(p.join(temp.path, 'phone', 'host', 'sunshine', 'sunshine.conf'))
+            .readAsStringSync(),
         contains('bind_address = 192.168.1.99\n'),
       );
     });
@@ -973,15 +984,9 @@ void main() {
         },
       });
       await host.removePhone('id-a');
-      expect(
-        (await host.phones()).map((p) => p.id),
-        ['id-b'],
-      );
+      expect((await host.phones()).map((p) => p.id), ['id-b']);
       await host.removePhone('missing');
-      expect(
-        (await host.phones()).map((p) => p.id),
-        ['id-b'],
-      );
+      expect((await host.phones()).map((p) => p.id), ['id-b']);
     });
   });
 

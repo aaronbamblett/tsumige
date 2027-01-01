@@ -147,8 +147,16 @@ Future<void> main() async {
     appInstance = AppInstance(
       onPlayWithLog: (gameId, log) =>
           playRequestedGame(container, gameId, log: log),
-      onPhonePlay: (width, height, log) =>
-          playRequestedOnPhone(container, width, height, log: log),
+      onPhonePlay: (width, height, log) async {
+        final code = await playRequestedOnPhone(
+          container,
+          width,
+          height,
+          log: log,
+        );
+        unawaited(remotePlay().pokeAfterPhonePlay());
+        return code;
+      },
       onShowWindow: () async {
         await appReadyToShow.future;
         unawaited(remotePlay().startup());

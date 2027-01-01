@@ -124,10 +124,14 @@ class RemotePlayController extends Notifier<RemotePlayState> {
     if (!_everRan) return;
     _end();
     try {
-      await Future.wait<void>([
-        _link.stop(),
-        _host.stopSoon(),
-      ]).timeout(const Duration(seconds: 1));
+      await Future.wait<void>([_link.stop(), _host.stopSoon()])
+          .timeout(const Duration(seconds: 1));
+    } catch (_) {}
+  }
+
+  Future<void> pokeAfterPhonePlay() async {
+    try {
+      await _host.pokeAfterPhonePlay();
     } catch (_) {}
   }
 

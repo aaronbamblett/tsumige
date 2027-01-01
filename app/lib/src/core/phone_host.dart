@@ -35,13 +35,12 @@ class PhoneDevice {
   final String name;
 }
 
-typedef PhoneHostCommandRunner =
-    Future<ProcessResult> Function(
-      String executable,
-      List<String> args, {
-      String? workingDirectory,
-      Map<String, String>? environment,
-    });
+typedef PhoneHostCommandRunner = Future<ProcessResult> Function(
+  String executable,
+  List<String> args, {
+  String? workingDirectory,
+  Map<String, String>? environment,
+});
 
 String? pickBindAddress(
   String routeTable,
@@ -115,12 +114,12 @@ String? _singleCertificate(String pem) {
 
 /// Sunshine's own certificate and key for this PC's private host.
 File phoneCertificateFile(DataDir dir) => File(
-      p.join(dir.root, 'phone', 'host', 'sunshine', 'credentials', 'cacert.pem'),
-    );
+  p.join(dir.root, 'phone', 'host', 'sunshine', 'credentials', 'cacert.pem'),
+);
 
 File phonePrivateKeyFile(DataDir dir) => File(
-      p.join(dir.root, 'phone', 'host', 'sunshine', 'credentials', 'cakey.pem'),
-    );
+  p.join(dir.root, 'phone', 'host', 'sunshine', 'credentials', 'cakey.pem'),
+);
 
 String _newUuid() => const Uuid().v4();
 
@@ -156,8 +155,7 @@ class PhoneHost {
        _addressLookup = addressLookup ?? _defaultAddressLookup,
        _wait = wait ?? Future.delayed,
        _environment = environment ?? Platform.environment,
-       _resolvedExecutable =
-           resolvedExecutable ?? Platform.resolvedExecutable,
+       _resolvedExecutable = resolvedExecutable ?? Platform.resolvedExecutable,
        _localHostname = localHostname ?? (() => Platform.localHostname) {
     _isX64 = isX64;
   }
@@ -224,13 +222,11 @@ class PhoneHost {
   String get _sunshineBinary =>
       p.join(_unpackedDir.path, 'usr', 'bin', 'sunshine');
 
-  File get _settingsFile =>
-      File(p.join(_settingsDir.path, 'sunshine.conf'));
+  File get _settingsFile => File(p.join(_settingsDir.path, 'sunshine.conf'));
 
   File get _appsFile => File(p.join(_settingsDir.path, 'apps.json'));
 
-  File get _stateFile =>
-      File(p.join(_settingsDir.path, 'sunshine_state.json'));
+  File get _stateFile => File(p.join(_settingsDir.path, 'sunshine_state.json'));
 
   File get _certificateFile => phoneCertificateFile(dir);
 
@@ -318,31 +314,31 @@ class PhoneHost {
   Future<PhoneDevice> addPhone(String name, String certificatePem) {
     PhoneDevice? added;
     return _editPhones((root) {
-          final certificate = _singleCertificate(certificatePem);
-          if (certificate == null) {
-            throw const PhoneHostException('That certificate is not valid.');
-          }
-          final clean = cleanPhoneName(name);
-          final devices = _namedDevices(root);
-          for (final device in devices) {
-            if (device['cert'] == certificate) {
-              device['name'] = clean;
-              final kept = device['uuid'];
-              final id = kept is String ? kept : _newUuid();
-              device['uuid'] = id;
-              added = PhoneDevice(id: id, name: clean);
-              return;
-            }
-          }
-          final id = _newUuid();
-          devices.add({
-            'name': clean,
-            'cert': certificate,
-            'uuid': id,
-            'enabled': true,
-          });
+      final certificate = _singleCertificate(certificatePem);
+      if (certificate == null) {
+        throw const PhoneHostException('That certificate is not valid.');
+      }
+      final clean = cleanPhoneName(name);
+      final devices = _namedDevices(root);
+      for (final device in devices) {
+        if (device['cert'] == certificate) {
+          device['name'] = clean;
+          final kept = device['uuid'];
+          final id = kept is String ? kept : _newUuid();
+          device['uuid'] = id;
           added = PhoneDevice(id: id, name: clean);
-        }).then((_) => added!);
+          return;
+        }
+      }
+      final id = _newUuid();
+      devices.add({
+        'name': clean,
+        'cert': certificate,
+        'uuid': id,
+        'enabled': true,
+      });
+      added = PhoneDevice(id: id, name: clean);
+    }).then((_) => added!);
   }
 
   Future<void> removePhone(String id) {
@@ -399,9 +395,8 @@ class PhoneHost {
       final types = <String, int>{};
       for (final item in interfaces) {
         try {
-          final text = await File(
-            '/sys/class/net/${item.name}/type',
-          ).readAsString();
+          final text = await File('/sys/class/net/${item.name}/type')
+              .readAsString();
           types[item.name] = int.parse(text.trim());
         } catch (_) {}
       }
@@ -559,10 +554,7 @@ class PhoneHost {
   String _stagedBinary(Directory staged) =>
       p.join(staged.path, 'squashfs-root', 'usr', 'bin', 'sunshine');
 
-  Future<void> _start(
-    String screenScript, {
-    required int stops,
-  }) async {
+  Future<void> _start(String screenScript, {required int stops}) async {
     if (!isSupported) {
       throw const PhoneHostException(
         'Phone play is not supported on this computer.',
@@ -576,9 +568,7 @@ class PhoneHost {
     await _ensureHostDir();
     final address = await _addressLookup();
     if (address == null || address.isEmpty) {
-      throw const PhoneHostException(
-        'This PC is not connected to a network.',
-      );
+      throw const PhoneHostException('This PC is not connected to a network.');
     }
     await _writeSettings(address);
     await PhoneScreenHost(dir: dir).install(screenScript);
@@ -586,6 +576,44 @@ class PhoneHost {
     await _writeAppsFile();
     await _ensureLogin();
     await _launch(address, stops: stops);
+  }
+
+  Uri _serverInfoUri(String address) =>
+      Uri.parse('http://$address:$phonePort/serverinfo');
+
+  Future<void> pokeAfterPhonePlay() async {
+    final stops = _stops;
+    try {
+      if (!await _isActive()) return;
+    } catch (_) {
+      return;
+    }
+    if (stops != _stops) return;
+    String? address;
+    try {
+      address = await _addressLookup();
+    } catch (_) {
+      return;
+    }
+    if (address == null || address.isEmpty || stops != _stops) return;
+    final uri = _serverInfoUri(address);
+    for (var i = 0; i < 10; i++) {
+      if (stops != _stops) return;
+      try {
+        final response = await _httpClient
+            .get(uri)
+            .timeout(const Duration(seconds: 5));
+        if (response.statusCode == 200 &&
+            response.body.contains('<currentgame>0</currentgame>')) {
+          return;
+        }
+      } catch (_) {}
+      if (i < 9) {
+        try {
+          await _wait(const Duration(seconds: 1));
+        } catch (_) {}
+      }
+    }
   }
 
   Future<void> _launch(String address, {required int stops}) async {
@@ -608,7 +636,7 @@ class PhoneHost {
     if (started.exitCode != 0) {
       throw const PhoneHostException('Could not start Sunshine.');
     }
-    final uri = Uri.parse('http://$address:$phonePort/serverinfo');
+    final uri = _serverInfoUri(address);
     final deadline = DateTime.now().add(defaultReadyTimeout);
     while (DateTime.now().isBefore(deadline)) {
       _throwIfStopped(stops);
@@ -693,10 +721,7 @@ class PhoneHost {
         {
           'name': 'Tsumige',
           'prep-cmd': [
-            {
-              'do': _dq(_prepPath),
-              'undo': _dq(_finishPath),
-            },
+            {'do': _dq(_prepPath), 'undo': _dq(_finishPath)},
           ],
           'cmd': _dq(_playPath),
           'auto-detach': false,
@@ -724,14 +749,15 @@ class PhoneHost {
     if (await _hasUsername()) return;
     ProcessResult result;
     try {
-      result = await _runHost(_sunshineBinary, [
-        '--creds',
-        _randomToken(),
-        _randomToken(),
-      ], workingDirectory: _unpackedDir.path, environment: {
-        'CONFIGURATION_DIRECTORY': _hostDir.path,
-        'SUNSHINE_MIGRATE_CONFIG': '0',
-      });
+      result = await _runHost(
+        _sunshineBinary,
+        ['--creds', _randomToken(), _randomToken()],
+        workingDirectory: _unpackedDir.path,
+        environment: {
+          'CONFIGURATION_DIRECTORY': _hostDir.path,
+          'SUNSHINE_MIGRATE_CONFIG': '0',
+        },
+      );
     } catch (_) {
       throw const PhoneHostException('Could not start Sunshine.');
     }
