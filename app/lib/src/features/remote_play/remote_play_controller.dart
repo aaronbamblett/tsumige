@@ -156,7 +156,6 @@ class RemotePlayController extends Notifier<RemotePlayState> {
     } catch (_) {}
   }
 
-  /// Runs every minute and when the window gets the focus.
   Future<void> recheckAddress() async {
     if (_session == null || _work != null) return;
     final wasOffline = state.offline;

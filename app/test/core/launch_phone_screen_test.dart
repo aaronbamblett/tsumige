@@ -453,7 +453,7 @@ void main() {
     });
 
     test('check fails when KWin is not on the session bus', () async {
-      final f = Phone();
+      final f = Phone(omit: {'krfb-virtualmonitor'});
       f.busctlList('org.freedesktop.systemd1');
       final r = await f.script(['check']);
       expect(r.exitCode, isNot(0));
@@ -1854,7 +1854,7 @@ void main() {
       expect((await f.script(['running'])).exitCode, 1);
     });
 
-    test('guard stops Sunshine only with no Tsumige and no game', () async {
+    test('guard stops Sunshine with no Tsumige while a game runs', () async {
       const unit = 'tsumige-sunshine.service';
       final f = Phone();
       f.put('app.txt', 'b true\n');
@@ -1877,15 +1877,13 @@ void main() {
 
       final holder = await _holdRunLock(f);
       f.put('app.txt', 'b false\n');
-      await Future<void>.delayed(const Duration(milliseconds: 500));
-      expect(f.callsTo('systemctl'), isEmpty);
-
-      holder.kill(ProcessSignal.sigkill);
       await _waitForLog(f, 'CALL systemctl');
       expect(
         f.callsTo('systemctl').first,
         ['--user', 'stop', '--no-block', unit],
       );
+
+      holder.kill(ProcessSignal.sigkill);
     });
 
     test('shown takes no arguments and is listed in the usage', () async {

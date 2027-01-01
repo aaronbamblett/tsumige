@@ -285,12 +285,13 @@ wayland_display() {
 
 cmd_check() {
   [ $# -eq 0 ] || usage
-  local t
-  for t in krfb-virtualmonitor gamescope kscreen-doctor busctl systemd-run bwrap flock pactl; do
-    command -v "$t" >/dev/null 2>&1 || die "Remote Play needs $t, which isn't installed."
-  done
+  command -v busctl >/dev/null 2>&1 || die "Remote Play needs busctl, which isn't installed."
   busctl --user list 2>/dev/null | awk '$1 == "org.kde.KWin" { f = 1 } END { exit !f }' ||
     die "Remote Play needs KDE Plasma."
+  local t
+  for t in krfb-virtualmonitor gamescope kscreen-doctor systemd-run bwrap flock pactl; do
+    command -v "$t" >/dev/null 2>&1 || die "Remote Play needs $t, which isn't installed."
+  done
   exit 0
 }
 
@@ -682,7 +683,7 @@ guard_sunshine() {
   local unit=$1 missed=0
   # $$ stays the main process, which cmd_guard turns into Sunshine.
   while sleep "$(tick 10)" && kill -0 $$ 2>/dev/null; do
-    if game_running || ! app_gone; then
+    if ! app_gone; then
       missed=0
       continue
     fi

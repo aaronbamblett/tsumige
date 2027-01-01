@@ -108,13 +108,6 @@ class _BodyDropped implements Exception {
   const _BodyDropped();
 }
 
-List<int> pbkdf2HmacSha256(
-  List<int> password,
-  List<int> salt,
-  int rounds,
-  int dkLength,
-) => PairingCodeCrypto.pbkdf2(password, salt, rounds, dkLength);
-
 /// The pairing key for a manual code, without separators.
 List<int> pairingKey(String code) => PairingCodeCrypto.deriveKey(code);
 
