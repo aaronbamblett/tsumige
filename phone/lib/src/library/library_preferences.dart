@@ -281,6 +281,9 @@ LibraryState watchLibrary(WidgetRef ref) => ref.watch(libraryProvider);
 Future<void> refreshLibrary(WidgetRef ref) =>
     ref.read(libraryProvider.notifier).refresh();
 
+Future<void> refreshLibraryIn(ProviderContainer container) =>
+    container.read(libraryProvider.notifier).refresh();
+
 LinkGame? findGame(LinkLibrary? library, String id) {
   if (library == null) return null;
   for (final game in library.games) {

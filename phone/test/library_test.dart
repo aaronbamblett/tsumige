@@ -477,6 +477,37 @@ void main() {
     expect(fakePlayer.plays, 1);
   });
 
+  testWidgets('quit and start uses the game named by the pc', (tester) async {
+    final fakePlay = FakePlay()
+      ..chooseError = const LinkAlreadyRunning('s428', true);
+    final fakePlayer = FakePlayerClient();
+    final games = [
+      game(id: 'tsu', title: 'Tsukihime'),
+      game(id: 's428', title: '428: Shibuya Scramble'),
+    ];
+    final phone = await pumpPhone(
+      tester,
+      libraryState: LibraryState(library: library(games: games), online: true),
+      player: fakePlayer,
+      play: fakePlay,
+    );
+    phone.library.onRefresh = () {
+      fakePlay.chooseError = null;
+      phone.library.update(
+        LibraryState(library: library(games: games), online: true),
+      );
+    };
+    await openGame(tester, phone.router, 'tsu');
+    await tester.tap(find.text('Play'));
+    await tester.pumpAndSettle();
+    expect(find.text('Quit current game and start'), findsOneWidget);
+    await tester.tap(find.text('Quit and start'));
+    await tester.pumpAndSettle();
+    expect(fakePlay.quitIds, ['s428']);
+    expect(fakePlay.chosen, ['tsu', 'tsu']);
+    expect(fakePlayer.plays, 1);
+  });
+
   testWidgets('a game running at the PC switches play off', (tester) async {
     final fakePlay = FakePlay();
     final phone = await pumpPhone(
@@ -599,6 +630,40 @@ void main() {
     fakePlayer.gate!.complete(const PlayResult(PlayEnd.ended));
     await tester.pumpAndSettle();
     expect(fakePlayer.plays, 1);
+  });
+
+  testWidgets('back during a slow start leaves play working', (tester) async {
+    final fakePlay = FakePlay()..chooseDelay = const Duration(seconds: 1);
+    final fakePlayer = FakePlayerClient();
+    final phone = await pumpPhone(
+      tester,
+      libraryState: LibraryState(
+        library: library(
+          games: [game(id: 'tsu', title: 'Tsukihime')],
+        ),
+        online: true,
+      ),
+      player: fakePlayer,
+      play: fakePlay,
+    );
+    await openGame(tester, phone.router, 'tsu');
+    await tester.tap(find.text('Play'));
+    await tester.pump();
+    phone.router.go('/');
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(fakePlayer.plays, 0);
+    expect(phone.library.refreshes, 1);
+    await openGame(tester, phone.router, 'tsu');
+    await tester.tap(find.text('Play'));
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(fakePlay.chosen, ['tsu', 'tsu']);
+    expect(fakePlayer.plays, 1);
+    expect(phone.library.refreshes, 2);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('away plays again once back with the same game running', (
