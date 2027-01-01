@@ -20,7 +20,7 @@ die() {
 }
 
 usage() {
-  die "Usage: phone-screen.sh check | up W H | run W H -- CMD... | finish | attach | shown | release | close | hook stop|post [UNIT]" 2
+  die "Usage: phone-screen.sh check | up W H | run W H -- CMD... | finish | attach | shown | running | wait | release | close | hook stop|post [UNIT] | guard UNIT -- CMD..." 2
 }
 
 tick() {
@@ -611,6 +611,22 @@ cmd_shown() {
   exit 0
 }
 
+cmd_running() {
+  [ $# -eq 0 ] || usage
+  state_dir
+  # Another probe can hold the lock for a moment; a game holds it at every look.
+  poll 5 0.1 pid_gone_by_lock && exit 1
+  exit 0
+}
+
+cmd_wait() {
+  [ $# -eq 0 ] || usage
+  state_dir
+  exec 10<>"$STATE/run.lock" || die "Could not open the run lock $STATE/run.lock." 125
+  flock -s 10 || die "Could not wait for the run lock." 125
+  exit 0
+}
+
 cmd_release() {
   [ $# -eq 0 ] || usage
   state_dir
@@ -655,6 +671,37 @@ pid_gone_by_lock() {
   ! game_running
 }
 
+# Only a clear "no owner" counts, so a bus error never stops Sunshine.
+app_gone() {
+  [ "$(busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus \
+    NameHasOwner s app.tsumige.Tsumige 2>/dev/null)" = "b false" ]
+}
+
+guard_sunshine() {
+  local unit=$1 missed=0
+  # $$ stays the main process, which cmd_guard turns into Sunshine.
+  while sleep "$(tick 10)" && kill -0 $$ 2>/dev/null; do
+    if game_running || ! app_gone; then
+      missed=0
+      continue
+    fi
+    missed=$((missed + 1))
+    [ "$missed" -ge 4 ] || continue
+    missed=0
+    systemctl --user stop --no-block "$unit" >/dev/null 2>&1
+  done
+}
+
+cmd_guard() {
+  { [ $# -ge 3 ] && [ "$2" = "--" ]; } || usage
+  local unit=$1
+  shift 2
+  state_dir
+  # Detached, so Sunshine does not get a child it never started.
+  (guard_sunshine "$unit" &)
+  exec "$@"
+}
+
 cmd=${1:-}
 [ $# -gt 0 ] && shift
 case $cmd in
@@ -664,8 +711,11 @@ case $cmd in
   finish) cmd_finish "$@" ;;
   attach) cmd_attach "$@" ;;
   shown) cmd_shown "$@" ;;
+  running) cmd_running "$@" ;;
+  wait) cmd_wait "$@" ;;
   release) cmd_release "$@" ;;
   close) cmd_close "$@" ;;
   hook) cmd_hook "$@" ;;
+  guard) cmd_guard "$@" ;;
   *) usage ;;
 esac

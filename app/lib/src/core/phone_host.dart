@@ -631,6 +631,10 @@ class PhoneHost {
       '--setenv=CONFIGURATION_DIRECTORY=${_hostDir.path}',
       // With 1, Sunshine copies the user's own settings folder and deletes it.
       '--setenv=SUNSHINE_MIGRATE_CONFIG=0',
+      PhoneScreenHost(dir: dir).scriptPath,
+      'guard',
+      unitService,
+      '--',
       _sunshineBinary,
     ]);
     final started = await launching;
