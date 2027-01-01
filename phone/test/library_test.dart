@@ -1612,6 +1612,28 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  test('a group name hit shows every member on its page', () {
+    final lib = LinkLibrary(
+      pcName: 'My PC',
+      running: null,
+      games: [
+        _filteredGame(id: 'a', title: 'Alpha'),
+        _filteredGame(id: 'b', title: 'Beta'),
+      ],
+      groups: const [
+        LinkGroup(id: 'grp', name: 'Cozy Collection', memberIds: ['a', 'b']),
+      ],
+    );
+    const query = LibraryQuery(search: 'cozy');
+    final tiles = applyGroupedQuery(lib, query);
+    expect(tiles, hasLength(1));
+    final group = (tiles.single as GroupTile).group;
+    expect(
+      visibleGroupMembers(group, lib, query).map((game) => game.id),
+      ['a', 'b'],
+    );
+  });
+
   testWidgets('favourites and developer filters narrow the grid', (
     tester,
   ) async {

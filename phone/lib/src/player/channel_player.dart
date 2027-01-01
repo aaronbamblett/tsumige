@@ -59,6 +59,7 @@ class ChannelPlayer implements PlayerClient {
   final Future<void> Function(Duration) _delay;
   final DateTime Function() _clock;
   String? _currentGameId;
+  bool _sawRunning = false;
   int _launchCheck = 0;
 
   void bind() {
@@ -114,7 +115,8 @@ class ChannelPlayer implements PlayerClient {
   Future<bool> _settled() async {
     try {
       final running = await playController.status();
-      if (running == null) return true;
+      if (running == null) return _sawRunning;
+      _sawRunning = true;
       return running.ready;
     } catch (_) {
       return false;
@@ -153,7 +155,10 @@ class ChannelPlayer implements PlayerClient {
     if (pc == null) {
       return const PlayResult(PlayEnd.failed, 'Not paired');
     }
-    _currentGameId ??= game.id;
+    if (_currentGameId == null) {
+      _currentGameId = game.id;
+      _sawRunning = false;
+    }
     try {
       final args = <String, dynamic>{
         'address': pc.address,

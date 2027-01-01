@@ -60,6 +60,7 @@ class LinkService {
   Future<void> forget() async {
     _closePooled();
     await store.forget();
+    await cache.clear();
   }
 
   PinnedClient _clientFor(PairedPc pc, String address, int port) {
@@ -456,7 +457,12 @@ class LinkService {
         }
         try {
           final result = await run(target.address, target.port);
-          await store.save(pc.atAddress(target.address, target.port));
+          final current = store.loadSync();
+          if (current != null &&
+              current.phoneId == pc.phoneId &&
+              current.secret == pc.secret) {
+            await store.save(pc.atAddress(target.address, target.port));
+          }
           return result;
         } on LinkOffline catch (e) {
           lastError = e;
