@@ -358,7 +358,8 @@ void main() {
         'system_tray = disabled\n'
         'sunshine_name = testpc (Tsumige)\n'
         'capture = kwin\n'
-        'output_name = Virtual-tsumige\n',
+        'output_name = Virtual-tsumige\n'
+        'audio_sink = tsumige-phone\n',
       );
       final apps =
           jsonDecode(
@@ -381,6 +382,18 @@ void main() {
       expect(entry['auto-detach'], isFalse);
       expect(entry['wait-all'], isTrue);
       expect(entry['exit-timeout'], 15);
+
+      runner.handler = (executable, args, {workingDirectory, environment}) =>
+          executable == 'pactl'
+          ? throw const ProcessException('pactl', [])
+          : notRunning(executable, args);
+      await host.start(_screenScript);
+      expect(
+        File(
+          p.join(temp.path, 'phone', 'host', 'sunshine', 'sunshine.conf'),
+        ).readAsStringSync(),
+        isNot(contains('audio_sink')),
+      );
     });
 
     test('no network means start fails and nothing is started', () async {
