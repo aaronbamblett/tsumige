@@ -806,8 +806,6 @@ static void app_instance_method_call(FlMethodChannel*,
     g_autoptr(FlValue) result = fl_value_new_map();
     fl_value_set_string_take(result, "showWindow",
                              fl_value_new_bool(self->window_requested));
-    fl_value_set_string_take(result, "background",
-                             fl_value_new_bool(self->resident));
     fl_method_call_respond_success(method_call, result, nullptr);
 
     while (!g_queue_is_empty(self->queued_plays)) {
