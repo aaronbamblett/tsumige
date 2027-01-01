@@ -20,7 +20,7 @@ import '../../../../utils/desktop/desktop_window.dart';
 import '../../../library/domain/running_games.dart';
 import 'about_section.dart';
 
-/// Looks up a previously downloaded, verified update file. Overridable in tests.
+/// Looks up a previously downloaded, verified update file.
 final pendingAppUpdateFinderProvider = Provider<
     Future<File?> Function({
       required String version,
@@ -30,12 +30,12 @@ final pendingAppUpdateFinderProvider = Provider<
       verifiedPendingUpdate(version: version, asset: asset),
 );
 
-/// Resolves the running AppImage. Overridable in tests.
+/// Resolves the running AppImage.
 final appImageTargetForUpdateProvider = Provider<Future<File?> Function()>(
   (ref) => () => linuxAppImageFile(),
 );
 
-/// Replaces the running AppImage. Overridable in tests.
+/// Replaces the running AppImage.
 final appImageReplacerForUpdateProvider =
     Provider<Future<bool> Function(File downloaded, File target, String digest)>(
   (ref) => (downloaded, target, digest) =>
