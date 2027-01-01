@@ -16,7 +16,6 @@ import 'scan_screen.dart';
 import 'settings_screen.dart';
 import 'setup_screen.dart';
 
-/// Route paths for first setup and settings, mounted next to the library at `/`.
 abstract final class SetupPaths {
   static const setup = '/setup';
   static const scan = '/setup/scan';
@@ -75,7 +74,6 @@ class SetupRefreshListenable extends ChangeNotifier {
   }
 }
 
-/// The setup, scanner, code entry and settings routes.
 List<GoRoute> setupRoutes() => [
   GoRoute(path: SetupPaths.setup, builder: (context, state) => const SetupScreen()),
   GoRoute(path: SetupPaths.scan, builder: (context, state) => const ScanScreen()),

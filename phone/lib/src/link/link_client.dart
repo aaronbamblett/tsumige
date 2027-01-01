@@ -43,12 +43,12 @@ class PinnedClient {
     client.maxConnectionsPerHost = 4;
     client.badCertificateCallback = (cert, host, port) {
       _seenDer = Uint8List.fromList(cert.der);
-      _seenHash = Uint8List.fromList(sha256.convert(cert.der).bytes);
+      final seenHash = Uint8List.fromList(sha256.convert(cert.der).bytes);
       final pin = _pin;
       if (pin == null) {
         return true;
       }
-      return PairingCodeCrypto.constantTimeEquals(_seenHash!, pin);
+      return PairingCodeCrypto.constantTimeEquals(seenHash, pin);
     };
     _client = client;
   }
@@ -56,10 +56,8 @@ class PinnedClient {
   final Uint8List? _pin;
   final Duration _requestTimeout;
   late final HttpClient _client;
-  Uint8List? _seenHash;
   Uint8List? _seenDer;
 
-  Uint8List? get seenCertificateHash => _seenHash;
   Uint8List? get seenCertificateDer => _seenDer;
 
   Future<LinkResponse> get(

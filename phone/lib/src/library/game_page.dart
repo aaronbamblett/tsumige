@@ -486,10 +486,7 @@ class _Tags extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (game.tags.isEmpty) return const SizedBox.shrink();
-    final known = {
-      for (final tag in watchLibrary(ref).library?.vndbTags ?? const [])
-        tag.$1.toLowerCase(),
-    };
+    final known = {for (final tag in game.vndbTags) tag.toLowerCase()};
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20),
       child: Column(

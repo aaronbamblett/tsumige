@@ -1757,8 +1757,14 @@ void main() {
     await pumpPhone(
       tester,
       libraryState: LibraryState(
-        library: library(
+        library: LinkLibrary(
+          pcName: 'My PC',
+          running: null,
           games: [game(id: 'g1', title: 'Tsukihime')],
+          groups: const [],
+          vndbTags: [
+            for (var i = 0; i < 60; i++) ('Vndb Tag $i', 60 - i),
+          ],
         ),
         online: true,
       ),
@@ -1778,10 +1784,21 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(searchField);
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
     final sheet = tester.widget<DraggableScrollableSheet>(
       find.byType(DraggableScrollableSheet),
     );
     expect(sheet.controller!.size, closeTo(0.95, 0.001));
+    final tagsHeading = find.descendant(
+      of: find.byType(DraggableScrollableSheet),
+      matching: find.text('Tags'),
+    );
+    expect(tagsHeading, findsOneWidget);
+    expect(
+      tester.getTopLeft(tagsHeading).dy,
+      closeTo(tester.getTopLeft(sheetView).dy, 4),
+    );
   });
 
   testWidgets('game page taps filter the library', (tester) async {
@@ -1800,7 +1817,7 @@ void main() {
           developers: ['Dev Two'],
         ),
       ],
-      vndbTags: const [('Mystery', 1)],
+      vndbTags: const [('Mystery', 1), ('No Such Tag', 3)],
     );
     final phone = await pumpPhone(
       tester,

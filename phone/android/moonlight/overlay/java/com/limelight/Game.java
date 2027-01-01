@@ -1378,9 +1378,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                         .apply();
             }
 
-            tsumigeEnd(isFinishing() ? "left" : "away", null, null);
+            tsumigeEnd(tsumigeQuitRequested ? "quit" : isFinishing() ? "left" : "away", null, null);
         } else if (!tsumigeEndReported) {
-            tsumigeEnd(isFinishing() ? "left" : "away", null, null);
+            tsumigeEnd(tsumigeQuitRequested ? "quit" : isFinishing() ? "left" : "away", null, null);
         }
 
         finish();
@@ -1741,14 +1741,6 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         return new RelativeTouchContext(connection, actionIndex,
                 REFERENCE_HORIZ_RES, REFERENCE_VERT_RES,
                 streamView, prefConfig);
-    }
-
-    boolean isTsumigeTouchpadOn() {
-        return tsumigeTouchpadOn;
-    }
-
-    boolean isTsumigePanZoomOn() {
-        return tsumigeTouch != null && tsumigeTouch.isPanZoomEnabled();
     }
 
     void setTsumigeTouchpad(boolean on) {

@@ -34,6 +34,7 @@ class _FilterSheetState extends ConsumerState<_FilterSheet> {
   late final DraggableScrollableController _sheet =
       DraggableScrollableController();
   late final FocusNode _searchFocus = FocusNode();
+  final _tagsKey = GlobalKey();
   var _search = '';
 
   @override
@@ -43,13 +44,24 @@ class _FilterSheetState extends ConsumerState<_FilterSheet> {
   }
 
   void _growOnFocus() {
-    if (_searchFocus.hasFocus) {
-      _sheet.animateTo(
-        1,
-        duration: const Duration(milliseconds: 250),
+    if (!_searchFocus.hasFocus) return;
+    _sheet.animateTo(
+      1,
+      duration: const Duration(milliseconds: 250),
+      curve: Curves.easeOut,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      if (!mounted || !_searchFocus.hasFocus) return;
+      final target = _tagsKey.currentContext;
+      if (target == null || !target.mounted) return;
+      await Scrollable.ensureVisible(
+        target,
+        alignment: 0,
+        duration: const Duration(milliseconds: 200),
         curve: Curves.easeOut,
       );
-    }
+    });
   }
 
   @override
@@ -209,6 +221,7 @@ class _FilterSheetState extends ConsumerState<_FilterSheet> {
                   ],
                   const SliverToBoxAdapter(child: _Divider()),
                   SliverToBoxAdapter(
+                    key: _tagsKey,
                     child: _Section(
                       title: 'Tags',
                       child: _SearchBox(
