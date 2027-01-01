@@ -58,6 +58,9 @@ class _FakeHost implements PhoneHost {
   void cancelInstall() {}
 
   @override
+  Future<void> checkScreen(String screenScript) async {}
+
+  @override
   Future<void> start(String screenScript) async {
     final gate = gateStart;
     if (gate != null) await gate.future;

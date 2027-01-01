@@ -30,6 +30,8 @@ class _FakeHost implements PhoneHost {
   bool cancelInstallCalled = false;
   Object? failInstall;
   Object? failStart;
+  Object? failCheck;
+  int checkCalls = 0;
   void Function()? onStart;
   Completer<void>? gateStart;
   Completer<void>? _waitingStart;
@@ -62,6 +64,13 @@ class _FakeHost implements PhoneHost {
   @override
   void cancelInstall() {
     cancelInstallCalled = true;
+  }
+
+  @override
+  Future<void> checkScreen(String screenScript) async {
+    checkCalls++;
+    final failure = failCheck;
+    if (failure != null) throw failure;
   }
 
   @override
@@ -257,6 +266,28 @@ void main() {
     expect(host.installCalls, 0);
     expect(host.startCalls, 1);
     expect(link.boundAddress, '192.168.1.20');
+  });
+
+  test('a failed screen check shows its message and downloads nothing',
+      () async {
+    final events = <String>[];
+    final host = _FakeHost(events)
+      ..installed = false
+      ..failCheck = const PhoneHostException(
+        "Remote Play needs pactl, which isn't installed.",
+      );
+    final link = _FakeLink(events);
+    final container = await _container(host: host, link: link);
+
+    await _controller(container).enable();
+
+    final state = container.read(remotePlayControllerProvider);
+    expect(state.phase, RemotePlayPhase.failed);
+    expect(state.message, "Remote Play needs pactl, which isn't installed.");
+    expect(host.checkCalls, 1);
+    expect(host.installCalls, 0);
+    expect(host.startCalls, 0);
+    expect(link.isRunning, isFalse);
   });
 
   test('switch off stops the link before Sunshine', () async {

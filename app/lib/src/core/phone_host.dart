@@ -9,6 +9,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
@@ -72,9 +73,14 @@ String? pickBindAddress(
 }
 
 bool _isUsableIPv4(String address) {
-  if (address.startsWith('127.')) return false;
-  if (address.startsWith('169.254.')) return false;
-  return true;
+  final parts = address.split('.');
+  if (parts.length != 4) return false;
+  final octets = [for (final part in parts) int.tryParse(part)];
+  if (octets.any((o) => o == null || o < 0 || o > 255)) return false;
+  if (octets[0] == 10) return true;
+  if (octets[0] == 172 && octets[1]! >= 16 && octets[1]! <= 31) return true;
+  if (octets[0] == 192 && octets[1] == 168) return true;
+  return false;
 }
 
 String _shQuote(String value) => "'${value.replaceAll("'", r"'\''")}'";
@@ -674,19 +680,12 @@ class PhoneHost {
       'sunshine_name = ${_localHostname()} (Tsumige)',
       'capture = kwin',
       'output_name = Virtual-tsumige',
-      // Without pactl this sink never exists and Sunshine would record the mic.
-      if (await _hasPactl()) 'audio_sink = tsumige-phone',
+      'audio_sink = tsumige-phone',
+      'lan_encryption_mode = 2',
+      'wan_encryption_mode = 2',
     ];
     await _settingsDir.create(recursive: true);
     await writeFileAtomically(_settingsFile, '${lines.join('\n')}\n');
-  }
-
-  Future<bool> _hasPactl() async {
-    try {
-      return (await _runHost('pactl', ['--version'])).exitCode == 0;
-    } catch (_) {
-      return false;
-    }
   }
 
   String _tsumigeCommand() {
@@ -756,23 +755,62 @@ class PhoneHost {
     return false;
   }
 
-  Future<void> _ensureLogin() async {
-    if (await _hasUsername()) return;
+  Future<void> checkScreen(String screenScript) async {
+    final path = await PhoneScreenHost(dir: dir).install(screenScript);
     ProcessResult result;
     try {
-      result = await _runHost(
-        _sunshineBinary,
-        ['--creds', _randomToken(), _randomToken()],
-        workingDirectory: _unpackedDir.path,
-        environment: {
-          'CONFIGURATION_DIRECTORY': _hostDir.path,
-          'SUNSHINE_MIGRATE_CONFIG': '0',
+      result = await _runHost(path, const ['check']);
+    } catch (_) {
+      throw const PhoneHostException('Remote Play could not be started.');
+    }
+    if (result.exitCode != 0) {
+      final message = '${result.stderr}'.trim();
+      throw PhoneHostException(
+        message.isEmpty
+            ? 'Remote Play could not be started.'
+            : message.split('\n').first,
+      );
+    }
+  }
+
+  String _randomSalt() {
+    const chars =
+        'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+    final random = Random.secure();
+    return List.generate(16, (_) => chars[random.nextInt(chars.length)]).join();
+  }
+
+  Future<void> _ensureLogin() async {
+    if (await _hasUsername()) return;
+    try {
+      Map<String, dynamic> state;
+      try {
+        state = await _readState();
+      } catch (_) {
+        if (await _stateFile.exists()) rethrow;
+        state = <String, dynamic>{};
+      }
+      final password = _randomToken();
+      final salt = _randomSalt();
+      state['username'] = _randomToken();
+      state['salt'] = salt;
+      state['password'] =
+          sha256.convert(utf8.encode('$password$salt')).toString().toUpperCase();
+      await _settingsDir.create(recursive: true);
+      await writeFileAtomically(
+        _stateFile,
+        jsonEncode(state),
+        prepare: (tmp) async {
+          final chmod = await Process.run('chmod', ['600', tmp.path]);
+          if (chmod.exitCode != 0) {
+            throw const PhoneHostException('Could not start Sunshine.');
+          }
         },
       );
     } catch (_) {
       throw const PhoneHostException('Could not start Sunshine.');
     }
-    if (result.exitCode != 0 || !await _hasUsername()) {
+    if (!await _hasUsername()) {
       throw const PhoneHostException('Could not start Sunshine.');
     }
   }

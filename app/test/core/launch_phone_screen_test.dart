@@ -442,7 +442,7 @@ void main() {
       f.busctlList('org.freedesktop.systemd1');
       final r = await f.script(['check']);
       expect(r.exitCode, isNot(0));
-      expect(r.stderr, contains('KWin'));
+      expect(r.stderr, contains('Remote Play needs KDE Plasma.'));
     });
 
     test('up starts the unit with no network and a hidden password', () async {
@@ -695,8 +695,12 @@ void main() {
 
       pactl.deleteSync();
       final silent = await f.script(['up', '1920', '1080']);
-      expect(silent.exitCode, 0, reason: '${silent.stderr}');
-      expect(_readLive(f), isNotNull);
+      expect(silent.exitCode, 1);
+      expect(
+        silent.stderr,
+        contains("The phone's sound output could not be created."),
+      );
+      expect(_readLive(f), isNull);
     });
 
     test('the recorded ExecStop removes live and stops Sunshine while krfb is alive', () async {
@@ -871,7 +875,7 @@ void main() {
     });
 
     for (final missing in [true, false]) {
-      test('the game starts unpinned when pactl ${missing ? 'is missing' : 'fails'}',
+      test('the game refuses without its sound when pactl ${missing ? 'is missing' : 'fails'}',
           () async {
         final f = Phone(omit: {if (missing) 'pactl'});
         if (!missing) {
@@ -881,15 +885,11 @@ void main() {
         _writeLive(f, 'token-1');
         final r = await f.script(['run', '1280', '720', '--', 'my-game']);
         expect(r.exitCode, 125);
-        expect(f.callsTo('gamescope').single, [
-          '-W',
-          '1280',
-          '-H',
-          '720',
-          '-f',
-          '--',
-          'my-game',
-        ]);
+        expect(
+          r.stderr,
+          contains("The phone's sound output could not be created."),
+        );
+        expect(f.callsTo('gamescope'), isEmpty);
       });
     }
 
