@@ -13,7 +13,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../../../utils/extensions/l10n.dart';
 import '../../../utils/platform/platform_runtime.dart';
-import '../../../utils/theme/brand.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 import 'sections/about_section.dart';
 import 'sections/advanced_section.dart';
 import 'sections/appearance_section.dart';

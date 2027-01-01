@@ -14,7 +14,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:tsumige/src/constants/app_theme.dart';
 import 'package:tsumige/src/core/host_platform.dart';
 import 'package:tsumige/src/core/phone_host.dart';
 import 'package:tsumige/src/core/phone_link.dart';
@@ -26,7 +25,7 @@ import 'package:tsumige/src/features/settings/presentation/settings_dialog.dart'
 import 'package:tsumige/src/l10n/generated/app_localizations.dart';
 import 'package:tsumige/src/utils/platform/platform_runtime.dart';
 import 'package:tsumige/src/utils/prefs/prefs_mixin.dart';
-import 'package:tsumige/src/utils/theme/app_theme_builder.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 
 final String _pairText =
     'tsumige://pair?v=1&a=192.168.1.20&p=28070&c=${'H' * 43}&t=${'T' * 43}';

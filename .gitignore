@@ -2,6 +2,10 @@
 /app/.dart_tool/
 /app/.flutter-plugins-dependencies
 /app/.fvm/
+/phone/build/
+/phone/.dart_tool/
+/phone/.flutter-plugins-dependencies
+/phone/.fvm/
 *.log
 
 # Local-only notes and agent instructions

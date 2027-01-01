@@ -1,0 +1,3 @@
+[submodule "phone/third_party/moonlight-android"]
+	path = phone/third_party/moonlight-android
+	url = https://github.com/moonlight-stream/moonlight-android.git

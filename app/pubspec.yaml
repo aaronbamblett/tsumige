@@ -65,6 +65,8 @@ dependencies:
   uuid: ^4.7.0
   window_manager: ^0.5.2
   qr: 4.0.1
+  tsumige_shared:
+    path: ../packages/tsumige_shared
 
 dev_dependencies:
   build_runner: ^2.17.2
@@ -92,25 +94,19 @@ flutter:
   uses-material-design: true
 
   assets:
-    - assets/icon/tsumige_mark.png
-    - assets/icon/tsumige_mark_on_light.png
-    - assets/icon/tsumige_mark_foreground.png
-    - assets/icon/tsumige_mark_shadow.png
-    - assets/icon/tsumige_mark_on_light_foreground.png
-    - assets/icon/tsumige_mark_on_light_shadow.png
-    - assets/fonts/Inter-OFL.txt
     - assets/linux/phone-screen.sh
 
+  # Inter files live in the shared package, so the family stays plain `Inter`.
   fonts:
     - family: Inter
       fonts:
-        - asset: assets/fonts/Inter-Regular.ttf
+        - asset: packages/tsumige_shared/fonts/Inter-Regular.ttf
           weight: 400
-        - asset: assets/fonts/Inter-Medium.ttf
+        - asset: packages/tsumige_shared/fonts/Inter-Medium.ttf
           weight: 500
-        - asset: assets/fonts/Inter-SemiBold.ttf
+        - asset: packages/tsumige_shared/fonts/Inter-SemiBold.ttf
           weight: 600
-        - asset: assets/fonts/Inter-Bold.ttf
+        - asset: packages/tsumige_shared/fonts/Inter-Bold.ttf
           weight: 700
 
   # To add assets to your application, add an assets section, like this:

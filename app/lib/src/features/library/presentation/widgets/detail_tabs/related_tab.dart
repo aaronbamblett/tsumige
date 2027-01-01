@@ -12,7 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../../core/model.dart';
 import '../../../../../core/similar.dart';
-import '../../../../../utils/theme/brand.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 import '../../../data/library_repository.dart';
 import '../../../domain/cover_source.dart';
 import '../../../domain/selection.dart';

@@ -11,11 +11,10 @@ import 'package:flutter/services.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../../../../../constants/pref_keys.dart' as keys;
-import '../../../../../core/format.dart';
 import '../../../../../core/model.dart';
 import '../../../../../utils/prefs/app_prefs.dart'
     show detailFieldsProvider, tagIncludeProvider;
-import '../../../../../utils/theme/brand.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 import '../../../../../widgets/clamped_wrap.dart';
 import '../../../domain/cover_source.dart';
 import '../../../domain/game_editor.dart';

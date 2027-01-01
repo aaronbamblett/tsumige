@@ -32,7 +32,7 @@ import 'package:tsumige/src/l10n/generated/app_localizations.dart';
 import 'package:tsumige/src/utils/prefs/app_prefs.dart';
 import 'package:tsumige/src/utils/prefs/prefs_mixin.dart';
 import 'package:tsumige/src/utils/platform/platform_runtime.dart';
-import 'package:tsumige/src/utils/theme/brand.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 
 class SettingsFakeRepository implements LibraryRepository {
   SettingsFakeRepository({

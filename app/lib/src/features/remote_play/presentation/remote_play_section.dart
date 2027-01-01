@@ -9,11 +9,11 @@ import 'dart:async';
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 
 import '../../../core/phone_host.dart';
 import '../../../core/phone_link.dart';
 import '../../../utils/prefs/app_prefs.dart';
-import '../../../utils/theme/brand.dart';
 import '../../settings/presentation/sections/settings_widgets.dart';
 import '../remote_play_controller.dart';
 import '../remote_play_qr.dart';
