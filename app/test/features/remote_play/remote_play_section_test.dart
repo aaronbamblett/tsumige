@@ -323,6 +323,40 @@ void main() {
     expect(link.cancelCalls, 1);
   });
 
+  testWidgets('hidden cancels the code and resumed requests a new one', (
+    tester,
+  ) async {
+    final host = _FakeHost();
+    final link = _FakeLink();
+    link.makeCode = (_) => _code('K7QX 3MPD');
+    addTearDown(link.dispose);
+    await _pumpSection(tester, host: host, link: link);
+
+    await tester.tap(find.byKey(const Key('remote-play-switch')));
+    await _pumpUntil(tester, find.byKey(const Key('remote-play-qr')));
+    final codes = link.newCodeCalls;
+    expect(codes, 1);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pump();
+
+    expect(link.cancelCalls, 1);
+    expect(link.newCodeCalls, codes);
+    expect(find.byKey(const Key('remote-play-qr')), findsNothing);
+    await tester.pump(const Duration(seconds: 2));
+    expect(link.newCodeCalls, codes);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    await _pumpUntil(tester, find.byKey(const Key('remote-play-qr')));
+
+    expect(link.newCodeCalls, greaterThan(codes));
+  });
+
   testWidgets('a paired phone appears and unpair asks first', (tester) async {
     final host = _FakeHost();
     final link = _FakeLink();
