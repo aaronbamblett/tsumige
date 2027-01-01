@@ -253,6 +253,10 @@ class RemotePlayController extends Notifier<RemotePlayState> {
       state = _offline;
       return;
     }
+    final script = await ref.read(phoneScriptLoaderProvider)();
+    if (!current()) return;
+    await _host.checkScreen(script);
+    if (!current()) return;
     if (!_host.isInstalled) {
       void show(double? progress) => state = RemotePlayState(
         phase: RemotePlayPhase.downloading,
@@ -268,8 +272,6 @@ class RemotePlayController extends Notifier<RemotePlayState> {
       if (!current()) return;
       state = _starting;
     }
-    final script = await ref.read(phoneScriptLoaderProvider)();
-    if (!current()) return;
     await _host.start(script);
     if (!current()) return;
     await _link.start(address);

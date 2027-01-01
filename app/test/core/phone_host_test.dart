@@ -267,27 +267,7 @@ void main() {
 
     test('command carries the private folder and never touches sudo', () async {
       fakeInstalled(temp);
-      final runner = _FakeRunner(
-        handler: (executable, args, {workingDirectory, environment}) async {
-          if (executable == 'systemctl' && args.contains('is-active')) {
-            return ProcessResult(0, 3, '', '');
-          }
-          if (args.contains('--creds')) {
-            final state = File(
-              p.join(
-                temp.path,
-                'phone',
-                'host',
-                'sunshine',
-                'sunshine_state.json',
-              ),
-            );
-            await state.parent.create(recursive: true);
-            await state.writeAsString('{"username":"u"}');
-          }
-          return ProcessResult(0, 0, '', '');
-        },
-      );
+      final runner = _FakeRunner(handler: notRunning);
       final host = makeHost(
         runner: runner,
         httpClient: MockClient((_) async => http.Response('{}', 200)),
@@ -316,14 +296,46 @@ void main() {
           expect(arg, isNot(contains('AppRun')));
           expect(arg, isNot(contains('--install')));
           expect(arg, isNot(contains('--remove')));
+          expect(arg, isNot(contains('--creds')));
         }
+        expect(call.executable.endsWith('usr/bin/sunshine'), isFalse);
       }
-      final login = runner.calls.firstWhere(
-        (call) => call.executable.endsWith('usr/bin/sunshine'),
+    });
+
+    test('login is written to the state file without starting a process',
+        () async {
+      fakeInstalled(temp);
+      final seed = File(
+        p.join(temp.path, 'phone', 'host', 'sunshine', 'sunshine_state.json'),
       );
-      expect(login.args.first, '--creds');
-      expect(login.args[1].length, greaterThanOrEqualTo(24));
-      expect(login.args[2].length, greaterThanOrEqualTo(24));
+      seed.parent.createSync(recursive: true);
+      seed.writeAsStringSync(jsonEncode({
+        'other': 1,
+        'root': {'uniqueid': 'r1', 'named_devices': []},
+      }));
+      final runner = _FakeRunner(handler: notRunning);
+      final host = makeHost(
+        runner: runner,
+        httpClient: MockClient((_) async => http.Response('{}', 200)),
+      );
+      await host.start(_screenScript);
+      expect(
+        runner.calls
+            .where((call) => call.executable.endsWith('usr/bin/sunshine')),
+        isEmpty,
+      );
+      final state =
+          jsonDecode(seed.readAsStringSync()) as Map<String, dynamic>;
+      expect(state['other'], 1);
+      expect((state['root'] as Map)['uniqueid'], 'r1');
+      expect(state['username'], isA<String>());
+      expect((state['username'] as String).length, greaterThanOrEqualTo(24));
+      expect(state['salt'], matches(RegExp(r'^[A-Za-z0-9]{16}$')));
+      expect(state['password'], matches(RegExp(r'^[0-9A-F]{64}$')));
+      expect(
+        FileStat.statSync(seed.path).mode & 0x1FF,
+        0x180,
+      );
     });
 
     test('settings file holds the exact keys and the home address', () async {
@@ -352,7 +364,9 @@ void main() {
         'sunshine_name = testpc (Tsumige)\n'
         'capture = kwin\n'
         'output_name = Virtual-tsumige\n'
-        'audio_sink = tsumige-phone\n',
+        'audio_sink = tsumige-phone\n'
+        'lan_encryption_mode = 2\n'
+        'wan_encryption_mode = 2\n',
       );
       final apps = jsonDecode(
         File(p.join(temp.path, 'phone', 'host', 'sunshine', 'apps.json'))
@@ -379,7 +393,7 @@ void main() {
         File(
           p.join(temp.path, 'phone', 'host', 'sunshine', 'sunshine.conf'),
         ).readAsStringSync(),
-        isNot(contains('audio_sink')),
+        contains('audio_sink = tsumige-phone\n'),
       );
     });
 
@@ -573,6 +587,61 @@ void main() {
         'eth0': ['169.254.5.6', '192.168.1.11'],
       }, types),
       '192.168.1.11',
+    );
+  });
+
+  test('address lookup only binds home networks, never the internet', () {
+    const table =
+        'Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n'
+        'eth0\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0\n';
+    const types = {'eth0': 1};
+    expect(
+      pickBindAddress(table, const {
+        'eth0': ['8.8.8.8'],
+      }, types),
+      isNull,
+    );
+    expect(
+      pickBindAddress(table, const {
+        'eth0': ['8.8.8.8', '10.1.2.3'],
+      }, types),
+      '10.1.2.3',
+    );
+    expect(
+      pickBindAddress(table, const {
+        'eth0': ['172.15.0.1'],
+      }, types),
+      isNull,
+    );
+    expect(
+      pickBindAddress(table, const {
+        'eth0': ['172.16.0.1'],
+      }, types),
+      '172.16.0.1',
+    );
+    expect(
+      pickBindAddress(table, const {
+        'eth0': ['172.31.255.255'],
+      }, types),
+      '172.31.255.255',
+    );
+    expect(
+      pickBindAddress(table, const {
+        'eth0': ['172.32.0.1'],
+      }, types),
+      isNull,
+    );
+    expect(
+      pickBindAddress(table, const {
+        'eth0': ['192.167.1.1'],
+      }, types),
+      isNull,
+    );
+    expect(
+      pickBindAddress(table, const {
+        'eth0': ['100.64.0.2'],
+      }, types),
+      isNull,
     );
   });
 

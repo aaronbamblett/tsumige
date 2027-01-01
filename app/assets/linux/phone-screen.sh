@@ -286,11 +286,11 @@ wayland_display() {
 cmd_check() {
   [ $# -eq 0 ] || usage
   local t
-  for t in krfb-virtualmonitor gamescope kscreen-doctor busctl systemd-run bwrap flock; do
-    command -v "$t" >/dev/null 2>&1 || die "$t is not on PATH."
+  for t in krfb-virtualmonitor gamescope kscreen-doctor busctl systemd-run bwrap flock pactl; do
+    command -v "$t" >/dev/null 2>&1 || die "Remote Play needs $t, which isn't installed."
   done
   busctl --user list 2>/dev/null | awk '$1 == "org.kde.KWin" { f = 1 } END { exit !f }' ||
-    die "KWin is not on the session bus."
+    die "Remote Play needs KDE Plasma."
   exit 0
 }
 
@@ -348,8 +348,7 @@ cmd_up() {
     fi
   fi
   make_sink
-  # Sunshine records the microphone when its sink is missing.
-  if command -v pactl >/dev/null 2>&1 && [ -z "$(sink_modules)" ]; then
+  if [ -z "$(sink_modules)" ]; then
     exec 8>&-
     fail_up "The phone's sound output could not be created."
   fi
@@ -389,7 +388,9 @@ cmd_run() {
   # Without the sink Sunshine would record the microphone, so a live session keeps it.
   trap '[ -e "$STATE/live" ] || drop_sink' EXIT
   local -a pin=()
-  make_sink && pin=(env "PULSE_SINK=$SINK" "PIPEWIRE_NODE=$SINK")
+  make_sink
+  [ -n "$(sink_modules)" ] || die "The phone's sound output could not be created." 125
+  pin=(env "PULSE_SINK=$SINK" "PIPEWIRE_NODE=$SINK")
   gamescope -W "$W" -H "$H" -f -- ${pin[@]+"${pin[@]}"} "$@" 9>&- &
   child=$!
   local place_name place_js place_loaded
