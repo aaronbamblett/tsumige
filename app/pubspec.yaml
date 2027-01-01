@@ -37,6 +37,7 @@ dependencies:
   # Use with the CupertinoIcons class for iOS style icons.
   archive: ^4.7.1
   crypto: ^3.0.8
+  dbus: ^0.7.15
   cupertino_icons: ^1.0.9
   cupertino_ui: ^1.1.4
   desktop_drop: ^0.8.4
