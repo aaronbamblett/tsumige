@@ -64,16 +64,9 @@ public final class TsumigeKeys {
         }
         rows.addAll(chunk(letters, 6));
         List<Key> digits = new ArrayList<Key>();
-        String digitLabels = "1234567890";
-        int[] digitCodes = {
-                KeyEvent.KEYCODE_1, KeyEvent.KEYCODE_2, KeyEvent.KEYCODE_3,
-                KeyEvent.KEYCODE_4, KeyEvent.KEYCODE_5, KeyEvent.KEYCODE_6,
-                KeyEvent.KEYCODE_7, KeyEvent.KEYCODE_8, KeyEvent.KEYCODE_9,
-                KeyEvent.KEYCODE_0,
-        };
-        for (int i = 0; i < digitLabels.length(); i++) {
-            digits.add(register(byLabel,
-                    digitLabels.substring(i, i + 1), digitCodes[i]));
+        for (int i = 0; i < 10; i++) {
+            int code = i < 9 ? KeyEvent.KEYCODE_1 + i : KeyEvent.KEYCODE_0;
+            digits.add(register(byLabel, String.valueOf((i + 1) % 10), code));
         }
         rows.addAll(chunk(digits, 6));
         List<Key> functions = new ArrayList<Key>();
@@ -108,19 +101,11 @@ public final class TsumigeKeys {
 
     public static String format(List<Key> keys) {
         StringBuilder out = new StringBuilder();
-        if (keys == null) {
-            return "";
-        }
-        int count = 0;
-        for (Key key : keys) {
-            if (count >= MAX) {
-                break;
-            }
-            if (count > 0) {
+        for (int i = 0; i < keys.size(); i++) {
+            if (i > 0) {
                 out.append(',');
             }
-            out.append(key.label);
-            count++;
+            out.append(keys.get(i).label);
         }
         return out.toString();
     }

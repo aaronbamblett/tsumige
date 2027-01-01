@@ -21,6 +21,6 @@ class TsumigeKeysTest {
         assertEquals(listOf("M", "Esc"), TsumigeKeys.parse("M,Bogus,Esc").map { it.label })
         val six = TsumigeKeys.parse("A,B,C,D,E,F")
         assertEquals(listOf("A", "B", "C", "D", "E", "F"), six.map { it.label })
-        assertEquals("A,B,C,D,E,F", TsumigeKeys.format(six + TsumigeKeys.parse("G")))
+        assertEquals("A,B,C,D,E,F,G", TsumigeKeys.format(six + TsumigeKeys.parse("G")))
     }
 }

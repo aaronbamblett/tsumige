@@ -3,7 +3,6 @@ package com.limelight;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.PorterDuff;
-import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.util.TypedValue;
@@ -204,32 +203,29 @@ public final class TsumigeMenu {
         footer.setOrientation(LinearLayout.HORIZONTAL);
         footer.setGravity(Gravity.CENTER_VERTICAL);
         footer.setPadding(pad, pad, pad, pad);
-        Button disconnect = TsumigeConnecting.glassButton(context, theme, "Disconnect");
+        LinearLayout disconnect = footerButton(
+                R.drawable.tsumige_disconnect, theme.accentBright, "Disconnect",
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        host.onDisconnect();
+                    }
+                });
         LinearLayout.LayoutParams disconnectParams = new LinearLayout.LayoutParams(
                 0, TsumigeTheme.dp(context, 48), 1);
         disconnectParams.setMarginEnd(TsumigeTheme.dp(context, 10));
         disconnect.setLayoutParams(disconnectParams);
-        disconnect.setContentDescription("Disconnect");
-        setButtonIcon(disconnect, R.drawable.tsumige_disconnect, theme.accentBright);
-        disconnect.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                host.onDisconnect();
-            }
-        });
         footer.addView(disconnect);
-        Button quit = TsumigeConnecting.glassButton(context, theme, "Quit game");
+        LinearLayout quit = footerButton(
+                R.drawable.tsumige_quit, theme.danger, "Quit game",
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        showQuit();
+                    }
+                });
         quit.setLayoutParams(new LinearLayout.LayoutParams(
                 0, TsumigeTheme.dp(context, 48), 1));
-        quit.setTextColor(theme.danger);
-        quit.setContentDescription("Quit game");
-        setButtonIcon(quit, R.drawable.tsumige_quit, theme.danger);
-        quit.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showQuit();
-            }
-        });
         footer.addView(quit);
         menuPage.addView(footer);
 
@@ -250,7 +246,7 @@ public final class TsumigeMenu {
         back.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                showMenuPage();
+                showMenu();
             }
         });
         pickerHead.addView(back);
@@ -331,14 +327,10 @@ public final class TsumigeMenu {
     public void show() {
         syncSwitches();
         syncKeys();
-        showMenuPage();
+        showMenu();
         panel.setVisibility(View.VISIBLE);
         quitOverlay.setVisibility(View.GONE);
         root.setVisibility(View.VISIBLE);
-    }
-
-    public void showMenu() {
-        showMenuPage();
     }
 
     public void hide() {
@@ -373,7 +365,7 @@ public final class TsumigeMenu {
         setRowOn(touchpadRow, host.isTouchpadOn(), "Touchpad");
     }
 
-    private void showMenuPage() {
+    public void showMenu() {
         pickerPage.setVisibility(View.GONE);
         menuPage.setVisibility(View.VISIBLE);
     }
@@ -409,7 +401,9 @@ public final class TsumigeMenu {
         final java.util.List<TsumigeKeys.Key> chosen = host.chosenKeys();
         final boolean full = chosen.size() >= TsumigeKeys.MAX;
         int gap = TsumigeTheme.dp(context, 6);
-        for (java.util.List<TsumigeKeys.Key> row : TsumigeKeys.ROWS) {
+        for (int r = 0; r < TsumigeKeys.ROWS.size(); r++) {
+            java.util.List<TsumigeKeys.Key> row = TsumigeKeys.ROWS.get(r);
+            boolean pad = r >= 3 && row.size() < 6;
             LinearLayout chips = new LinearLayout(context);
             chips.setOrientation(LinearLayout.HORIZONTAL);
             LinearLayout.LayoutParams chipsParams = new LinearLayout.LayoutParams(
@@ -427,7 +421,7 @@ public final class TsumigeMenu {
                         size, true, on ? theme.text : theme.accentBright);
                 LinearLayout.LayoutParams chipParams = new LinearLayout.LayoutParams(
                         0, TsumigeTheme.dp(context, 44), 1);
-                if (i + 1 < row.size()) {
+                if (i + 1 < row.size() || pad) {
                     chipParams.setMarginEnd(gap);
                 }
                 chip.setLayoutParams(chipParams);
@@ -467,6 +461,18 @@ public final class TsumigeMenu {
                     });
                 }
                 chips.addView(chip);
+            }
+            if (pad) {
+                for (int p = row.size(); p < 6; p++) {
+                    View spacer = new View(context);
+                    LinearLayout.LayoutParams spacerParams = new LinearLayout.LayoutParams(
+                            0, TsumigeTheme.dp(context, 44), 1);
+                    if (p + 1 < 6) {
+                        spacerParams.setMarginEnd(gap);
+                    }
+                    spacer.setLayoutParams(spacerParams);
+                    chips.addView(spacer);
+                }
             }
             pickerChips.addView(chips);
         }
@@ -508,11 +514,33 @@ public final class TsumigeMenu {
         return close;
     }
 
-    private void setButtonIcon(Button button, int icon, int color) {
-        Drawable drawable = context.getDrawable(icon);
-        drawable.setColorFilter(color, PorterDuff.Mode.SRC_IN);
-        button.setCompoundDrawablesWithIntrinsicBounds(drawable, null, null, null);
-        button.setCompoundDrawablePadding(TsumigeTheme.dp(context, 8));
+    private LinearLayout footerButton(int icon, int color, String label,
+            View.OnClickListener onClick) {
+        LinearLayout button = new LinearLayout(context);
+        button.setOrientation(LinearLayout.HORIZONTAL);
+        button.setGravity(Gravity.CENTER);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(TsumigeTheme.dp(context, 14));
+        bg.setColor(0x0DF3EEFB);
+        bg.setStroke(TsumigeTheme.dp(context, 1), theme.border);
+        button.setBackground(bg);
+        button.setClickable(true);
+        button.setFocusable(true);
+        button.setContentDescription(label);
+        button.setOnClickListener(onClick);
+        ImageView image = new ImageView(context);
+        image.setLayoutParams(new LinearLayout.LayoutParams(
+                TsumigeTheme.dp(context, 20), TsumigeTheme.dp(context, 20)));
+        image.setImageResource(icon);
+        image.setColorFilter(color, PorterDuff.Mode.SRC_IN);
+        button.addView(image);
+        TextView text = TsumigeTheme.label(context, theme, label, 15, true, color);
+        LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        textParams.setMarginStart(TsumigeTheme.dp(context, 8));
+        text.setLayoutParams(textParams);
+        button.addView(text);
+        return button;
     }
 
     private Row addRow(int icon, int iconColor, int titleColor, String title, final String sub,
