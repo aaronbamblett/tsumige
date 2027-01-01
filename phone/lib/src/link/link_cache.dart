@@ -77,6 +77,17 @@ class LinkCache {
     }
   }
 
+  Future<void> clear() async {
+    try {
+      await _bodyFile.delete();
+    } catch (_) {}
+    try {
+      await Directory(
+        p.join(directory.path, 'art'),
+      ).delete(recursive: true);
+    } catch (_) {}
+  }
+
   Future<void> save(Uint8List body, String? etag) async {
     await directory.create(recursive: true);
     final payload = jsonEncode({

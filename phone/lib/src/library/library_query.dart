@@ -300,9 +300,13 @@ List<LinkGame> visibleGroupMembers(
 ) {
   final byId = {for (final game in library.games) game.id: game};
   final needle = query.search.toLowerCase();
+  final nameHit =
+      needle.isNotEmpty && group.name.toLowerCase().contains(needle);
   return [
     for (final id in group.memberIds)
-      if (byId[id] != null && _matches(byId[id]!, needle, query)) byId[id]!,
+      if (byId[id] != null &&
+          _matches(byId[id]!, nameHit ? '' : needle, query))
+        byId[id]!,
   ];
 }
 

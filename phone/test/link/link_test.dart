@@ -4,6 +4,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -958,6 +959,47 @@ void main() {
         }
       } finally {
         await first.close();
+      }
+    });
+
+    test('a late rediscovery never restores a forgotten pairing', () async {
+      final first = await startFake();
+      final env = await _Env.make(phonePem);
+      final gate = Completer<List<String>>();
+      final searching = LinkService(
+        store: env.service.store,
+        cache: env.service.cache,
+        discover: () => gate.future,
+        allowLoopback: true,
+      );
+      try {
+        await env.service.pairWithText(
+          _pairText(first),
+          'Test Phone',
+          phonePem,
+        );
+        final phones = first.phones;
+        await first.close();
+        final second = await _FakePc.start(
+          certPath: '${certDir.path}/a-cert.pem',
+          keyPath: '${certDir.path}/a-key.pem',
+          key: codeKey,
+          token: first.token,
+          library: _library([_game(id: 'g1')]),
+          phones: phones,
+        );
+        try {
+          final pending = searching.refreshLibrary();
+          await env.service.forget();
+          gate.complete([second.address]);
+          final refresh = await pending;
+          expect(refresh.online, isTrue);
+          expect(env.service.store.loadSync(), isNull);
+        } finally {
+          await second.close();
+        }
+      } finally {
+        if (!gate.isCompleted) gate.complete(const []);
       }
     });
 

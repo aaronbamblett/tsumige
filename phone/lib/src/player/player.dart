@@ -49,28 +49,31 @@ Future<void> playGame(
   BuildContext context,
   LinkGame game,
 ) async {
-  if (ref.read(playBusyProvider)) return;
-  final running = ref.read(libraryProvider).library?.running;
+  final container = ProviderScope.containerOf(context, listen: false);
+  if (container.read(playBusyProvider)) return;
+  final running = container.read(libraryProvider).library?.running;
   if (running != null && running.onPhone && running.gameId != game.id) {
     if (!context.mounted) return;
     await showSwitchDialog(context, ref, game, running.gameId);
     return;
   }
-  final controller = ref.read(playProvider);
-  final client = ref.read(playerClientProvider);
-  ref.read(playBusyProvider.notifier).state = true;
+  final controller = container.read(playProvider);
+  final client = container.read(playerClientProvider);
+  container.read(playBusyProvider.notifier).state = true;
   PlayResult? result;
   try {
     try {
       await controller.choose(game.id);
     } on LinkAlreadyRunning catch (error) {
       if (error.onPhone && error.gameId != game.id) {
+        container.read(playBusyProvider.notifier).state = false;
         if (context.mounted) {
           await showSwitchDialog(context, ref, game, error.gameId);
         }
       } else if (!error.onPhone && context.mounted) {
         final title =
-            findGame(ref.read(libraryProvider).library, error.gameId)?.title ??
+            findGame(container.read(libraryProvider).library, error.gameId)
+                ?.title ??
             game.title;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('$title is already running on this PC')),
@@ -98,14 +101,15 @@ Future<void> playGame(
     } on LinkError {
       return;
     }
+    if (!context.mounted) return;
     try {
       result = await client.play(game);
     } catch (error) {
       result = PlayResult(PlayEnd.failed, '$error');
     }
   } finally {
-    ref.read(playBusyProvider.notifier).state = false;
-    unawaited(refreshLibrary(ref));
+    container.read(playBusyProvider.notifier).state = false;
+    unawaited(refreshLibraryIn(container));
   }
   if (result.end == PlayEnd.failed && context.mounted) {
     await showConnectionError(context, ref, game, result.message);
@@ -119,15 +123,16 @@ Future<void> _resumeAfterAway(
   BuildContext context,
   LinkGame game,
 ) async {
+  final container = ProviderScope.containerOf(context, listen: false);
   await _waitForResumed();
   for (var attempt = 0; attempt < 5; attempt++) {
     if (!context.mounted) return;
-    await refreshLibrary(ref);
-    if (ref.read(libraryProvider).online == false) {
+    await refreshLibraryIn(container);
+    if (container.read(libraryProvider).online == false) {
       if (attempt < 4) await Future.delayed(const Duration(seconds: 1));
       continue;
     }
-    final running = ref.read(libraryProvider).library?.running;
+    final running = container.read(libraryProvider).library?.running;
     if (running != null &&
         running.onPhone &&
         running.gameId == game.id &&
@@ -157,31 +162,31 @@ Future<void> quitAndStart(
   WidgetRef ref,
   BuildContext context,
   LinkGame game,
+  String runningId,
 ) async {
-  if (ref.read(playBusyProvider)) return;
-  ref.read(playBusyProvider.notifier).state = true;
-  final runningId = ref.read(libraryProvider).library?.running?.gameId;
-  var stopped = runningId == null;
+  final container = ProviderScope.containerOf(context, listen: false);
+  if (container.read(playBusyProvider)) return;
+  container.read(playBusyProvider.notifier).state = true;
   Object? failure;
-  if (!stopped) {
-    try {
-      await ref.read(playProvider).quit(runningId);
-      stopped = true;
-    } on LinkNotPaired {
-      ref.read(playBusyProvider.notifier).state = false;
-      await refreshLibrary(ref);
-      return;
-    } catch (error) {
-      failure = error;
-    }
-    await refreshLibrary(ref);
-    if (!stopped) {
-      final running = ref.read(libraryProvider).library?.running;
-      stopped = running == null || running.gameId != runningId;
-    }
+  try {
+    await container.read(playProvider).quit(runningId);
+  } on LinkNotPaired {
+    container.read(playBusyProvider.notifier).state = false;
+    await refreshLibraryIn(container);
+    return;
+  } catch (error) {
+    failure = error;
   }
-  ref.read(playBusyProvider.notifier).state = false;
-  if (!stopped) {
+  await refreshLibraryIn(container);
+  container.read(playBusyProvider.notifier).state = false;
+  final running = container.read(libraryProvider).library?.running;
+  if (running != null && running.gameId != runningId) {
+    if (context.mounted) {
+      await showSwitchDialog(context, ref, game, running.gameId);
+    }
+    return;
+  }
+  if (running != null) {
     if (context.mounted) {
       await showConnectionError(context, ref, game, '$failure');
     }
@@ -192,28 +197,29 @@ Future<void> quitAndStart(
 }
 
 Future<void> quitGame(WidgetRef ref, BuildContext context) async {
-  if (ref.read(playBusyProvider)) return;
-  ref.read(playBusyProvider.notifier).state = true;
-  final runningId = ref.read(libraryProvider).library?.running?.gameId;
+  final container = ProviderScope.containerOf(context, listen: false);
+  if (container.read(playBusyProvider)) return;
+  container.read(playBusyProvider.notifier).state = true;
+  final runningId = container.read(libraryProvider).library?.running?.gameId;
   if (runningId == null) {
-    ref.read(playBusyProvider.notifier).state = false;
-    await refreshLibrary(ref);
+    container.read(playBusyProvider.notifier).state = false;
+    await refreshLibraryIn(container);
     return;
   }
   Object? failure;
   try {
-    await ref.read(playProvider).quit(runningId);
+    await container.read(playProvider).quit(runningId);
   } on LinkNotPaired {
-    ref.read(playBusyProvider.notifier).state = false;
-    await refreshLibrary(ref);
+    container.read(playBusyProvider.notifier).state = false;
+    await refreshLibraryIn(container);
     return;
   } catch (error) {
     failure = error;
   }
-  await refreshLibrary(ref);
-  ref.read(playBusyProvider.notifier).state = false;
+  await refreshLibraryIn(container);
+  container.read(playBusyProvider.notifier).state = false;
   if (failure != null) {
-    final library = ref.read(libraryProvider).library;
+    final library = container.read(libraryProvider).library;
     final running = library?.running;
     if (running == null || running.gameId != runningId) return;
     if (context.mounted) {
@@ -249,7 +255,7 @@ Future<void> showSwitchDialog(
           label: 'Quit and start',
           onPressed: () {
             Navigator.of(dialogContext).pop();
-            quitAndStart(ref, context, game);
+            quitAndStart(ref, context, game, runningId);
           },
         ),
       ],
