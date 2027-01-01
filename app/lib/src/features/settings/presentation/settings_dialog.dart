@@ -102,13 +102,13 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
     bool remoteSupported,
   ) => [
     for (final section in SettingsSection.values)
-      if (section == SettingsSection.remotePlay
-          ? isLinux && remoteSupported
-          : section == SettingsSection.general
-              ? isLinux
-              : isLinux ||
-                  (section != SettingsSection.launching &&
-                      section != SettingsSection.advanced))
+      if (switch (section) {
+        SettingsSection.remotePlay => isLinux && remoteSupported,
+        SettingsSection.general ||
+        SettingsSection.launching ||
+        SettingsSection.advanced => isLinux,
+        _ => true,
+      })
         section,
   ];
 

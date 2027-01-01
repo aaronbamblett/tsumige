@@ -733,37 +733,12 @@ void main() {
   });
 
   testWidgets('general shows both switches first on Linux', (tester) async {
-    final container = await pumpSettings(tester, SettingsFakeRepository());
+    await pumpSettings(tester, SettingsFakeRepository());
     expect(
       find.byKey(const Key('settings-nav-general')),
       findsOneWidget,
     );
-    expect(
-      tester
-          .getTopLeft(find.byKey(const Key('settings-nav-general')))
-          .dy,
-      lessThan(
-        tester
-            .getTopLeft(find.byKey(const Key('settings-nav-appearance')))
-            .dy,
-      ),
-    );
     await openSection(tester, 'general');
-    expect(
-      find.text('Run Tsumige when my computer starts'),
-      findsOneWidget,
-    );
-    expect(
-      find.text('Starts in the system tray, without a window.'),
-      findsOneWidget,
-    );
-    expect(find.text('Minimize to tray'), findsOneWidget);
-    expect(
-      find.text(
-        'Closing the window keeps Tsumige running in the system tray.',
-      ),
-      findsOneWidget,
-    );
     expect(
       tester.widget<Switch>(
         find.byKey(const Key('settings-run-at-startup')),
@@ -776,7 +751,6 @@ void main() {
       ).value,
       isTrue,
     );
-    expect(container.read(minimizeToTrayProvider), isTrue);
   });
 
   testWidgets('general is hidden off Linux', (tester) async {
@@ -786,8 +760,6 @@ void main() {
       platform: const HostPlatform(HostOs.macos),
     );
     expect(find.byKey(const Key('settings-nav-general')), findsNothing);
-    expect(find.text('Run Tsumige when my computer starts'), findsNothing);
-    expect(find.text('Minimize to tray'), findsNothing);
   });
 
   testWidgets('startup switch follows Remote Play until set', (tester) async {

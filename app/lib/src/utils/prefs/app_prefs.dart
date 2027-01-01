@@ -363,19 +363,14 @@ class MinimizeToTray extends _$MinimizeToTray with PrefsMixin<bool> {
 class RunAtStartup extends _$RunAtStartup with PrefsMixin<bool> {
   @override
   bool build() {
-    persistOnChange((next) async {
-      // Following Remote Play must not store anything.
-      if (prefs.getBool(keys.PrefKey.runAtStartup.key) != null ||
-          next != ref.read(remotePlayEnabledProvider)) {
-        return prefs.setBool(keys.PrefKey.runAtStartup.key, next);
-      }
-      return false;
-    });
     return prefs.getBool(keys.PrefKey.runAtStartup.key) ??
         ref.watch(remotePlayEnabledProvider);
   }
 
-  void set(bool value) => state = value;
+  void set(bool value) {
+    prefs.setBool(keys.PrefKey.runAtStartup.key, value);
+    state = value;
+  }
 }
 
 /// Version string the user chose to skip from launch update prompts.

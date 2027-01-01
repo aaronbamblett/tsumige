@@ -1215,7 +1215,7 @@ final class RunAtStartupProvider extends $NotifierProvider<RunAtStartup, bool> {
   }
 }
 
-String _$runAtStartupHash() => r'9f2c648b27f5d6263d7c4c3fe73fd32dba6e784a';
+String _$runAtStartupHash() => r'44b5d4f3fcc3bc42a14610554cb87c7ed829831e';
 
 abstract class _$RunAtStartup extends $Notifier<bool> {
   bool build();
