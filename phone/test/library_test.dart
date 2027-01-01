@@ -169,6 +169,41 @@ void main() {
     expect(phone.library.refreshes, 0);
   });
 
+  testWidgets('offline library retries until the pc answers', (tester) async {
+    final games = [game(id: 'tsu', title: 'Tsukihime')];
+    final phone = await pumpPhone(
+      tester,
+      libraryState: LibraryState(
+        library: library(games: games),
+        online: false,
+      ),
+    );
+    expect(find.text('My PC · Offline'), findsOneWidget);
+    expect(phone.library.refreshes, 0);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump(const Duration(seconds: 10));
+    expect(phone.library.refreshes, 0);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(phone.library.refreshes, 1);
+    expect(find.text('My PC · Offline'), findsOneWidget);
+    phone.library.onRefresh = () {
+      phone.library.update(
+        LibraryState(library: library(games: games), online: true),
+      );
+    };
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    expect(phone.library.refreshes, 2);
+    expect(find.text('My PC'), findsOneWidget);
+    expect(find.text('My PC · Offline'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('library empty shows headers and no tiles', (tester) async {
     await pumpPhone(
       tester,
