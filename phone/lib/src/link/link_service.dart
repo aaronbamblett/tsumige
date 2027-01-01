@@ -290,10 +290,15 @@ class LinkService {
         _throwForStatus(response.status, response.body);
         final json = _decodeMap(response.body);
         final library = LinkLibrary.fromJson(json);
-        try {
-          await cache.save(response.body, response.headers['etag']);
-        } catch (_) {
-          // A full disk must not hide the library that just arrived.
+        final current = store.loadSync();
+        if (current != null &&
+            current.phoneId == pc.phoneId &&
+            current.secret == pc.secret) {
+          try {
+            await cache.save(response.body, response.headers['etag']);
+          } catch (_) {
+            // A full disk must not hide the library that just arrived.
+          }
         }
         return LibraryRefresh(library: library, online: true);
       },

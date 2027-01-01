@@ -75,6 +75,18 @@ LinkLibrary _filteredLibrary({
   vndbTags: vndbTags,
 );
 
+class SlowQuitPlay extends FakePlay {
+  Completer<void>? quitGate;
+
+  @override
+  Future<void> quit(String gameId) async {
+    quitIds.add(gameId);
+    final gate = quitGate;
+    if (gate != null) await gate.future;
+    if (quitError != null) throw quitError!;
+  }
+}
+
 void main() {
   setUpAll(loadTestFonts);
   setUpAll(() => SharedPreferences.setMockInitialValues({}));
@@ -463,6 +475,84 @@ void main() {
     await tester.pumpAndSettle();
     expect(fakePlay.quitIds, ['tsu']);
     expect(phone.library.refreshes, 2);
+  });
+
+  testWidgets('quit uses the confirmed game when running changes', (
+    tester,
+  ) async {
+    final fakePlay = FakePlay();
+    final fakePlayer = FakePlayerClient();
+    final games = [
+      game(id: 'tsu', title: 'Tsukihime'),
+      game(id: 's428', title: '428: Shibuya Scramble'),
+    ];
+    final phone = await pumpPhone(
+      tester,
+      libraryState: LibraryState(
+        library: library(
+          games: games,
+          running: const LinkRunning(gameId: 'tsu', onPhone: true),
+        ),
+        online: true,
+      ),
+      player: fakePlayer,
+      play: fakePlay,
+    );
+    await openGame(tester, phone.router, 'tsu');
+    await tester.tap(find.text('Quit game'));
+    await tester.pumpAndSettle();
+    phone.library.update(
+      LibraryState(
+        library: library(
+          games: games,
+          running: const LinkRunning(gameId: 's428', onPhone: true),
+        ),
+        online: true,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Quit game').last);
+    await tester.pumpAndSettle();
+    expect(fakePlay.quitIds, ['tsu']);
+  });
+
+  testWidgets('a second play tap during quit and start does nothing', (
+    tester,
+  ) async {
+    final slowPlay = SlowQuitPlay()
+      ..chooseError = const LinkAlreadyRunning('s428', true)
+      ..quitGate = Completer<void>();
+    final fakePlayer = FakePlayerClient();
+    final games = [
+      game(id: 'tsu', title: 'Tsukihime'),
+      game(id: 's428', title: '428: Shibuya Scramble'),
+    ];
+    final phone = await pumpPhone(
+      tester,
+      libraryState: LibraryState(library: library(games: games), online: true),
+      player: fakePlayer,
+      play: slowPlay,
+    );
+    phone.library.onRefresh = () {
+      slowPlay.chooseError = null;
+      phone.library.update(
+        LibraryState(library: library(games: games), online: true),
+      );
+    };
+    await openGame(tester, phone.router, 'tsu');
+    await tester.tap(find.text('Play'));
+    await tester.pumpAndSettle();
+    expect(find.text('Quit current game and start'), findsOneWidget);
+    await tester.tap(find.text('Quit and start'));
+    await tester.pump();
+    expect(slowPlay.quitIds, ['s428']);
+    await tester.tap(find.text('Play'));
+    await tester.pump();
+    expect(slowPlay.chosen, ['tsu']);
+    slowPlay.quitGate!.complete();
+    await tester.pumpAndSettle();
+    expect(slowPlay.chosen, ['tsu', 'tsu']);
+    expect(fakePlayer.plays, 1);
   });
 
   testWidgets('starting a second game asks first', (tester) async {
