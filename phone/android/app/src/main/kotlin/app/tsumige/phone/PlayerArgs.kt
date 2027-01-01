@@ -82,7 +82,7 @@ private fun parseColors(value: Any?): Map<String, Int> {
 }
 
 fun endResult(end: String, message: String?, code: Int?): Map<String, Any?> {
-    require(end == "left" || end == "quit" || end == "ended" || end == "failed") {
+    require(end == "left" || end == "quit" || end == "ended" || end == "failed" || end == "away") {
         "Unknown end: $end"
     }
     return mapOf("end" to end, "message" to message, "code" to code)

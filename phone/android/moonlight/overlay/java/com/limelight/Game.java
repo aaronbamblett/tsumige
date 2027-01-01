@@ -1296,9 +1296,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                         .apply();
             }
 
-            tsumigeEnd("left", null, null);
+            tsumigeEnd(isFinishing() ? "left" : "away", null, null);
         } else if (!tsumigeEndReported) {
-            tsumigeEnd("left", null, null);
+            tsumigeEnd(isFinishing() ? "left" : "away", null, null);
         }
 
         finish();

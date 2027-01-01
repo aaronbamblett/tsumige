@@ -30,6 +30,10 @@ class PlayerLogicTest {
             mapOf("end" to "failed", "message" to "No video", "code" to -100),
             endResult("failed", "No video", -100),
         )
+        assertEquals(
+            mapOf("end" to "away", "message" to null, "code" to null),
+            endResult("away", null, null),
+        )
         assertFailsWith<IllegalArgumentException> {
             endResult("busy", null, null)
         }

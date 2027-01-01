@@ -18,7 +18,7 @@ import '../phone_theme.dart';
 import '../link/link_models.dart';
 import '../link/link_providers.dart';
 
-enum PlayEnd { left, quit, ended, failed }
+enum PlayEnd { left, quit, ended, failed, away }
 
 class PlayResult {
   const PlayResult(this.end, [this.message]);
@@ -79,9 +79,8 @@ Future<void> playGame(
       return;
     } on LinkNotPlayable catch (error) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(error.message)),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.message)));
       }
       return;
     } on LinkOffline {
@@ -110,7 +109,48 @@ Future<void> playGame(
   }
   if (result.end == PlayEnd.failed && context.mounted) {
     await showConnectionError(context, ref, game, result.message);
+  } else if (result.end == PlayEnd.away && context.mounted) {
+    await _resumeAfterAway(ref, context, game);
   }
+}
+
+Future<void> _resumeAfterAway(
+  WidgetRef ref,
+  BuildContext context,
+  LinkGame game,
+) async {
+  await _waitForResumed();
+  for (var attempt = 0; attempt < 5; attempt++) {
+    if (!context.mounted) return;
+    await refreshLibrary(ref);
+    if (ref.read(libraryProvider).online == false) {
+      if (attempt < 4) await Future.delayed(const Duration(seconds: 1));
+      continue;
+    }
+    final running = ref.read(libraryProvider).library?.running;
+    if (running != null &&
+        running.onPhone &&
+        running.gameId == game.id &&
+        context.mounted) {
+      await playGame(ref, context, game);
+    }
+    return;
+  }
+}
+
+Future<void> _waitForResumed() {
+  final state = WidgetsBinding.instance.lifecycleState;
+  if (state == null || state == AppLifecycleState.resumed) {
+    return Future.value();
+  }
+  final completer = Completer<void>();
+  late final AppLifecycleListener listener;
+  listener = AppLifecycleListener(
+    onResume: () {
+      if (!completer.isCompleted) completer.complete();
+    },
+  );
+  return completer.future.whenComplete(listener.dispose);
 }
 
 Future<void> quitAndStart(
@@ -151,10 +191,7 @@ Future<void> quitAndStart(
   await playGame(ref, context, game);
 }
 
-Future<void> quitGame(
-  WidgetRef ref,
-  BuildContext context,
-) async {
+Future<void> quitGame(WidgetRef ref, BuildContext context) async {
   if (ref.read(playBusyProvider)) return;
   ref.read(playBusyProvider.notifier).state = true;
   final runningId = ref.read(libraryProvider).library?.running?.gameId;
@@ -255,8 +292,7 @@ Future<bool> showQuitDialog(BuildContext context) async {
     context: context,
     builder: (context) => _PhoneDialog(
       title: 'Quit game',
-      body:
-          'Are you sure you want to quit the running game? All unsaved data will be lost.',
+      body: 'Are you sure you want to quit the running game? All unsaved data will be lost.',
       actions: [
         _PhoneDialogButton(
           label: 'Cancel',
@@ -358,11 +394,7 @@ class _PhoneDialogButton extends StatelessWidget {
       );
     }
     if (brand) {
-      return BrandButton(
-        height: 46,
-        onPressed: onPressed,
-        label: Text(label),
-      );
+      return BrandButton(height: 46, onPressed: onPressed, label: Text(label));
     }
     final scheme = Theme.of(context).colorScheme;
     return DecoratedBox(
@@ -438,9 +470,7 @@ class RoundPlayButton extends StatelessWidget {
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           gradient: disabled ? null : brand.gradient,
-          color: disabled
-              ? scheme.onSurface.withValues(alpha: 0.12)
-              : null,
+          color: disabled ? scheme.onSurface.withValues(alpha: 0.12) : null,
           boxShadow: disabled ? null : brandGlow(scheme),
         ),
         child: Material(

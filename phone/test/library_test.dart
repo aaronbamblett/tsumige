@@ -540,11 +540,75 @@ void main() {
     expect(fakePlayer.plays, 1);
   });
 
+  testWidgets('away plays again once back with the same game running', (
+    tester,
+  ) async {
+    final fakePlayer = FakePlayerClient(result: const PlayResult(PlayEnd.away));
+    final games = [game(id: 'tsu', title: 'Tsukihime')];
+    final phone = await pumpPhone(
+      tester,
+      libraryState: LibraryState(library: library(games: games), online: true),
+      player: fakePlayer,
+    );
+    phone.library.onRefresh = () {
+      phone.library.update(
+        LibraryState(
+          library: library(
+            games: games,
+            running: const LinkRunning(gameId: 'tsu', onPhone: true),
+          ),
+          online: true,
+        ),
+      );
+      fakePlayer.result = const PlayResult(PlayEnd.ended);
+    };
+    await openGame(tester, phone.router, 'tsu');
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.tap(find.text('Play'));
+    await tester.pump();
+    expect(fakePlayer.plays, 1);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(fakePlayer.plays, 2);
+    expect(find.text('Connection Error'), findsNothing);
+  });
+
+  testWidgets('away stays put when nothing still runs', (tester) async {
+    final fakePlayer = FakePlayerClient(result: const PlayResult(PlayEnd.away));
+    final games = [game(id: 'tsu', title: 'Tsukihime')];
+    final phone = await pumpPhone(
+      tester,
+      libraryState: LibraryState(library: library(games: games), online: true),
+      player: fakePlayer,
+    );
+    phone.library.onRefresh = () {
+      phone.library.update(
+        LibraryState(library: library(games: games), online: true),
+      );
+    };
+    await openGame(tester, phone.router, 'tsu');
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.tap(find.text('Play'));
+    await tester.pump();
+    expect(fakePlayer.plays, 1);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(fakePlayer.plays, 1);
+    expect(find.text('Connection Error'), findsNothing);
+  });
+
   testWidgets('a refused choose shows the PC text and refreshes', (
     tester,
   ) async {
-    final fakePlay = FakePlay()
-      ..chooseError = const LinkNotPlayable('Nope.');
+    final fakePlay = FakePlay()..chooseError = const LinkNotPlayable('Nope.');
     final phone = await pumpPhone(
       tester,
       libraryState: LibraryState(
@@ -565,8 +629,7 @@ void main() {
   testWidgets('quit and start keeps going after a slow PC answers', (
     tester,
   ) async {
-    final fakePlay = FakePlay()
-      ..chooseDelay = const Duration(seconds: 1);
+    final fakePlay = FakePlay()..chooseDelay = const Duration(seconds: 1);
     final fakePlayer = FakePlayerClient();
     final games = [
       game(id: 'tsu', title: 'Tsukihime'),
@@ -640,9 +703,7 @@ void main() {
       );
       final picture = recorder.endRecording();
       final snapshot = await picture.toImage(300, 100);
-      final bytes = await snapshot.toByteData(
-        format: ui.ImageByteFormat.png,
-      );
+      final bytes = await snapshot.toByteData(format: ui.ImageByteFormat.png);
       await file.writeAsBytes(bytes!.buffer.asUint8List());
       snapshot.dispose();
       picture.dispose();
@@ -664,10 +725,7 @@ void main() {
       late final ImageStreamListener listener;
       listener = ImageStreamListener((info, _) {
         completer.complete(
-          Size(
-            info.image.width.toDouble(),
-            info.image.height.toDouble(),
-          ),
+          Size(info.image.width.toDouble(), info.image.height.toDouble()),
         );
         stream.removeListener(listener);
       });
@@ -691,7 +749,9 @@ void main() {
             ),
           ],
           child: MaterialApp(
-            home: GameArt(game: game(id: 'art', coverAlignment: value)),
+            home: GameArt(
+              game: game(id: 'art', coverAlignment: value),
+            ),
           ),
         ),
       );
@@ -713,9 +773,7 @@ void main() {
       );
       final picture = recorder.endRecording();
       final snapshot = await picture.toImage(1600, 900);
-      final bytes = await snapshot.toByteData(
-        format: ui.ImageByteFormat.png,
-      );
+      final bytes = await snapshot.toByteData(format: ui.ImageByteFormat.png);
       await file.writeAsBytes(bytes!.buffer.asUint8List());
       snapshot.dispose();
       picture.dispose();
@@ -733,10 +791,7 @@ void main() {
       late final ImageStreamListener listener;
       listener = ImageStreamListener((info, _) {
         completer.complete(
-          Size(
-            info.image.width.toDouble(),
-            info.image.height.toDouble(),
-          ),
+          Size(info.image.width.toDouble(), info.image.height.toDouble()),
         );
         stream.removeListener(listener);
       });
@@ -890,7 +945,9 @@ void main() {
         ),
         online: true,
       ),
-      extraOverrides: [adultFilterProvider.overrideWith((_) => AdultFilter.hide)],
+      extraOverrides: [
+        adultFilterProvider.overrideWith((_) => AdultFilter.hide),
+      ],
     );
     expect(find.text('Recently played'), findsNothing);
     expect(find.text('Spicy'), findsNothing);
@@ -999,20 +1056,13 @@ void main() {
     expect(find.text('Library'), findsOneWidget);
   });
 
-  testWidgets('game page hides dividers with no section below', (
-    tester,
-  ) async {
+  testWidgets('game page hides dividers with no section below', (tester) async {
     final phone = await pumpPhone(
       tester,
       libraryState: LibraryState(
         library: library(
           games: [
-            game(
-              id: 'bare',
-              title: 'Bare',
-              description: null,
-              tags: const [],
-            ),
+            game(id: 'bare', title: 'Bare', description: null, tags: const []),
           ],
         ),
         online: true,
@@ -1086,10 +1136,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Mystery'), findsOneWidget);
     final chip = find
-        .ancestor(
-          of: find.text('Mystery'),
-          matching: find.byType(Container),
-        )
+        .ancestor(of: find.text('Mystery'), matching: find.byType(Container))
         .evaluate()
         .map((element) => element.widget as Container)
         .firstWhere((widget) => widget.decoration is BoxDecoration);

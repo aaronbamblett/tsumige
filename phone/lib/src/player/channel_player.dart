@@ -180,6 +180,7 @@ class ChannelPlayer implements PlayerClient {
         'left' => PlayEnd.left,
         'quit' => PlayEnd.quit,
         'ended' => PlayEnd.ended,
+        'away' => PlayEnd.away,
         _ => PlayEnd.failed,
       };
       if (code == 401) {

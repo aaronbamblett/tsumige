@@ -167,9 +167,7 @@ void main() {
       });
       expect(seen!['colors'], playerColors(_scheme()));
     } finally {
-      TestDefaultBinaryMessengerBinding
-          .instance
-          .defaultBinaryMessenger
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
             const MethodChannel('tsumige/player'),
             null,
@@ -203,9 +201,7 @@ void main() {
       expect(seen!.containsKey('coverPath'), isFalse);
       expect(seen!.containsKey('backgroundPath'), isFalse);
     } finally {
-      TestDefaultBinaryMessengerBinding
-          .instance
-          .defaultBinaryMessenger
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
             const MethodChannel('tsumige/player'),
             null,
@@ -232,7 +228,7 @@ void main() {
         service: service,
         playController: play,
       );
-      for (final end in ['left', 'quit', 'ended', 'failed']) {
+      for (final end in ['left', 'quit', 'ended', 'failed', 'away']) {
         mode = end;
         final result = await player.play(_game());
         expect(result.end.name, end);
@@ -242,9 +238,7 @@ void main() {
       expect(failed.end, PlayEnd.failed);
       expect(failed.message, 'In use');
     } finally {
-      TestDefaultBinaryMessengerBinding
-          .instance
-          .defaultBinaryMessenger
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
             const MethodChannel('tsumige/player'),
             null,
@@ -257,9 +251,10 @@ void main() {
     final play = _FakePlay();
     var refreshed = 0;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(const MethodChannel('tsumige/player'), (
-          call,
-        ) async => {'end': 'failed', 'message': 'Gone', 'code': 401});
+        .setMockMethodCallHandler(
+          const MethodChannel('tsumige/player'),
+          (call) async => {'end': 'failed', 'message': 'Gone', 'code': 401},
+        );
     try {
       final player = ChannelPlayer(
         channel: const MethodChannel('tsumige/player'),
@@ -273,9 +268,7 @@ void main() {
       expect(result.end, PlayEnd.failed);
       expect(refreshed, 1);
     } finally {
-      TestDefaultBinaryMessengerBinding
-          .instance
-          .defaultBinaryMessenger
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
             const MethodChannel('tsumige/player'),
             null,
@@ -288,9 +281,10 @@ void main() {
     final play = _FakePlay();
     var gate = Completer<Map<String, Object?>>();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(const MethodChannel('tsumige/player'), (
-          call,
-        ) async => gate.future);
+        .setMockMethodCallHandler(
+          const MethodChannel('tsumige/player'),
+          (call) async => gate.future,
+        );
     final player = ChannelPlayer(
       channel: const MethodChannel('tsumige/player'),
       service: service,
@@ -300,9 +294,7 @@ void main() {
     const codec = StandardMethodCodec();
     Future<dynamic> sendQuit() async {
       ByteData? reply;
-      await TestDefaultBinaryMessengerBinding
-          .instance
-          .defaultBinaryMessenger
+      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .handlePlatformMessage(
             'tsumige/player',
             codec.encodeMethodCall(const MethodCall('quit')),
@@ -324,9 +316,10 @@ void main() {
       await playing;
       gate = Completer<Map<String, Object?>>();
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(const MethodChannel('tsumige/player'), (
-            call,
-          ) async => gate.future);
+          .setMockMethodCallHandler(
+            const MethodChannel('tsumige/player'),
+            (call) async => gate.future,
+          );
       play.quitError = StateError('nope');
       final playingAgain = player.play(_game());
       await Future.delayed(const Duration(milliseconds: 100));
@@ -334,9 +327,7 @@ void main() {
       gate.complete({'end': 'ended', 'message': null, 'code': null});
       await playingAgain;
     } finally {
-      TestDefaultBinaryMessengerBinding
-          .instance
-          .defaultBinaryMessenger
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
             const MethodChannel('tsumige/player'),
             null,
@@ -345,65 +336,66 @@ void main() {
     }
   });
 
-  test('connected with a ready game hides the screen without waiting', () async {
-    final service = await _service();
-    var now = DateTime(2026, 1, 1);
-    final waits = <Duration>[];
-    final play = _ScriptPlay()
-      ..onStatus = () async =>
-          const LinkRunning(gameId: 'g1', onPhone: true, ready: true);
-    final playSeen = Completer<void>();
-    final gate = Completer<Map<String, Object?>>();
-    final readySeen = Completer<void>();
-    var readyCount = 0;
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(const MethodChannel('tsumige/player'), (
-          call,
-        ) async {
-          if (call.method == 'play') {
-            playSeen.complete();
-            return gate.future;
-          }
-          if (call.method == 'ready') {
-            readyCount++;
-            if (!readySeen.isCompleted) readySeen.complete();
+  test(
+    'connected with a ready game hides the screen without waiting',
+    () async {
+      final service = await _service();
+      var now = DateTime(2026, 1, 1);
+      final waits = <Duration>[];
+      final play = _ScriptPlay()
+        ..onStatus = () async =>
+            const LinkRunning(gameId: 'g1', onPhone: true, ready: true);
+      final playSeen = Completer<void>();
+      final gate = Completer<Map<String, Object?>>();
+      final readySeen = Completer<void>();
+      var readyCount = 0;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(const MethodChannel('tsumige/player'), (
+            call,
+          ) async {
+            if (call.method == 'play') {
+              playSeen.complete();
+              return gate.future;
+            }
+            if (call.method == 'ready') {
+              readyCount++;
+              if (!readySeen.isCompleted) readySeen.complete();
+              return null;
+            }
             return null;
-          }
-          return null;
-        });
-    try {
-      final player = ChannelPlayer(
-        channel: const MethodChannel('tsumige/player'),
-        service: service,
-        playController: play,
-        delay: (wait) async {
-          waits.add(wait);
-          now = now.add(wait);
-        },
-        clock: () => now,
-      );
-      player.bind();
-      final playing = player.play(_game());
-      await playSeen.future.timeout(const Duration(seconds: 5));
-      await _sendPlatform('connected');
-      await readySeen.future.timeout(const Duration(seconds: 5));
-      gate.complete({'end': 'ended', 'message': null, 'code': null});
-      final result = await playing.timeout(const Duration(seconds: 5));
-      expect(result.end, PlayEnd.ended);
-      expect(readyCount, 1);
-      expect(waits, isEmpty);
-      expect(play.statusCalls, 1);
-    } finally {
-      TestDefaultBinaryMessengerBinding
-          .instance
-          .defaultBinaryMessenger
-          .setMockMethodCallHandler(
-            const MethodChannel('tsumige/player'),
-            null,
-          );
-      const MethodChannel('tsumige/player').setMethodCallHandler(null);
-    }
-  });
+          });
+      try {
+        final player = ChannelPlayer(
+          channel: const MethodChannel('tsumige/player'),
+          service: service,
+          playController: play,
+          delay: (wait) async {
+            waits.add(wait);
+            now = now.add(wait);
+          },
+          clock: () => now,
+        );
+        player.bind();
+        final playing = player.play(_game());
+        await playSeen.future.timeout(const Duration(seconds: 5));
+        await _sendPlatform('connected');
+        await readySeen.future.timeout(const Duration(seconds: 5));
+        gate.complete({'end': 'ended', 'message': null, 'code': null});
+        final result = await playing.timeout(const Duration(seconds: 5));
+        expect(result.end, PlayEnd.ended);
+        expect(readyCount, 1);
+        expect(waits, isEmpty);
+        expect(play.statusCalls, 1);
+      } finally {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+              const MethodChannel('tsumige/player'),
+              null,
+            );
+        const MethodChannel('tsumige/player').setMethodCallHandler(null);
+      }
+    },
+  );
 
   test('connected keeps asking until the game is ready', () async {
     final service = await _service();
@@ -463,9 +455,7 @@ void main() {
       ]);
       expect(play.statusCalls, 3);
     } finally {
-      TestDefaultBinaryMessengerBinding
-          .instance
-          .defaultBinaryMessenger
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
             const MethodChannel('tsumige/player'),
             null,
@@ -533,9 +523,7 @@ void main() {
       ]);
       expect(play.statusCalls, 3);
     } finally {
-      TestDefaultBinaryMessengerBinding
-          .instance
-          .defaultBinaryMessenger
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
             const MethodChannel('tsumige/player'),
             null,
@@ -591,17 +579,12 @@ void main() {
       final result = await playing.timeout(const Duration(seconds: 5));
       expect(result.end, PlayEnd.ended);
       expect(readyCount, 1);
-      final waited = waits.fold(
-        Duration.zero,
-        (total, wait) => total + wait,
-      );
+      final waited = waits.fold(Duration.zero, (total, wait) => total + wait);
       expect(waited, const Duration(seconds: 90));
       expect(now.difference(start), const Duration(seconds: 90));
       expect(play.statusCalls, greaterThan(100));
     } finally {
-      TestDefaultBinaryMessengerBinding
-          .instance
-          .defaultBinaryMessenger
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
             const MethodChannel('tsumige/player'),
             null,
@@ -657,9 +640,7 @@ void main() {
       await Future.delayed(const Duration(milliseconds: 100));
       expect(readyCount, 0);
     } finally {
-      TestDefaultBinaryMessengerBinding
-          .instance
-          .defaultBinaryMessenger
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
             const MethodChannel('tsumige/player'),
             null,
