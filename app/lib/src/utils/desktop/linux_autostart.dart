@@ -76,28 +76,25 @@ class LinuxAutostart {
     return raw.isEmpty ? null : raw;
   }
 
-  Future<bool> rewriteIfStale() async {
+  Future<void> rewriteIfStale() async {
     if (platform.inFlatpak) {
-      return false;
+      return;
     }
     try {
       final file = _entryFile();
       if (!await file.exists()) {
-        return false;
+        return;
       }
       final raw = _rawExecutable();
       if (raw == null) {
-        return false;
+        return;
       }
       final expected = _entryContent(raw);
       if (await file.readAsString() == expected) {
-        return false;
+        return;
       }
       await writeFileAtomically(file, expected);
-      return true;
-    } catch (_) {
-      return false;
-    }
+    } catch (_) {}
   }
 
   Future<bool> _setPortal(bool enabled) async {
@@ -207,48 +204,29 @@ class StartupEntry {
   final bool Function() wanted;
   final void Function() onRefused;
   bool _busy = false;
-  bool _again = false;
 
   Future<void> sync() async {
     if (_busy) {
-      _again = true;
       return;
     }
     _busy = true;
     try {
-      do {
-        _again = false;
-        await _once();
-      } while (_again);
-    } finally {
-      _busy = false;
-    }
-  }
-
-  Future<void> _once() async {
-    while (true) {
-      final want = wanted();
-      final applied =
-          prefs.getBool(PrefKey.startupEntryApplied.key) ?? false;
-      if (want == applied) {
-        if (want) {
-          await autostart.rewriteIfStale();
-        }
-        final fresh = wanted();
-        final stored =
-            prefs.getBool(PrefKey.startupEntryApplied.key) ?? false;
-        if (fresh == stored) {
+      if (prefs.getBool(PrefKey.startupEntryApplied.key) ?? false) {
+        await autostart.rewriteIfStale();
+      }
+      while (wanted() !=
+          (prefs.getBool(PrefKey.startupEntryApplied.key) ?? false)) {
+        final want = wanted();
+        if (!await autostart.set(want)) {
+          if (want) {
+            onRefused();
+          }
           return;
         }
-        continue;
+        await prefs.setBool(PrefKey.startupEntryApplied.key, want);
       }
-      if (!await autostart.set(want)) {
-        if (want) {
-          onRefused();
-        }
-        return;
-      }
-      await prefs.setBool(PrefKey.startupEntryApplied.key, want);
+    } finally {
+      _busy = false;
     }
   }
 }

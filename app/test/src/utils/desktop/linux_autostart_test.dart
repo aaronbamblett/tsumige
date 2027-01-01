@@ -38,8 +38,6 @@ class _GatedAutostart extends LinuxAutostart {
     return true;
   }
 
-  @override
-  Future<bool> rewriteIfStale() async => false;
 }
 
 class _DeniedAutostart extends LinuxAutostart {
@@ -57,9 +55,6 @@ class _DeniedAutostart extends LinuxAutostart {
     calls++;
     return false;
   }
-
-  @override
-  Future<bool> rewriteIfStale() async => false;
 }
 
 class _FakePortal extends DBusObject {
