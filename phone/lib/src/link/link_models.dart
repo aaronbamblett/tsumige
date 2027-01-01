@@ -12,17 +12,20 @@ class LinkLibrary {
     required this.running,
     required this.games,
     required this.groups,
+    this.vndbTags = const [],
   });
 
   final String pcName;
   final LinkRunning? running;
   final List<LinkGame> games;
   final List<LinkGroup> groups;
+  final List<(String, int)> vndbTags;
 
   factory LinkLibrary.fromJson(Map<String, dynamic> json) {
     final pcName = json['pcName'];
     final gamesJson = json['games'];
     final groupsJson = json['groups'];
+    final vndbTags = _vndbTagCounts(json['vndbTags']);
     LinkRunning? running;
     try {
       final runningJson = json['running'];
@@ -32,6 +35,7 @@ class LinkLibrary {
     } catch (_) {
       running = null;
     }
+    final vndbTagNames = [for (final tag in vndbTags) tag.$1];
     final games = <LinkGame>[];
     if (gamesJson is List) {
       for (final entry in gamesJson) {
@@ -39,7 +43,9 @@ class LinkLibrary {
           continue;
         }
         try {
-          games.add(LinkGame.fromJson(entry));
+          games.add(
+            LinkGame.fromJson(entry, vndbTagNames: vndbTagNames),
+          );
         } catch (_) {
           continue;
         }
@@ -63,6 +69,7 @@ class LinkLibrary {
       running: running,
       games: games,
       groups: groups,
+      vndbTags: vndbTags,
     );
   }
 }
@@ -154,6 +161,8 @@ class LinkGame {
     required this.language,
     required this.description,
     required this.tags,
+    this.userTags = const [],
+    this.vndbTags = const [],
     required this.status,
     required this.favourite,
     required this.adult,
@@ -179,6 +188,8 @@ class LinkGame {
   final String? language;
   final String? description;
   final List<String> tags;
+  final List<String> userTags;
+  final List<String> vndbTags;
   final String? status;
   final bool favourite;
   final bool adult;
@@ -188,7 +199,10 @@ class LinkGame {
   final bool installed;
   final String? refusal;
 
-  factory LinkGame.fromJson(Map<String, dynamic> json) {
+  factory LinkGame.fromJson(
+    Map<String, dynamic> json, {
+    List<String> vndbTagNames = const [],
+  }) {
     final id = json['id'];
     final title = json['title'];
     if (id is! String || title is! String) {
@@ -212,6 +226,8 @@ class LinkGame {
       language: _stringOrNull(json['language']),
       description: _stringOrNull(json['description']),
       tags: _stringList(json['tags']),
+      userTags: _stringList(json['userTags']),
+      vndbTags: _vndbTagNames(json['vndbTags'], vndbTagNames),
       status: _stringOrNull(json['status']),
       favourite: json['favourite'] == true,
       adult: json['adult'] == true,
@@ -251,4 +267,29 @@ List<String> _stringList(dynamic value) {
     return const [];
   }
   return [for (final entry in value) if (entry is String) entry];
+}
+
+List<(String, int)> _vndbTagCounts(dynamic value) {
+  if (value is! List) {
+    return const [];
+  }
+  return [
+    for (final entry in value)
+      if (entry is List &&
+          entry.length == 2 &&
+          entry[0] is String &&
+          entry[1] is int)
+        (entry[0] as String, entry[1] as int),
+  ];
+}
+
+List<String> _vndbTagNames(dynamic value, List<String> names) {
+  if (value is! List) {
+    return const [];
+  }
+  return [
+    for (final entry in value)
+      if (entry is int && entry >= 0 && entry < names.length)
+        names[entry],
+  ];
 }
