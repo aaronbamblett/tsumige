@@ -659,6 +659,27 @@ void main() {
     expect(link.boundAddress, '192.168.1.20');
   });
 
+  test('no network at switch on comes up within seconds', () async {
+    final events = <String>[];
+    final host = _FakeHost(events)..address = null;
+    final link = _FakeLink(events);
+    final container = await _container(host: host, link: link);
+    final controller = _controller(container);
+    RemotePlayState state() => container.read(remotePlayControllerProvider);
+
+    await controller.enable();
+    expect(state().offline, isTrue);
+
+    host.address = '192.168.1.20';
+    final deadline = DateTime.now().add(const Duration(seconds: 6));
+    while (state().offline && DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    expect(state().offline, isFalse);
+    expect(state().phase, RemotePlayPhase.on);
+    expect(link.boundAddress, '192.168.1.20');
+  });
+
   test('address gone during a restart is offline, then comes up', () async {
     final events = <String>[];
     final host = _FakeHost(events);

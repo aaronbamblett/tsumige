@@ -159,10 +159,17 @@ class RemotePlayController extends Notifier<RemotePlayState> {
   /// Runs every minute and when the window gets the focus.
   Future<void> recheckAddress() async {
     if (_session == null || _work != null) return;
+    final wasOffline = state.offline;
     await _run(_check);
+    if (_session == null) return;
+    if (state.offline) {
+      if (!wasOffline) _restartTimer();
+      return;
+    }
     _failedChecks = state.phase == RemotePlayPhase.failed
         ? _failedChecks + 1
         : 0;
+    if (wasOffline) _restartTimer();
   }
 
   Future<void> _begin() async {
@@ -179,6 +186,19 @@ class RemotePlayController extends Notifier<RemotePlayState> {
       (_) => recheckAddress(),
     );
     await _run(_connect);
+    if (_session != null && state.offline) _restartTimer();
+  }
+
+  void _restartTimer() {
+    _checkTimer?.cancel();
+    _checkTimer = _session == null
+        ? null
+        : Timer.periodic(
+            state.offline
+                ? const Duration(seconds: 5)
+                : const Duration(minutes: 1),
+            (_) => recheckAddress(),
+          );
   }
 
   void _end() {
