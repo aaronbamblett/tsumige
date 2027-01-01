@@ -11,6 +11,8 @@ VIRTUAL=Virtual-tsumige
 UNIT=tsumige-screen.service
 STOP_TIMER=tsumige-screen-stop.timer
 STOP_UNIT=tsumige-screen-stop
+SINK=tsumige-phone
+SINK_ARGS='sink_name=tsumige-phone sink_properties=device.description="Tsumige\ phone"'
 
 die() {
   printf '%s\n' "$1" >&2
@@ -103,6 +105,35 @@ read_phase() {
 write_phase() {
   printf '%s\n' "$1" >"$STATE/phase.tmp.$$"
   mv "$STATE/phase.tmp.$$" "$STATE/phase"
+}
+
+sound() {
+  timeout -k 1 3 pactl "$@" 8>&- 9>&- 2>/dev/null
+}
+
+# Found by our exact arguments: the sound server reuses freed module numbers.
+sink_modules() {
+  local id name args
+  sound list short modules | while IFS=$'\t' read -r id name args; do
+    [ "$name" = module-null-sink ] && [ "$args" = "$SINK_ARGS" ] && printf '%s\n' "$id"
+  done
+}
+
+make_sink() {
+  [ -n "$(sink_modules)" ] || sound load-module module-null-sink "$SINK_ARGS" >/dev/null
+}
+
+drop_sink() {
+  local id
+  for id in $(sink_modules); do
+    sound unload-module "$id"
+  done
+}
+
+# The sink goes first, so an up that waits for released can make a new one.
+release_game() {
+  drop_sink
+  write_phase released
 }
 
 held_by_other() {
@@ -316,6 +347,12 @@ cmd_up() {
       poll 50 0.1 primary_is 9>&- "$saved_main" || { exec 8>&-; fail_up "The real monitor $saved_main could not be restored as primary."; }
     fi
   fi
+  make_sink
+  # Sunshine records the microphone when its sink is missing.
+  if command -v pactl >/dev/null 2>&1 && [ -z "$(sink_modules)" ]; then
+    exec 8>&-
+    fail_up "The phone's sound output could not be created."
+  fi
   pw=$(head -c 24 /dev/urandom | base64 | tr -d '/+=\n' | head -c 20)
   printf '%s\n' "$pw" > "$STATE/live.tmp.$$"
   mv "$STATE/live.tmp.$$" "$STATE/live"
@@ -349,7 +386,11 @@ cmd_run() {
   trap 'sig=143' TERM
   trap 'sig=130' INT
   trap 'sig=129' HUP
-  gamescope -W "$W" -H "$H" -f -- "$@" 9>&- &
+  # Without the sink Sunshine would record the microphone, so a live session keeps it.
+  trap '[ -e "$STATE/live" ] || drop_sink' EXIT
+  local -a pin=()
+  make_sink && pin=(env "PULSE_SINK=$SINK" "PIPEWIRE_NODE=$SINK")
+  gamescope -W "$W" -H "$H" -f -- ${pin[@]+"${pin[@]}"} "$@" 9>&- &
   child=$!
   local place_name place_js place_loaded
   place_name="tsumige-place-$$-$RANDOM"
@@ -440,7 +481,7 @@ cmd_run() {
         state=released
         placed_token=
         attempt_token=
-        write_phase released
+        release_game
       fi
     else
       if [ -n "$cur" ] && [ "$cur" != "$failed_token" ] && [ "$cur" != "$attempt_token" ]; then
@@ -451,6 +492,7 @@ cmd_run() {
           seen_ticks=0
           # Placing is unsettled, so up and finish wait for the unload below.
           write_phase "placing $attempt_token"
+          make_sink
           if load_place "$child" "$place_name" "$place_js" >/dev/null 2>&1; then
             place_loaded=1
           else
@@ -464,7 +506,7 @@ cmd_run() {
         if [ "$cur" != "$attempt_token" ]; then
           unload_place "$place_name"
           place_loaded=0
-          write_phase released
+          release_game
           attempt_token=
         else
           if [ "$place_loaded" -eq 0 ] && [ $((i % 3)) -eq 0 ]; then
@@ -481,7 +523,7 @@ cmd_run() {
             elif [ "$i" -ge $((attempt_start + 25)) ]; then
               unload_place "$place_name"
               place_loaded=0
-              write_phase released
+              release_game
               failed_token=$attempt_token
               attempt_token=
             fi
@@ -582,12 +624,14 @@ cmd_hook() {
   case $mode in stop|post) ;; *) usage ;; esac
   [ "$mode" = stop ] && [ -z "${MAINPID:-}" ] && exit 0
   state_dir
-  [ -e "$STATE/live" ] || exit 0
-  rm -f "$STATE/live"
-  wait_settled 9>&- || true
-  if [ -n "$unit" ]; then
-    systemctl --user stop --no-block "$unit" 9>&- >/dev/null 2>&1 || true
+  if [ -e "$STATE/live" ]; then
+    rm -f "$STATE/live"
+    wait_settled 9>&- || true
+    if [ -n "$unit" ]; then
+      systemctl --user stop --no-block "$unit" 9>&- >/dev/null 2>&1 || true
+    fi
   fi
+  [ "$mode" = post ] && drop_sink
   exit 0
 }
 

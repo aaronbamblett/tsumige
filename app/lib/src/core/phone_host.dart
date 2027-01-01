@@ -673,9 +673,19 @@ class PhoneHost {
       'sunshine_name = ${_localHostname()} (Tsumige)',
       'capture = kwin',
       'output_name = Virtual-tsumige',
+      // Without pactl this sink never exists and Sunshine would record the mic.
+      if (await _hasPactl()) 'audio_sink = tsumige-phone',
     ];
     await _settingsDir.create(recursive: true);
     await writeFileAtomically(_settingsFile, '${lines.join('\n')}\n');
+  }
+
+  Future<bool> _hasPactl() async {
+    try {
+      return (await _runHost('pactl', ['--version'])).exitCode == 0;
+    } catch (_) {
+      return false;
+    }
   }
 
   String _tsumigeCommand() {

@@ -18,6 +18,7 @@ const _stubNames = [
   'bwrap',
   'krfb-virtualmonitor',
   'gamescope',
+  'pactl',
 ];
 
 const _realTools = [
@@ -30,12 +31,14 @@ const _realTools = [
   'tr',
   'cat',
   'cp',
+  'env',
   'sleep',
   'mkdir',
   'chmod',
   'flock',
   'mv',
   'rm',
+  'timeout',
 ];
 
 const _stubHeader = r'''#!/bin/bash
@@ -83,6 +86,15 @@ exit 0
   'bwrap': 'exit 0\n',
   'krfb-virtualmonitor': 'exit 0\n',
   'gamescope': 'exit 0\n',
+  'pactl': r'''
+M=$D/modules.txt
+case "$1" in
+  list) cat "$M" 2>/dev/null ;;
+  load-module) printf '77\t%s\t%s\t\n' "$2" "$3" >> "$M"; echo 77 ;;
+  unload-module) sed -i "/^$2\t/d" "$M" ;;
+esac
+exit 0
+''',
 };
 
 String? _findReal(String name) {
@@ -221,6 +233,14 @@ Future<Phone> _upWithSunshine() async {
 String? _readLive(Phone f) {
   final file = File(p.join(f.stateDir, 'live'));
   return file.existsSync() ? file.readAsStringSync().trim() : null;
+}
+
+const _otherSink = '5\tmodule-null-sink\tsink_name=other\t\n';
+
+bool _hasPhoneSink(Phone f) {
+  final modules = File(p.join(f.stub.path, 'modules.txt'));
+  final text = modules.existsSync() ? modules.readAsStringSync() : '';
+  return 'sink_name=tsumige-phone '.allMatches(text).length == 1;
 }
 
 String _readPhase(Phone f) {
@@ -642,8 +662,13 @@ void main() {
       expect(f.callsTo('systemctl'), isEmpty);
     });
 
-    test('the recorded ExecStopPost does nothing on a deliberate stop', () async {
+    test('up needs its sink and the recorded ExecStopPost removes only that one', () async {
       final f = await _upWithSunshine();
+      f.put(
+        'modules.txt',
+        '$_otherSink${File(p.join(f.stub.path, 'modules.txt')).readAsStringSync()}',
+      );
+      expect(_hasPhoneSink(f), isTrue);
       final command = hookOf(f.callsTo('systemd-run').single);
       File(p.join(f.stateDir, 'live')).deleteSync();
 
@@ -651,6 +676,27 @@ void main() {
       expect(r.exitCode, 0, reason: '${r.stderr}');
       expect(_readLive(f), isNull);
       expect(f.callsTo('systemctl'), isEmpty);
+      expect(
+        File(p.join(f.stub.path, 'modules.txt')).readAsStringSync(),
+        _otherSink,
+      );
+
+      final pactl = File(p.join(f.bin.path, 'pactl'))
+        ..writeAsStringSync('#!/bin/bash\nexit 1\n');
+      f.log.writeAsStringSync('');
+      final refused = await f.script(['up', '1920', '1080']);
+      expect(refused.exitCode, 1);
+      expect(
+        refused.stderr,
+        contains("The phone's sound output could not be created."),
+      );
+      expect(_readLive(f), isNull);
+      expect(f.callsTo('systemctl').last, ['--user', 'stop', 'tsumige-screen.service']);
+
+      pactl.deleteSync();
+      final silent = await f.script(['up', '1920', '1080']);
+      expect(silent.exitCode, 0, reason: '${silent.stderr}');
+      expect(_readLive(f), isNotNull);
     });
 
     test('the recorded ExecStop removes live and stops Sunshine while krfb is alive', () async {
@@ -821,7 +867,31 @@ void main() {
       const uuid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
       _placeWindow(f, _gamescopePid(f), uuid);
       expect(await run.exitCode.timeout(const Duration(seconds: 20)), 42);
+      expect(_hasPhoneSink(f), isTrue, reason: 'the session is still live');
     });
+
+    for (final missing in [true, false]) {
+      test('the game starts unpinned when pactl ${missing ? 'is missing' : 'fails'}',
+          () async {
+        final f = Phone(omit: {if (missing) 'pactl'});
+        if (!missing) {
+          File(p.join(f.bin.path, 'pactl')).writeAsStringSync('#!/bin/bash\nexit 1\n');
+        }
+        f.put('kscreen.txt', kscreenAfter('1280x720'));
+        _writeLive(f, 'token-1');
+        final r = await f.script(['run', '1280', '720', '--', 'my-game']);
+        expect(r.exitCode, 125);
+        expect(f.callsTo('gamescope').single, [
+          '-W',
+          '1280',
+          '-H',
+          '720',
+          '-f',
+          '--',
+          'my-game',
+        ]);
+      });
+    }
 
     test('a child exit of 125 after placement becomes 1', () async {
       final f = Phone();
@@ -1196,6 +1266,7 @@ void main() {
       expect(live2, isNotNull);
       expect(live2, isNot(live1));
       await _waitForPhase(f, 'placed $live2');
+      expect(_hasPhoneSink(f), isTrue);
       expect(await _isAlive(run), isTrue);
       expect(_pidAlive(_gamescopePid(f)), isTrue);
       expect(
@@ -1216,10 +1287,23 @@ void main() {
       _placeWindow(f, _gamescopePid(f), uuid);
       await _waitForQuiescent(f);
       expect(_readPhase(f), 'placed token-1');
+      expect(_hasPhoneSink(f), isTrue);
+      expect(
+        f.callsTo('gamescope').single,
+        containsAllInOrder([
+          '--',
+          'env',
+          'PULSE_SINK=tsumige-phone',
+          'PIPEWIRE_NODE=tsumige-phone',
+          'sleep',
+        ]),
+      );
       File(p.join(f.stateDir, 'live')).deleteSync();
       await _waitForPhase(f, 'released');
+      expect(_hasPhoneSink(f), isFalse);
       _writeLive(f, 'token-2');
       await _waitForPhase(f, 'placed token-2');
+      expect(_hasPhoneSink(f), isTrue);
       expect(await _isAlive(run), isTrue);
       expect(_pidAlive(_gamescopePid(f)), isTrue);
     });
