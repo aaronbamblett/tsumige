@@ -255,6 +255,7 @@ class PlayerSession(
             putExtra(Game.EXTRA_PC_NAME, args.pcName)
             putExtra(Game.EXTRA_SERVER_CERT, cert.encoded)
             putExtra(Game.EXTRA_TITLE, args.title)
+            putExtra(Game.EXTRA_GAME_ID, args.gameId)
             putExtra(TsumigeTheme.EXTRA_COVER_PATH, coverPath)
             putExtra(TsumigeTheme.EXTRA_BACKGROUND_PATH, backgroundPath)
             putExtra(TsumigeTheme.EXTRA_COLOR_SURFACE, args.colors["surface"] ?: TsumigeTheme.DEFAULT_SURFACE)

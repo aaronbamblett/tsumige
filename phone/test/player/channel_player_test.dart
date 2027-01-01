@@ -157,6 +157,7 @@ void main() {
       expect(seen!['httpsPort'], 47984);
       expect(seen!['serverCertificate'], _pc().certificateDer);
       expect(seen!['app'], 'Tsumige');
+      expect(seen!['gameId'], 'g1');
       expect(seen!['pcName'], 'Desk');
       expect(seen!['title'], 'Game One');
       expect(seen!['coverPath'], endsWith('cover-512'));

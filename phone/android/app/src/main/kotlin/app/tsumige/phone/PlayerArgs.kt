@@ -19,6 +19,7 @@ data class PlayArgs(
     val colors: Map<String, Int>,
     val fontRegular: String?,
     val fontSemibold: String?,
+    val gameId: String,
 )
 
 private fun requiredText(args: Map<String, Any?>, key: String): String {
@@ -67,6 +68,7 @@ fun parsePlayArgs(args: Map<String, Any?>): PlayArgs {
         colors = parseColors(args["colors"]),
         fontRegular = (fonts?.get("regular") as? String)?.trim().takeUnless { it.isNullOrEmpty() },
         fontSemibold = (fonts?.get("semibold") as? String)?.trim().takeUnless { it.isNullOrEmpty() },
+        gameId = requiredText(args, "gameId"),
     )
 }
 

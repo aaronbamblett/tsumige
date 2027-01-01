@@ -11,7 +11,6 @@ import com.limelight.binding.input.touch.RelativeTouchContext;
 import com.limelight.binding.input.driver.UsbDriverService;
 import com.limelight.binding.input.evdev.EvdevListener;
 import com.limelight.binding.input.touch.TouchContext;
-import com.limelight.binding.input.virtual_controller.VirtualController;
 import com.limelight.binding.video.CrashListener;
 import com.limelight.binding.video.MediaCodecDecoderRenderer;
 import com.limelight.binding.video.MediaCodecHelper;
@@ -106,7 +105,6 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     private ControllerHandler controllerHandler;
     private KeyboardTranslator keyboardTranslator;
-    private VirtualController virtualController;
 
     private PreferenceConfiguration prefConfig;
     private SharedPreferences tombstonePrefs;
@@ -175,6 +173,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     public static final String EXTRA_APP_HDR = "HDR";
     public static final String EXTRA_SERVER_CERT = "ServerCert";
     public static final String EXTRA_TITLE = "Title";
+    public static final String EXTRA_GAME_ID = "TsumigeGameId";
 
     public static volatile TsumigePlayerListener tsumigeListener;
     public static volatile boolean tsumigeQuitRequested;
@@ -183,6 +182,24 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     private android.view.View tsumigeConnectingView;
     private TsumigeTheme tsumigeTheme;
     private TsumigeMenu tsumigeMenu;
+    private TsumigeControls tsumigeControls;
+    private String tsumigeGameId = "";
+    private final TsumigeControls.Output tsumigeControlsOutput =
+            new TsumigeControls.Output() {
+                @Override
+                public void onPad(int buttonFlags, byte leftTrigger, byte rightTrigger) {
+                    if (controllerHandler != null) {
+                        controllerHandler.reportOscState(buttonFlags, (short) 0, (short) 0,
+                                (short) 0, (short) 0, leftTrigger, rightTrigger);
+                    }
+                }
+                @Override
+                public void onKey(int androidKeyCode, boolean down) {
+                    if (conn != null) {
+                        keyboardEvent(down, (short) androidKeyCode);
+                    }
+                }
+            };
     private android.window.OnBackInvokedCallback tsumigeBackCallback;
     private final TsumigeMenu.Host tsumigeMenuHost = new TsumigeMenu.Host() {
         @Override
@@ -218,10 +235,65 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         public void onConfirmQuit() {
             tsumigeQuitGame();
         }
+        @Override
+        public boolean isGamepadOn() {
+            return tsumigeGamepadOn;
+        }
+        @Override
+        public void onSetGamepad(boolean on) {
+            tsumigeGamepadOn = on;
+            applyTsumigeControls();
+        }
+        @Override
+        public java.util.List<TsumigeKeys.Key> chosenKeys() {
+            return new java.util.ArrayList<TsumigeKeys.Key>(tsumigeKeys);
+        }
+        @Override
+        public void onSetKeys(java.util.List<TsumigeKeys.Key> keys) {
+            tsumigeKeys = new java.util.ArrayList<TsumigeKeys.Key>(keys);
+            tsumigeGamepadOn = false;
+            applyTsumigeControls();
+        }
     };
+
+    private void applyTsumigeControls() {
+        PreferenceManager.getDefaultSharedPreferences(this).edit()
+                .putBoolean("tsumige_gamepad_" + tsumigeGameId, tsumigeGamepadOn)
+                .putString("tsumige_keys_" + tsumigeGameId,
+                        TsumigeKeys.format(tsumigeKeys))
+                .apply();
+        if (tsumigeControls == null) {
+            return;
+        }
+        if (tsumigeConnectingView != null) {
+            tsumigeControls.showNothing();
+            return;
+        }
+        if (tsumigeGamepadOn) {
+            tsumigeControls.showPad();
+        } else if (!tsumigeKeys.isEmpty()) {
+            String[] labels = new String[tsumigeKeys.size()];
+            int[] codes = new int[tsumigeKeys.size()];
+            for (int i = 0; i < tsumigeKeys.size(); i++) {
+                labels[i] = tsumigeKeys.get(i).label;
+                codes[i] = tsumigeKeys.get(i).code;
+            }
+            tsumigeControls.showKeys(labels, codes);
+        } else {
+            tsumigeControls.showNothing();
+        }
+        prefConfig.onscreenController = tsumigeGamepadOn;
+        if (conn != null && controllerHandler != null) {
+            controllerHandler.reportOscState((short) 0, (short) 0, (short) 0, (short) 0,
+                    (short) 0, (byte) 0, (byte) 0);
+        }
+    }
 
     private TsumigeTouch tsumigeTouch;
     private boolean tsumigeTouchpadOn;
+    private boolean tsumigeGamepadOn;
+    private java.util.List<TsumigeKeys.Key> tsumigeKeys =
+            new java.util.ArrayList<TsumigeKeys.Key>();
     private float tsumigeScale = 1.0f;
     private float tsumigeTx;
     private float tsumigeTy;
@@ -285,6 +357,15 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         android.content.SharedPreferences tsumigePrefs =
                 PreferenceManager.getDefaultSharedPreferences(this);
         tsumigeTouchpadOn = tsumigePrefs.getBoolean("tsumige_touchpad", false);
+        tsumigeGameId = Game.this.getIntent().getStringExtra(EXTRA_GAME_ID);
+        if (tsumigeGameId == null) {
+            tsumigeGameId = "";
+        }
+        tsumigeGamepadOn =
+                tsumigePrefs.getBoolean("tsumige_gamepad_" + tsumigeGameId, false);
+        tsumigeKeys = new java.util.ArrayList<TsumigeKeys.Key>(TsumigeKeys.parse(
+                tsumigePrefs.getString("tsumige_keys_" + tsumigeGameId, "")));
+        prefConfig.onscreenController = tsumigeGamepadOn;
         tsumigeTouch = new TsumigeTouch();
         tsumigeTouch.setPanZoomEnabled(tsumigePrefs.getBoolean("tsumige_pan_zoom", true));
         tsumigeTouch.setTouchSlop(ViewConfiguration.get(this).getScaledTouchSlop());
@@ -305,8 +386,6 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                     tsumigeBackCallback);
         }
 
-        showTsumigeConnecting();
-
         // Listen for non-touch events on the game surface
         streamView = findViewById(R.id.surfaceView);
         streamView.setOnGenericMotionListener(this);
@@ -324,6 +403,14 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         // allows proper touch splitting, which the OSC relies upon.
         View backgroundTouchView = findViewById(R.id.backgroundTouchView);
         backgroundTouchView.setOnTouchListener(this);
+
+        tsumigeTheme = new TsumigeTheme(this, getIntent());
+        tsumigeControls = new TsumigeControls(this, tsumigeTheme, tsumigeControlsOutput);
+        addContentView(tsumigeControls, new android.view.ViewGroup.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+
+        showTsumigeConnecting();
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             // Request unbuffered input event dispatching for all input classes we handle here.
@@ -574,14 +661,6 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             touchContextMap[i] = tsumigeTouchContext(conn, i);
         }
 
-        if (prefConfig.onscreenController) {
-            // create virtual onscreen controller
-            virtualController = new VirtualController(controllerHandler,
-                    (FrameLayout)streamView.getParent(),
-                    this);
-            virtualController.refreshLayout();
-            virtualController.show();
-        }
 
         if (prefConfig.usbDriver) {
             // Start the USB driver
@@ -615,7 +694,6 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     }
 
     private void showTsumigeConnecting() {
-        tsumigeTheme = new TsumigeTheme(this, getIntent());
         final Game self = this;
         tsumigeConnectingView = TsumigeConnecting.build(
                 this, tsumigeTheme, tsumigeGameTitle(), tsumigePcLabel(),
@@ -639,6 +717,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     public void tsumigeShowReady() {
         hideTsumigeConnecting();
+        applyTsumigeControls();
     }
 
     private void openTsumigeMenu() {
@@ -653,6 +732,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         if (tsumigeTouch != null) {
             applyTsumigeActions(tsumigeTouch.cancel());
         }
+        if (tsumigeControls != null) {
+            tsumigeControls.release();
+        }
         tsumigeMenu.show();
     }
 
@@ -666,7 +748,11 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         if (tsumigeMenu != null && tsumigeMenu.isQuitShowing()) {
             tsumigeMenu.hideQuit();
         } else if (tsumigeMenu != null && tsumigeMenu.isShowing()) {
-            closeTsumigeMenu();
+            if (tsumigeMenu.isPickerShowing()) {
+                tsumigeMenu.showMenu();
+            } else {
+                closeTsumigeMenu();
+            }
         } else if (!connected || tsumigeConnectingView != null) {
             // While connecting or launching, back does the same as Cancel.
             finish();
@@ -762,18 +848,14 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         // Set requested orientation for possible new screen size
         setPreferredOrientationForCurrentDisplay();
 
-        if (virtualController != null) {
-            // Refresh layout of OSC for possible new screen size
-            virtualController.refreshLayout();
-        }
-
         // Hide on-screen overlays in PiP mode
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             if (isInPictureInPictureMode()) {
                 isHidingOverlays = true;
 
-                if (virtualController != null) {
-                    virtualController.hide();
+                if (tsumigeControls != null) {
+                    tsumigeControls.release();
+                    tsumigeControls.setVisibility(View.GONE);
                 }
 
                 performanceOverlayView.setVisibility(View.GONE);
@@ -790,8 +872,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
                 // Restore overlays to previous state when leaving PiP
 
-                if (virtualController != null) {
-                    virtualController.show();
+                if (tsumigeControls != null) {
+                    tsumigeControls.setVisibility(View.VISIBLE);
                 }
 
                 if (prefConfig.enablePerfOverlay) {
@@ -1280,8 +1362,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             applyTsumigeActions(tsumigeTouch.releaseAll());
         }
 
-        if (virtualController != null) {
-            virtualController.hide();
+        if (tsumigeControls != null) {
+            tsumigeControls.release();
         }
 
         if (conn != null) {
@@ -2300,13 +2382,6 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 if (!tsumigeTouchpadOn) {
                     return handleTsumigeTouch(view, event);
                 }
-                if (virtualController != null &&
-                        (virtualController.getControllerMode() == VirtualController.ControllerMode.MoveButtons ||
-                         virtualController.getControllerMode() == VirtualController.ControllerMode.ResizeButtons)) {
-                    // Ignore presses when the virtual controller is being configured
-                    return true;
-                }
-
                 // If this is the parent view, we'll offset our coordinates to appear as if they
                 // are relative to the StreamView like our StreamView touch events are.
                 float xOffset, yOffset;

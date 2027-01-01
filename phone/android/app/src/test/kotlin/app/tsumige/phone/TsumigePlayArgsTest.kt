@@ -16,11 +16,13 @@ class TsumigePlayArgsTest {
             "httpsPort" to 47984,
             "serverCertificate" to byteArrayOf(1, 2, 3),
             "app" to "Steam",
+            "gameId" to "g1",
         ) + extra
 
     @Test
     fun mediaAndStyleDefaultToMissing() {
         val parsed = parsePlayArgs(base())
+        assertEquals("g1", parsed.gameId)
         assertNull(parsed.coverPath)
         assertNull(parsed.backgroundPath)
         assertEquals(emptyMap(), parsed.colors)

@@ -161,6 +161,7 @@ class ChannelPlayer implements PlayerClient {
         'httpsPort': pc.streamHttpsPort,
         'serverCertificate': pc.certificateDer,
         'app': pc.streamApp,
+        'gameId': game.id,
         'pcName': pc.pcName,
         'title': game.title,
         'fontAsset': const {'regular': _fontRegular, 'semibold': _fontSemibold},
