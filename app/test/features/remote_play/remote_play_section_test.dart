@@ -147,7 +147,7 @@ class _FakeLink implements PhoneLink {
 
 PairingCode _code(String manual, {Duration lifetime = const Duration(minutes: 5)}) =>
     PairingCode(
-      text: 'tsumige://pair?v=1&a=192.168.1.20&p=48170&c=hash&t=token',
+      text: 'tsumige://pair?v=1&a=192.168.1.20&p=28070&c=hash&t=token',
       manual: manual,
       expiresAt: DateTime.now().toUtc().add(lifetime),
     );
@@ -268,9 +268,9 @@ void main() {
 
   testWidgets('a renewed code repaints the QR', (tester) async {
     final firstText =
-        'tsumige://pair?v=1&a=192.168.1.20&p=48170&c=${'A' * 43}&t=${'B' * 43}';
+        'tsumige://pair?v=1&a=192.168.1.20&p=28070&c=${'A' * 43}&t=${'B' * 43}';
     final secondText =
-        'tsumige://pair?v=1&a=192.168.1.20&p=48170&c=${'C' * 43}&t=${'D' * 43}';
+        'tsumige://pair?v=1&a=192.168.1.20&p=28070&c=${'C' * 43}&t=${'D' * 43}';
     final host = _FakeHost();
     final link = _FakeLink();
     link.makeCode = (call) => call == 1

@@ -218,7 +218,7 @@ class PhoneLink {
         random = random ?? Random.secure(),
         bodyTimeout = bodyTimeout ?? _defaultBodyTimeout;
 
-  static const port = 48170;
+  static const port = 28070;
 
   final DataDir dir;
   final PhoneLinkLibrary library;

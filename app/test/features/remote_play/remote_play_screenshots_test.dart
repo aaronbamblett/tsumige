@@ -29,7 +29,7 @@ import 'package:tsumige/src/utils/prefs/prefs_mixin.dart';
 import 'package:tsumige/src/utils/theme/app_theme_builder.dart';
 
 final String _pairText =
-    'tsumige://pair?v=1&a=192.168.1.20&p=48170&c=${'H' * 43}&t=${'T' * 43}';
+    'tsumige://pair?v=1&a=192.168.1.20&p=28070&c=${'H' * 43}&t=${'T' * 43}';
 
 class _FakeHost implements PhoneHost {
   bool installed = true;

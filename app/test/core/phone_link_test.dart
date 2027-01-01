@@ -327,8 +327,8 @@ void main() {
     expect(body['phoneId'], 'phone-1');
     expect(body['pcName'], 'TestPC');
     expect(body['stream'], {
-      'httpPort': 48189,
-      'httpsPort': 48184,
+      'httpPort': 28089,
+      'httpsPort': 28084,
       'app': 'Tsumige',
     });
     final secret = body['secret'];

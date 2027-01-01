@@ -168,8 +168,9 @@ class PhoneHost {
   static const pinnedDigest =
       'sha256:fcd0c912ebe93e0e5a06903062588bdabd6b7c3970b05e968c66fc64a1a929a8';
 
-  static const phonePort = 48189;
-  static const phoneHttpsPort = 48184;
+  // Below 32768 to avoid Linux ephemeral ports.
+  static const phonePort = 28089;
+  static const phoneHttpsPort = phonePort - 5;
   static const unitName = 'tsumige-sunshine';
   static const unitService = 'tsumige-sunshine.service';
 

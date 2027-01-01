@@ -344,7 +344,7 @@ void main() {
       ).readAsStringSync();
       expect(
         settings,
-        'port = 48189\n'
+        'port = 28089\n'
         'bind_address = 192.168.1.20\n'
         'origin_web_ui_allowed = pc\n'
         'upnp = disabled\n'
