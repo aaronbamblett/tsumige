@@ -255,6 +255,7 @@ class PlayerSession(
             putExtra(Game.EXTRA_PC_NAME, args.pcName)
             putExtra(Game.EXTRA_SERVER_CERT, cert.encoded)
             putExtra(Game.EXTRA_TITLE, args.title)
+            putExtra(Game.EXTRA_GAME_ID, args.gameId)
             putExtra(TsumigeTheme.EXTRA_COVER_PATH, coverPath)
             putExtra(TsumigeTheme.EXTRA_BACKGROUND_PATH, backgroundPath)
             putExtra(TsumigeTheme.EXTRA_COLOR_SURFACE, args.colors["surface"] ?: TsumigeTheme.DEFAULT_SURFACE)
@@ -360,6 +361,7 @@ class PlayerSession(
                 PreferenceConfiguration.getDefaultBitrate("${width}x${height}", "60"),
             )
             .putString("video_format", "auto")
+            .putBoolean("checkbox_host_audio", true)
             .putString("list_audio_config", "2")
             .putBoolean("checkbox_disable_warnings", true)
             .putBoolean("checkbox_enable_hdr", false)

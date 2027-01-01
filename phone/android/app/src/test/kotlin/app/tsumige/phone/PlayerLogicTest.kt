@@ -54,6 +54,7 @@ class PlayerLogicTest {
                 "app" to "Steam",
                 "title" to "Steam Big Picture",
                 "pcName" to "Desk",
+                "gameId" to "g1",
             ),
         )
         assertEquals("192.168.1.2", parsed.address)
@@ -70,6 +71,7 @@ class PlayerLogicTest {
                 "httpsPort" to 47984,
                 "serverCertificate" to byteArrayOf(1),
                 "app" to "Steam",
+                "gameId" to "g1",
             ),
         )
         assertEquals("Steam", defaulted.title)
