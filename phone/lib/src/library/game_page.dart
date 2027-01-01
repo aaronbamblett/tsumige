@@ -580,7 +580,7 @@ class _Footer extends ConsumerWidget {
                   onPressed: () async {
                     if (!context.mounted) return;
                     if (await showQuitDialog(context) && context.mounted) {
-                      await quitGame(ref, context);
+                      await quitGame(ref, context, game.id);
                     }
                   },
                   icon: const Icon(FluentIcons.stop_24_regular, size: 20),

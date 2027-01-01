@@ -995,6 +995,7 @@ void main() {
           final refresh = await pending;
           expect(refresh.online, isTrue);
           expect(env.service.store.loadSync(), isNull);
+          expect(env.service.cache.loadSync(), isNull);
         } finally {
           await second.close();
         }
