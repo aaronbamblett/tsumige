@@ -33,45 +33,61 @@ Map<String, dynamic> _game({
   required String id,
   bool installed = true,
   String? refusal,
-}) => {
-  'id': id,
-  'title': 'Game $id',
-  'originalTitle': 'Original $id',
-  'cover': 'cover-v1',
-  'coverAlignment': [0.5, 0.25],
-  'background': 'bg-v1',
-  'backgroundAlignment': [0.0, 1.0],
-  'rating': 8.5,
-  'votes': 12,
-  'released': '2020',
-  'lengthMinutes': 600,
-  'developers': ['Dev One'],
-  'language': 'English',
-  'description': 'A tale.',
-  'tags': ['Mystery'],
-  'status': 'Finished',
-  'favourite': true,
-  'adult': false,
-  'playtimeSeconds': 3600,
-  'lastPlayedAt': '2026-01-02T03:04:05Z',
-  'addedAt': '2026-01-01T00:00:00Z',
-  'installed': installed,
-  'refusal': refusal,
-  'unknownFutureKey': {'nested': [1, 2, 3]},
-};
-
-Map<String, dynamic> _library(List<Map<String, dynamic>> games) => {
-  'pcName': 'TestPC',
-  'running': null,
-  'games': games,
-  'groups': [
-    {
-      'id': 'gr1',
-      'name': 'Fav',
-      'memberIds': ['g1'],
+  List<String>? userTags,
+  List<int>? vndbTags,
+}) {
+  final json = <String, dynamic>{
+    'id': id,
+    'title': 'Game $id',
+    'originalTitle': 'Original $id',
+    'cover': 'cover-v1',
+    'coverAlignment': [0.5, 0.25],
+    'background': 'bg-v1',
+    'backgroundAlignment': [0.0, 1.0],
+    'rating': 8.5,
+    'votes': 12,
+    'released': '2020',
+    'lengthMinutes': 600,
+    'developers': ['Dev One'],
+    'language': 'English',
+    'description': 'A tale.',
+    'tags': ['Mystery'],
+    'status': 'Finished',
+    'favourite': true,
+    'adult': false,
+    'playtimeSeconds': 3600,
+    'lastPlayedAt': '2026-01-02T03:04:05Z',
+    'addedAt': '2026-01-01T00:00:00Z',
+    'installed': installed,
+    'refusal': refusal,
+    'unknownFutureKey': {
+      'nested': [1, 2, 3],
     },
-  ],
-};
+  };
+  if (userTags != null) json['userTags'] = userTags;
+  if (vndbTags != null) json['vndbTags'] = vndbTags;
+  return json;
+}
+
+Map<String, dynamic> _library(
+  List<Map<String, dynamic>> games, {
+  List<List<dynamic>>? vndbTags,
+}) {
+  final json = <String, dynamic>{
+    'pcName': 'TestPC',
+    'running': null,
+    'games': games,
+    'groups': [
+      {
+        'id': 'gr1',
+        'name': 'Fav',
+        'memberIds': ['g1'],
+      },
+    ],
+  };
+  if (vndbTags != null) json['vndbTags'] = vndbTags;
+  return json;
+}
 
 class _FakePc {
   _FakePc._({
@@ -942,6 +958,41 @@ void main() {
         }
       } finally {
         await first.close();
+      }
+    });
+
+    test('library resolves user and vndb tags', () async {
+      final fake = await startFake();
+      final env = await _Env.make(phonePem);
+      try {
+        await env.service.pairWithText(
+          _pairText(fake),
+          'Test Phone',
+          phonePem,
+        );
+        fake.etag = 'etag-tags';
+        fake.library = _library(
+          [
+            _game(id: 'g1', userTags: ['Cozy', 'Short'], vndbTags: [0, 7]),
+            _game(id: 'g2'),
+          ],
+          vndbTags: [
+            ['Romance', 2],
+            ['Horror', 1],
+          ],
+        );
+        final refresh = await env.service.refreshLibrary();
+        expect(refresh.library.vndbTags, [('Romance', 2), ('Horror', 1)]);
+        final tagged =
+            refresh.library.games.firstWhere((g) => g.id == 'g1');
+        expect(tagged.userTags, ['Cozy', 'Short']);
+        expect(tagged.vndbTags, ['Romance']);
+        final plain =
+            refresh.library.games.firstWhere((g) => g.id == 'g2');
+        expect(plain.userTags, isEmpty);
+        expect(plain.vndbTags, isEmpty);
+      } finally {
+        await fake.close();
       }
     });
 

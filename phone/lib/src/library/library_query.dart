@@ -32,20 +32,98 @@ const Map<InstalledFilter, String> installedFilterLabels = {
   InstalledFilter.notInstalled: 'Not installed',
 };
 
+const String statusFilterNone = 'none';
+
+const List<({String key, String rowLabel, String chipLabel})>
+statusFilterRows = [
+  (key: statusFilterNone, rowLabel: 'None', chipLabel: 'No status'),
+  (key: 'playing', rowLabel: 'Playing', chipLabel: 'Playing'),
+  (key: 'finished', rowLabel: 'Finished', chipLabel: 'Finished'),
+  (key: 'stalled', rowLabel: 'Stalled', chipLabel: 'Stalled'),
+  (key: 'dropped', rowLabel: 'Dropped', chipLabel: 'Dropped'),
+];
+
+const String vndbTagPrefix = 'vndb:';
+
+String vndbTagFilter(String name) => '$vndbTagPrefix$name';
+
+String tagChipLabel(String tag) =>
+    tag.startsWith(vndbTagPrefix)
+    ? tag.substring(vndbTagPrefix.length)
+    : tag;
+
+String statusChipLabel(String key) {
+  for (final row in statusFilterRows) {
+    if (row.key == key) return row.chipLabel;
+  }
+  return key;
+}
+
+String statusKeyFor(String? status) {
+  final label = status?.toLowerCase();
+  for (final row in statusFilterRows) {
+    if (row.chipLabel.toLowerCase() == label) return row.key;
+  }
+  return statusFilterNone;
+}
+
 class LibraryQuery {
   const LibraryQuery({
     this.search = '',
+    this.favouritesOnly = false,
+    this.includeTags = const [],
+    this.excludeTags = const [],
+    this.developer,
     this.adult = AdultFilter.all,
     this.installed = InstalledFilter.all,
+    this.includeStatuses = const [],
+    this.excludeStatuses = const [],
     this.sort = LibrarySort.added,
     this.ascending = false,
   });
 
   final String search;
+  final bool favouritesOnly;
+  final List<String> includeTags;
+  final List<String> excludeTags;
+  final String? developer;
   final AdultFilter adult;
   final InstalledFilter installed;
+  final List<String> includeStatuses;
+  final List<String> excludeStatuses;
   final LibrarySort sort;
   final bool ascending;
+}
+
+int activeFilterCount(LibraryQuery query) =>
+    (query.favouritesOnly ? 1 : 0) +
+    query.includeTags.length +
+    query.excludeTags.length +
+    (query.adult != AdultFilter.all ? 1 : 0) +
+    (query.installed != InstalledFilter.all ? 1 : 0) +
+    query.includeStatuses.length +
+    query.excludeStatuses.length +
+    (query.developer != null ? 1 : 0);
+
+bool _matchesTag(LinkGame game, String entry) {
+  final tag = entry.toLowerCase();
+  if (tag.startsWith(vndbTagPrefix)) {
+    final name = tag.substring(vndbTagPrefix.length);
+    return game.vndbTags.any((t) => t.toLowerCase() == name);
+  }
+  return game.userTags.any((t) => t.toLowerCase() == tag);
+}
+
+List<String> allTags(List<LinkGame> games) {
+  final seen = <String, String>{};
+  for (final game in games) {
+    for (final tag in game.userTags) {
+      seen.putIfAbsent(tag.toLowerCase(), () => tag);
+    }
+  }
+  final tags = seen.values.toList()
+    ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+  return tags;
 }
 
 sealed class LibraryTile {
@@ -92,12 +170,30 @@ bool _matches(LinkGame game, String needle, LibraryQuery query) {
       !game.title.toLowerCase().contains(needle)) {
     return false;
   }
+  if (query.favouritesOnly && !game.favourite) return false;
+  if (query.excludeTags.any((t) => _matchesTag(game, t))) return false;
+  if (query.includeTags.isNotEmpty &&
+      !query.includeTags.any((t) => _matchesTag(game, t))) {
+    return false;
+  }
+  if (query.developer != null &&
+      !game.developers.any(
+        (d) => d.toLowerCase() == query.developer!.toLowerCase(),
+      )) {
+    return false;
+  }
   if (query.adult == AdultFilter.hide && game.adult) return false;
   if (query.adult == AdultFilter.only && !game.adult) return false;
   if (query.installed == InstalledFilter.installed && !game.installed) {
     return false;
   }
   if (query.installed == InstalledFilter.notInstalled && game.installed) {
+    return false;
+  }
+  final statusKey = statusKeyFor(game.status);
+  if (query.excludeStatuses.contains(statusKey)) return false;
+  if (query.includeStatuses.isNotEmpty &&
+      !query.includeStatuses.contains(statusKey)) {
     return false;
   }
   return true;

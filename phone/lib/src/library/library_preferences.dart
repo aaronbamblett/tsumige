@@ -19,6 +19,11 @@ const _sortKey = 'librarySort';
 const _ascendingKey = 'librarySortAscending';
 const _adultKey = 'libraryAdultFilter';
 const _installedKey = 'libraryInstalledFilter';
+const _favouritesKey = 'libraryFavouritesOnly';
+const _tagIncludeKey = 'libraryTagInclude';
+const _tagExcludeKey = 'libraryTagExclude';
+const _statusIncludeKey = 'libraryStatusInclude';
+const _statusExcludeKey = 'libraryStatusExclude';
 
 final sortFieldProvider = StateProvider<LibrarySort>(
   (_) => LibrarySort.added,
@@ -34,6 +39,18 @@ final installedFilterProvider = StateProvider<InstalledFilter>(
   (_) => InstalledFilter.all,
 );
 
+final favouritesOnlyProvider = StateProvider<bool>((_) => false);
+
+final tagIncludeProvider = StateProvider<List<String>>((_) => const []);
+
+final tagExcludeProvider = StateProvider<List<String>>((_) => const []);
+
+final statusIncludeProvider = StateProvider<List<String>>((_) => const []);
+
+final statusExcludeProvider = StateProvider<List<String>>((_) => const []);
+
+final developerFilterProvider = StateProvider<String?>((_) => null);
+
 final librarySearchProvider = StateProvider<String>((_) => '');
 
 T _storedValue<T>(SharedPreferences prefs, String key, List<T> values, T or) {
@@ -41,6 +58,7 @@ T _storedValue<T>(SharedPreferences prefs, String key, List<T> values, T or) {
   if (index == null || index < 0 || index >= values.length) return or;
   return values[index];
 }
+
 
 Future<List<Override>> libraryPreferenceOverrides() async {
   final prefs = await SharedPreferences.getInstance();
@@ -61,6 +79,21 @@ Future<List<Override>> libraryPreferenceOverrides() async {
         InstalledFilter.values,
         InstalledFilter.all,
       ),
+    ),
+    favouritesOnlyProvider.overrideWith(
+      (_) => prefs.getBool(_favouritesKey) ?? false,
+    ),
+    tagIncludeProvider.overrideWith(
+      (_) => _dedupeTags(prefs.getStringList(_tagIncludeKey)),
+    ),
+    tagExcludeProvider.overrideWith(
+      (_) => _dedupeTags(prefs.getStringList(_tagExcludeKey)),
+    ),
+    statusIncludeProvider.overrideWith(
+      (_) => _sanitizeStatuses(prefs.getStringList(_statusIncludeKey)),
+    ),
+    statusExcludeProvider.overrideWith(
+      (_) => _sanitizeStatuses(prefs.getStringList(_statusExcludeKey)),
     ),
   ];
 }
@@ -101,10 +134,144 @@ void setInstalledFilter(WidgetRef ref, InstalledFilter value) {
   );
 }
 
+void setFavouritesOnly(WidgetRef ref, bool value) {
+  ref.read(favouritesOnlyProvider.notifier).state = value;
+  unawaited(
+    SharedPreferences.getInstance().then(
+      (prefs) => prefs.setBool(_favouritesKey, value),
+    ),
+  );
+}
+
+List<String> _dedupeTags(List<String>? tags) {
+  final seen = <String>{};
+  return [
+    for (final tag in tags ?? const <String>[])
+      if (seen.add(tag.toLowerCase())) tag,
+  ];
+}
+
+void setTagInclude(WidgetRef ref, List<String> value) {
+  final next = _dedupeTags(value);
+  ref.read(tagIncludeProvider.notifier).state = next;
+  unawaited(
+    SharedPreferences.getInstance().then(
+      (prefs) => prefs.setStringList(_tagIncludeKey, next),
+    ),
+  );
+}
+
+void setTagExclude(WidgetRef ref, List<String> value) {
+  final next = _dedupeTags(value);
+  ref.read(tagExcludeProvider.notifier).state = next;
+  unawaited(
+    SharedPreferences.getInstance().then(
+      (prefs) => prefs.setStringList(_tagExcludeKey, next),
+    ),
+  );
+}
+
+bool _hasTag(List<String> tags, String tag) {
+  final lower = tag.toLowerCase();
+  return tags.any((t) => t.toLowerCase() == lower);
+}
+
+List<String> _withoutTag(List<String> tags, String tag) {
+  final lower = tag.toLowerCase();
+  return [
+    for (final t in tags)
+      if (t.toLowerCase() != lower) t,
+  ];
+}
+
+void includeTag(WidgetRef ref, String tag) {
+  if (_hasTag(ref.read(tagIncludeProvider), tag)) return;
+  setTagExclude(ref, _withoutTag(ref.read(tagExcludeProvider), tag));
+  setTagInclude(ref, [...ref.read(tagIncludeProvider), tag]);
+}
+
+void cycleTag(WidgetRef ref, String tag) {
+  if (_hasTag(ref.read(tagExcludeProvider), tag)) {
+    setTagExclude(ref, _withoutTag(ref.read(tagExcludeProvider), tag));
+  } else if (_hasTag(ref.read(tagIncludeProvider), tag)) {
+    setTagInclude(ref, _withoutTag(ref.read(tagIncludeProvider), tag));
+    setTagExclude(ref, [...ref.read(tagExcludeProvider), tag]);
+  } else {
+    setTagInclude(ref, [...ref.read(tagIncludeProvider), tag]);
+  }
+}
+
+List<String> _sanitizeStatuses(List<String>? statuses) {
+  final valid = {for (final row in statusFilterRows) row.key};
+  final seen = <String>{};
+  return [
+    for (final status in statuses ?? const <String>[])
+      if (valid.contains(status) && seen.add(status)) status,
+  ];
+}
+
+void setStatusInclude(WidgetRef ref, List<String> value) {
+  final next = _sanitizeStatuses(value);
+  ref.read(statusIncludeProvider.notifier).state = next;
+  unawaited(
+    SharedPreferences.getInstance().then(
+      (prefs) => prefs.setStringList(_statusIncludeKey, next),
+    ),
+  );
+}
+
+void setStatusExclude(WidgetRef ref, List<String> value) {
+  final next = _sanitizeStatuses(value);
+  ref.read(statusExcludeProvider.notifier).state = next;
+  unawaited(
+    SharedPreferences.getInstance().then(
+      (prefs) => prefs.setStringList(_statusExcludeKey, next),
+    ),
+  );
+}
+
+void cycleStatus(WidgetRef ref, String key) {
+  if (ref.read(statusExcludeProvider).contains(key)) {
+    setStatusExclude(
+      ref,
+      [for (final s in ref.read(statusExcludeProvider)) if (s != key) s],
+    );
+  } else if (ref.read(statusIncludeProvider).contains(key)) {
+    setStatusInclude(
+      ref,
+      [for (final s in ref.read(statusIncludeProvider)) if (s != key) s],
+    );
+    setStatusExclude(ref, [...ref.read(statusExcludeProvider), key]);
+  } else {
+    setStatusInclude(ref, [...ref.read(statusIncludeProvider), key]);
+  }
+}
+
+void setDeveloperFilter(WidgetRef ref, String? value) {
+  ref.read(developerFilterProvider.notifier).state = value;
+}
+
+void clearAllFilters(WidgetRef ref) {
+  setFavouritesOnly(ref, false);
+  setTagInclude(ref, const []);
+  setTagExclude(ref, const []);
+  setAdultFilter(ref, AdultFilter.all);
+  setInstalledFilter(ref, InstalledFilter.all);
+  setStatusInclude(ref, const []);
+  setStatusExclude(ref, const []);
+  setDeveloperFilter(ref, null);
+}
+
 LibraryQuery watchQuery(WidgetRef ref) => LibraryQuery(
   search: ref.watch(librarySearchProvider),
+  favouritesOnly: ref.watch(favouritesOnlyProvider),
+  includeTags: ref.watch(tagIncludeProvider),
+  excludeTags: ref.watch(tagExcludeProvider),
+  developer: ref.watch(developerFilterProvider),
   adult: ref.watch(adultFilterProvider),
   installed: ref.watch(installedFilterProvider),
+  includeStatuses: ref.watch(statusIncludeProvider),
+  excludeStatuses: ref.watch(statusExcludeProvider),
   sort: ref.watch(sortFieldProvider),
   ascending: ref.watch(sortAscendingProvider),
 );
