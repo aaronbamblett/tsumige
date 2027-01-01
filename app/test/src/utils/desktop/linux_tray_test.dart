@@ -96,6 +96,25 @@ void main() {
     expect(_layoutLabels(layout.returnValues[1]),
         ['Open Tsumige', 'Quit Tsumige']);
 
+    final group = await watcherClient.callMethod(
+      destination: trayClient.uniqueName,
+      path: DBusObjectPath('/MenuBar'),
+      interface: 'com.canonical.dbusmenu',
+      name: 'GetGroupProperties',
+      values: [
+        DBusArray.int32([]),
+        DBusArray.string([]),
+      ],
+      replySignature: DBusSignature('a(ia{sv})'),
+    );
+    final groupProps = (group.returnValues[0] as DBusArray).children;
+    expect(
+        groupProps.map((p) => p.asStruct()[0].asInt32()), [0, 1, 2]);
+    expect(
+        groupProps[0].asStruct()[1].asStringVariantDict()['children-display']!
+            .asString(),
+        'submenu');
+
     Future<void> sendEvent(int id, String eventId) {
       return watcherClient.callMethod(
         destination: trayClient.uniqueName,

@@ -24,8 +24,8 @@ class LinuxTray {
     required this.iconPng,
     required this.onOpen,
     required this.onQuit,
-    DBusClient? client,
-  }) : _client = client; // ignore: prefer_initializing_formals
+    this._client,
+  });
 
   final Uint8List iconPng;
   final void Function(String? activationToken) onOpen;
@@ -163,72 +163,6 @@ class _StatusNotifierItem extends DBusObject {
   final LinuxTray _tray;
 
   @override
-  List<DBusIntrospectInterface> introspect() {
-    return [
-      DBusIntrospectInterface(
-        _itemInterface,
-        methods: [
-          DBusIntrospectMethod('ProvideXdgActivationToken', args: [
-            DBusIntrospectArgument(DBusSignature('s'),
-                DBusArgumentDirection.in_,
-                name: 'token'),
-          ]),
-          for (final name in ['Activate', 'SecondaryActivate', 'ContextMenu'])
-            DBusIntrospectMethod(name, args: [
-              DBusIntrospectArgument(DBusSignature('i'),
-                  DBusArgumentDirection.in_,
-                  name: 'x'),
-              DBusIntrospectArgument(DBusSignature('i'),
-                  DBusArgumentDirection.in_,
-                  name: 'y'),
-            ]),
-          DBusIntrospectMethod('Scroll', args: [
-            DBusIntrospectArgument(DBusSignature('i'),
-                DBusArgumentDirection.in_,
-                name: 'delta'),
-            DBusIntrospectArgument(DBusSignature('s'),
-                DBusArgumentDirection.in_,
-                name: 'orientation'),
-          ]),
-        ],
-        properties: [
-          DBusIntrospectProperty(
-              'Category', DBusSignature('s'), access: DBusPropertyAccess.read),
-          DBusIntrospectProperty('Id', DBusSignature('s'),
-              access: DBusPropertyAccess.read),
-          DBusIntrospectProperty('Title', DBusSignature('s'),
-              access: DBusPropertyAccess.read),
-          DBusIntrospectProperty('Status', DBusSignature('s'),
-              access: DBusPropertyAccess.read),
-          DBusIntrospectProperty('WindowId', DBusSignature('i'),
-              access: DBusPropertyAccess.read),
-          DBusIntrospectProperty('IconName', DBusSignature('s'),
-              access: DBusPropertyAccess.read),
-          DBusIntrospectProperty('IconPixmap', DBusSignature('a(iiay)'),
-              access: DBusPropertyAccess.read),
-          DBusIntrospectProperty('OverlayIconName', DBusSignature('s'),
-              access: DBusPropertyAccess.read),
-          DBusIntrospectProperty('OverlayIconPixmap', DBusSignature('a(iiay)'),
-              access: DBusPropertyAccess.read),
-          DBusIntrospectProperty('AttentionIconName', DBusSignature('s'),
-              access: DBusPropertyAccess.read),
-          DBusIntrospectProperty(
-              'AttentionIconPixmap', DBusSignature('a(iiay)'),
-              access: DBusPropertyAccess.read),
-          DBusIntrospectProperty('AttentionMovieName', DBusSignature('s'),
-              access: DBusPropertyAccess.read),
-          DBusIntrospectProperty('ToolTip', DBusSignature('(sa(iiay)ss)'),
-              access: DBusPropertyAccess.read),
-          DBusIntrospectProperty('ItemIsMenu', DBusSignature('b'),
-              access: DBusPropertyAccess.read),
-          DBusIntrospectProperty('Menu', DBusSignature('o'),
-              access: DBusPropertyAccess.read),
-        ],
-      ),
-    ];
-  }
-
-  @override
   Future<DBusMethodResponse> handleMethodCall(DBusMethodCall methodCall) async {
     if (methodCall.interface != _itemInterface) {
       return DBusMethodErrorResponse.unknownInterface();
@@ -304,107 +238,6 @@ class _MenuBar extends DBusObject {
   final LinuxTray _tray;
 
   @override
-  List<DBusIntrospectInterface> introspect() {
-    return [
-      DBusIntrospectInterface(
-        _menuInterface,
-        methods: [
-          DBusIntrospectMethod('GetLayout', args: [
-            DBusIntrospectArgument(DBusSignature('i'),
-                DBusArgumentDirection.in_,
-                name: 'parentId'),
-            DBusIntrospectArgument(DBusSignature('i'),
-                DBusArgumentDirection.in_,
-                name: 'recursionDepth'),
-            DBusIntrospectArgument(DBusSignature('as'),
-                DBusArgumentDirection.in_,
-                name: 'propertyNames'),
-            DBusIntrospectArgument(DBusSignature('u'),
-                DBusArgumentDirection.out,
-                name: 'revision'),
-            DBusIntrospectArgument(DBusSignature('(ia{sv}av)'),
-                DBusArgumentDirection.out,
-                name: 'layout'),
-          ]),
-          DBusIntrospectMethod('GetGroupProperties', args: [
-            DBusIntrospectArgument(DBusSignature('ai'),
-                DBusArgumentDirection.in_,
-                name: 'ids'),
-            DBusIntrospectArgument(DBusSignature('as'),
-                DBusArgumentDirection.in_,
-                name: 'propertyNames'),
-            DBusIntrospectArgument(DBusSignature('a(ia{sv})'),
-                DBusArgumentDirection.out,
-                name: 'properties'),
-          ]),
-          DBusIntrospectMethod('GetProperty', args: [
-            DBusIntrospectArgument(DBusSignature('i'),
-                DBusArgumentDirection.in_,
-                name: 'id'),
-            DBusIntrospectArgument(DBusSignature('s'),
-                DBusArgumentDirection.in_,
-                name: 'name'),
-            DBusIntrospectArgument(DBusSignature('v'),
-                DBusArgumentDirection.out,
-                name: 'value'),
-          ]),
-          DBusIntrospectMethod('Event', args: [
-            DBusIntrospectArgument(DBusSignature('i'),
-                DBusArgumentDirection.in_,
-                name: 'id'),
-            DBusIntrospectArgument(DBusSignature('s'),
-                DBusArgumentDirection.in_,
-                name: 'eventId'),
-            DBusIntrospectArgument(DBusSignature('v'),
-                DBusArgumentDirection.in_,
-                name: 'data'),
-            DBusIntrospectArgument(DBusSignature('u'),
-                DBusArgumentDirection.in_,
-                name: 'timestamp'),
-          ]),
-          DBusIntrospectMethod('EventGroup', args: [
-            DBusIntrospectArgument(DBusSignature('a(isvu)'),
-                DBusArgumentDirection.in_,
-                name: 'events'),
-            DBusIntrospectArgument(DBusSignature('ai'),
-                DBusArgumentDirection.out,
-                name: 'idErrors'),
-          ]),
-          DBusIntrospectMethod('AboutToShow', args: [
-            DBusIntrospectArgument(DBusSignature('i'),
-                DBusArgumentDirection.in_,
-                name: 'id'),
-            DBusIntrospectArgument(DBusSignature('b'),
-                DBusArgumentDirection.out,
-                name: 'needUpdate'),
-          ]),
-          DBusIntrospectMethod('AboutToShowGroup', args: [
-            DBusIntrospectArgument(DBusSignature('ai'),
-                DBusArgumentDirection.in_,
-                name: 'ids'),
-            DBusIntrospectArgument(DBusSignature('a(ib)'),
-                DBusArgumentDirection.out,
-                name: 'updatesNeeded'),
-            DBusIntrospectArgument(DBusSignature('ai'),
-                DBusArgumentDirection.out,
-                name: 'idErrors'),
-          ]),
-        ],
-        properties: [
-          DBusIntrospectProperty('Version', DBusSignature('u'),
-              access: DBusPropertyAccess.read),
-          DBusIntrospectProperty('TextDirection', DBusSignature('s'),
-              access: DBusPropertyAccess.read),
-          DBusIntrospectProperty('Status', DBusSignature('s'),
-              access: DBusPropertyAccess.read),
-          DBusIntrospectProperty('IconThemePathDirs', DBusSignature('as'),
-              access: DBusPropertyAccess.read),
-        ],
-      ),
-    ];
-  }
-
-  @override
   Future<DBusMethodResponse> handleMethodCall(DBusMethodCall methodCall) async {
     if (methodCall.interface != _menuInterface) {
       return DBusMethodErrorResponse.unknownInterface();
@@ -421,7 +254,10 @@ class _MenuBar extends DBusObject {
         return DBusMethodSuccessResponse(
             [DBusUint32(_menuRevision), node]);
       case 'GetGroupProperties':
-        final ids = methodCall.values[0].asInt32Array().toList();
+        var ids = methodCall.values[0].asInt32Array().toList();
+        if (ids.isEmpty) {
+          ids = [0, _openId, _quitId];
+        }
         final names = methodCall.values[1].asStringArray().toList();
         return DBusMethodSuccessResponse([
           DBusArray(
@@ -433,11 +269,7 @@ class _MenuBar extends DBusObject {
       case 'GetProperty':
         final id = methodCall.values[0].asInt32();
         final name = methodCall.values[1].asString();
-        final value = _entry(id, const []).containsKey(name)
-            ? _entry(id, const [])[name]
-            : (id == 0 && name == 'children-display'
-                ? DBusString('submenu')
-                : null);
+        final value = _entry(id, const [])[name];
         if (value == null) {
           return DBusMethodErrorResponse.unknownProperty();
         }
@@ -456,12 +288,8 @@ class _MenuBar extends DBusObject {
       case 'AboutToShow':
         return DBusMethodSuccessResponse([DBusBoolean(false)]);
       case 'AboutToShowGroup':
-        final ids = methodCall.values[0].asInt32Array().toList();
         return DBusMethodSuccessResponse([
-          DBusArray(
-            DBusSignature('(ib)'),
-            ids.map((id) => DBusStruct([DBusInt32(id), DBusBoolean(false)])),
-          ),
+          DBusArray.int32([]),
           DBusArray.int32([]),
         ]);
       default:
@@ -482,6 +310,9 @@ class _MenuBar extends DBusObject {
 
   Map<String, DBusValue> _entry(int id, List<String> names) {
     final all = {
+      0: {
+        'children-display': DBusString('submenu'),
+      },
       _openId: {
         'label': DBusString('Open Tsumige'),
         'enabled': DBusBoolean(true),
@@ -512,10 +343,7 @@ class _MenuBar extends DBusObject {
       }
       return DBusStruct([
         DBusInt32(0),
-        DBusDict.stringVariant(
-            names.contains('children-display') || names.isEmpty
-                ? {'children-display': DBusString('submenu')}
-                : {}),
+        DBusDict.stringVariant(_entry(0, names)),
         DBusArray(DBusSignature('v'), children),
       ]);
     }
@@ -554,6 +382,6 @@ class _MenuBar extends DBusObject {
         'Version': DBusUint32(3),
         'TextDirection': DBusString('ltr'),
         'Status': DBusString('normal'),
-        'IconThemePathDirs': DBusArray.string([]),
+        'IconThemePath': DBusArray.string([]),
       };
 }
