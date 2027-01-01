@@ -325,6 +325,88 @@ void main() {
     },
   );
 
+  test('ready handshake reports a background start', () async {
+    messenger.setMockMethodCallHandler(
+      channel,
+      (_) async => <String, Object?>{'showWindow': false, 'background': true},
+    );
+    final instance = AppInstance(
+      onPlayWithLog: (_, _) async => 0,
+      onShowWindow: () async {},
+    );
+    addTearDown(instance.dispose);
+
+    expect(await instance.init(), isFalse);
+    expect(instance.startedInBackground, isTrue);
+  });
+
+  test('startedInBackground is false unless native reports it', () async {
+    messenger.setMockMethodCallHandler(
+      channel,
+      (_) async => <String, Object?>{'showWindow': true},
+    );
+    final instance = AppInstance(
+      onPlayWithLog: (_, _) async => 0,
+      onShowWindow: () async {},
+    );
+    addTearDown(instance.dispose);
+
+    await instance.init();
+
+    expect(instance.startedInBackground, isFalse);
+  });
+
+  test('setResident forwards a plain bool argument', () async {
+    final calls = <MethodCall>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      if (call.method == 'ready') {
+        return <String, Object?>{'showWindow': true};
+      }
+      return null;
+    });
+    final instance = AppInstance(
+      onPlayWithLog: (_, _) async => 0,
+      onShowWindow: () async {},
+    );
+    addTearDown(instance.dispose);
+    await instance.init();
+    calls.clear();
+
+    await instance.setResident(true);
+
+    expect(calls, hasLength(1));
+    expect(calls.single.method, 'setResident');
+    expect(calls.single.arguments, isTrue);
+  });
+
+  test('setResident ignores missing plugin and platform errors', () async {
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'ready') {
+        return <String, Object?>{'showWindow': true};
+      }
+      throw PlatformException(code: 'unavailable');
+    });
+    final instance = AppInstance(
+      onPlayWithLog: (_, _) async => 0,
+      onShowWindow: () async {},
+    );
+    addTearDown(instance.dispose);
+    await instance.init();
+
+    await instance.setResident(true);
+
+    messenger.setMockMethodCallHandler(channel, null);
+    final withoutNative = AppInstance(
+      onPlayWithLog: (_, _) async => 0,
+      onShowWindow: () async {},
+    );
+    addTearDown(withoutNative.dispose);
+    await withoutNative.init();
+
+    await withoutNative.setResident(false);
+  });
+
   test('flushMarkers quits before a showWindow right behind it', () async {
     final calls = <String>[];
     final instance = AppInstance(

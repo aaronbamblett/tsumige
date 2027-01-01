@@ -245,6 +245,27 @@ void main() {
     expect(calls, isNot(contains('destroy')));
   });
 
+  test('close runs onHide before hiding', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final listener = WindowGeometryListener(
+      prefs,
+      shouldHideOnClose: () => true,
+      onHide: () async => calls.add('onHide'),
+    );
+
+    await listener.onWindowClose();
+
+    expect(calls, [
+      'isMinimized',
+      'isFullScreen',
+      'isMaximized',
+      'getBounds',
+      'onHide',
+      'hide',
+    ]);
+  });
+
   test('a play that ends while the window hides still runs the quit hook',
       () async {
     SharedPreferences.setMockInitialValues({});
