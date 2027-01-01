@@ -81,13 +81,14 @@ Directory runningDir(DataDir dir) => Directory(p.join(dir.root, 'running'));
 /// start unseen and flip it on the first sighting.
 Future<void> writeRunningMarker(
     DataDir dir, String gameId, DateTime startedAt, DateTime lastSeen,
-    {bool seen = true}) async {
+    {bool seen = true, bool phone = false}) async {
   final folder = runningDir(dir);
   await folder.create(recursive: true);
   final payload = jsonEncode({
     'started_at': startedAt.toUtc().toIso8601String(),
     'last_seen': lastSeen.toUtc().toIso8601String(),
     'seen': seen,
+    if (phone) 'phone': true,
   });
   await writeFileAtomically(
       File(p.join(folder.path, '$gameId.json')), payload);
@@ -101,33 +102,73 @@ Future<void> deleteRunningMarker(DataDir dir, String gameId) async {
   }
 }
 
+typedef _Marker = ({
+  DateTime startedAt,
+  DateTime lastSeen,
+  bool seen,
+  bool phone,
+});
+
+Future<List<File>> _markerFiles(DataDir dir) async {
+  final folder = runningDir(dir);
+  if (!await folder.exists()) return const [];
+  return folder
+      .list()
+      .where((entry) => entry is File && entry.path.endsWith('.json'))
+      .cast<File>()
+      .toList();
+}
+
+Future<_Marker> _readMarker(File file) async {
+  final data = jsonDecode(await file.readAsString());
+  if (data is! Map) throw const FormatException('marker is not an object');
+  return (
+    startedAt: DateTime.parse('${data['started_at']}'),
+    lastSeen: DateTime.parse('${data['last_seen']}'),
+    seen: data['seen'] != false,
+    phone: data['phone'] == true,
+  );
+}
+
+/// Only one phone game runs at a time; older markers are unsaved sessions.
+Future<({String gameId, DateTime startedAt})?> latestPhoneMarker(
+    DataDir dir) async {
+  ({String gameId, DateTime startedAt})? latest;
+  for (final file in await _markerFiles(dir)) {
+    final _Marker marker;
+    try {
+      marker = await _readMarker(file);
+    } catch (_) {
+      continue;
+    }
+    if (!marker.phone) continue;
+    if (latest == null || marker.startedAt.isAfter(latest.startedAt)) {
+      latest = (
+        gameId: p.basenameWithoutExtension(file.path),
+        startedAt: marker.startedAt,
+      );
+    }
+  }
+  return latest;
+}
+
 /// Turns every leftover running marker into a session lasting
 /// `last_seen - started_at`, deletes the markers, and returns the count.
-/// Markers that fail to save are kept for the next start.
+/// Markers that fail to save are kept for the next start, and so is the one
+/// of [stillRunning].
 Future<int> recoverSessions(
   DataDir dir,
   SessionStore store, {
+  String? stillRunning,
   void Function(String message)? log,
 }) async {
-  final folder = runningDir(dir);
-  if (!await folder.exists()) return 0;
-  final markers = await folder
-      .list()
-      .where((entry) => entry is File && entry.path.endsWith('.json'))
-      .toList();
   var count = 0;
-  for (final marker in markers) {
-    final file = marker as File;
+  for (final file in await _markerFiles(dir)) {
     final gameId = p.basenameWithoutExtension(file.path);
-    DateTime startedAt;
-    DateTime lastSeen;
-    bool seen;
+    if (gameId == stillRunning) continue;
+    final _Marker marker;
     try {
-      final data = jsonDecode(await file.readAsString());
-      if (data is! Map) throw const FormatException('marker is not an object');
-      startedAt = DateTime.parse('${data['started_at']}');
-      lastSeen = DateTime.parse('${data['last_seen']}');
-      seen = data['seen'] != false;
+      marker = await _readMarker(file);
     } catch (e) {
       _report(log, 'tsumige: ignoring unreadable running marker '
           'for $gameId: $e');
@@ -136,16 +177,16 @@ Future<int> recoverSessions(
       } catch (_) {}
       continue;
     }
-    if (!seen) {
+    if (!marker.seen) {
       try {
         await file.delete();
       } catch (_) {}
       continue;
     }
-    var seconds = lastSeen.difference(startedAt).inSeconds;
+    var seconds = marker.lastSeen.difference(marker.startedAt).inSeconds;
     if (seconds < 0) seconds = 0;
     try {
-      await recordSession(store, gameId, startedAt, seconds, log: log);
+      await recordSession(store, gameId, marker.startedAt, seconds, log: log);
     } catch (e) {
       _report(log, 'tsumige: could not recover session for $gameId: $e');
       continue;

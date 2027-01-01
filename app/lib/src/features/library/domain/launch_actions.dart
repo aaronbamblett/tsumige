@@ -104,7 +104,8 @@ Duration? _noStartupRetry(int _, Object _) => null;
 Future<int> startupRecovery(Ref ref) async {
   final dir = ref.watch(dataDirProvider);
   final store = ref.watch(sessionStoreProvider);
-  final recovered = await recoverSessions(dir, store);
+  final resumed = await ref.read(launchActionsProvider).resumePhoneGame();
+  final recovered = await recoverSessions(dir, store, stillRunning: resumed);
   if (recovered > 0) ref.invalidate(libraryProvider);
   return recovered;
 }
@@ -162,6 +163,60 @@ class LaunchActions {
       _phoneGameId != null && _runs.containsKey(_phoneGameId)
           ? _phoneGameId
           : null;
+
+  /// Takes over the phone game that outlived a crash; returns its id.
+  Future<String?> resumePhoneGame() async {
+    final marker = await latestPhoneMarker(_ref.read(dataDirProvider));
+    if (marker == null) return null;
+    final host = _ref.read(phoneScreenHostProvider);
+    try {
+      await host.install(await _ref.read(phoneScriptLoaderProvider)());
+    } catch (e) {
+      debugPrint('$e');
+    }
+    if (!await host.gameRunning()) return null;
+    final gameId = marker.gameId;
+    _runs[gameId] = (
+      outcome: _followPhoneGame(gameId, marker.startedAt, host.gameEnded()),
+      fromPrefix: false,
+    );
+    _phoneGameId = gameId;
+    _notifyPhoneGameStarted();
+    return gameId;
+  }
+
+  Future<_LaunchOutcome> _followPhoneGame(
+    String gameId,
+    DateTime startedAt,
+    Future<void> ended,
+  ) async {
+    _ref
+        .read(runningGamesProvider.notifier)
+        .setPhase(gameId, LaunchPhase.running);
+    try {
+      final result = await _ref.read(gameRunnerProvider).resume(
+            gameId,
+            startedAt,
+            ended,
+            onSessionRecorded: () => _ref.invalidate(libraryProvider),
+          );
+      return _LaunchOutcome(result: result);
+    } catch (e) {
+      debugPrint('$e');
+      return _LaunchOutcome(error: e);
+    } finally {
+      _endRun(gameId, phone: true);
+    }
+  }
+
+  void _endRun(String gameId, {required bool phone}) {
+    _runs.remove(gameId);
+    _ref.read(runningGamesProvider.notifier).remove(gameId);
+    if (phone && _phoneGameId == gameId) {
+      _phoneGameId = null;
+      _notifyPhoneGameEnded();
+    }
+  }
 
   Future<bool> closePhoneGame() async {
     try {
@@ -515,12 +570,7 @@ class LaunchActions {
       if (e is! LaunchConfigError) debugPrint('$e');
       return _LaunchOutcome(error: e);
     } finally {
-      _runs.remove(game.id);
-      _ref.read(runningGamesProvider.notifier).remove(game.id);
-      if (phoneScreen != null && _phoneGameId == game.id) {
-        _phoneGameId = null;
-        _notifyPhoneGameEnded();
-      }
+      _endRun(game.id, phone: phoneScreen != null);
     }
   }
 

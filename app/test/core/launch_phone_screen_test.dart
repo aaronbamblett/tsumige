@@ -70,6 +70,7 @@ exit 0
   'busctl': r'''
 case " $* " in
   *" --user list"*) cat "$D/busctl-list.txt" ;;
+  *" NameHasOwner s app.tsumige.Tsumige "*) cat "$D/app.txt" ;;
   *" org.kde.KWin /KWin org.kde.KWin getWindowInfo "*)
     u=${!#}
     f=$D/info-${u//[\{\}]/}.txt
@@ -349,6 +350,20 @@ Future<void> _waitForLog(Phone f, String pattern) async {
     await Future<void>.delayed(const Duration(milliseconds: 20));
   }
   throw StateError('log never contained $pattern');
+}
+
+Future<Process> _holdRunLock(Phone f) async {
+  Directory(f.stateDir).createSync(recursive: true);
+  // -o keeps the lock out of sleep, so killing flock frees it.
+  final holder = await Process.start(
+    'flock',
+    ['-o', p.join(f.stateDir, 'run.lock'), 'sleep', '30'],
+    environment: f.env,
+    includeParentEnvironment: false,
+  );
+  addTearDown(() => holder.kill(ProcessSignal.sigkill));
+  await Future<void>.delayed(const Duration(milliseconds: 100));
+  return holder;
 }
 
 int _gamescopePid(Phone f) => int.parse(
@@ -1825,6 +1840,52 @@ void main() {
       Process.killPid(_gamescopePid(f));
       expect(await attach.exitCode.timeout(const Duration(seconds: 10)), 3);
       expect(await run.exitCode.timeout(const Duration(seconds: 10)), 143);
+    });
+
+    test('running and wait follow the run lock', () async {
+      final f = Phone();
+      expect((await f.script(['running'])).exitCode, 1);
+      final holder = await _holdRunLock(f);
+      expect((await f.script(['running'])).exitCode, 0);
+      final wait = await _startRun(f, ['wait']);
+      expect(await _isAlive(wait), isTrue);
+      holder.kill(ProcessSignal.sigkill);
+      expect(await wait.exitCode.timeout(const Duration(seconds: 10)), 0);
+      expect((await f.script(['running'])).exitCode, 1);
+    });
+
+    test('guard stops Sunshine only with no Tsumige and no game', () async {
+      const unit = 'tsumige-sunshine.service';
+      final f = Phone();
+      f.put('app.txt', 'b true\n');
+      final sunshine = await _startRun(f, ['guard', unit, '--', 'sleep', '30']);
+      addTearDown(() => sunshine.kill(ProcessSignal.sigkill));
+      Future<void> expectNoStop() async {
+        f.log.writeAsStringSync('');
+        await _waitForLog(f, 'CALL busctl');
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        expect(f.callsTo('systemctl'), isEmpty);
+      }
+
+      await expectNoStop();
+      expect(
+        File('/proc/${sunshine.pid}/cmdline').readAsStringSync(),
+        'sleep\x0030\x00',
+      );
+      f.put('app.txt', '');
+      await expectNoStop();
+
+      final holder = await _holdRunLock(f);
+      f.put('app.txt', 'b false\n');
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      expect(f.callsTo('systemctl'), isEmpty);
+
+      holder.kill(ProcessSignal.sigkill);
+      await _waitForLog(f, 'CALL systemctl');
+      expect(
+        f.callsTo('systemctl').first,
+        ['--user', 'stop', '--no-block', unit],
+      );
     });
 
     test('shown takes no arguments and is listed in the usage', () async {

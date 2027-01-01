@@ -110,6 +110,24 @@ class PhoneScreenHost {
     }
   }
 
+  Future<bool> gameRunning() async {
+    try {
+      return await _runScript(const ['running']) == 0;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Completes only once the game has ended, never because a wait failed.
+  Future<void> gameEnded() async {
+    while (true) {
+      try {
+        if (await _runScript(const ['wait'], watchBus: true) == 0) return;
+      } catch (_) {}
+      await Future<void>.delayed(const Duration(seconds: 5));
+    }
+  }
+
   Future<bool> releaseGame() async {
     try {
       return await _runScript(const ['release']) == 0;

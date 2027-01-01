@@ -289,7 +289,13 @@ void main() {
           'WorkingDirectory=${p.join(temp.path, 'phone', 'host', 'app-$_testVersion', 'squashfs-root')}',
         ),
       );
-      expect(launched.args.last, endsWith('usr/bin/sunshine'));
+      expect(launched.args.sublist(launched.args.length - 5), [
+        p.join(temp.path, 'phone', 'phone-screen.sh'),
+        'guard',
+        PhoneHost.unitService,
+        '--',
+        endsWith('usr/bin/sunshine'),
+      ]);
       for (final call in runner.calls) {
         expect(call.executable, isNot('AppRun'));
         for (final arg in call.args) {
