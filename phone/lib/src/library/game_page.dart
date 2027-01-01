@@ -381,7 +381,7 @@ class _Facts extends ConsumerWidget {
                         InkWell(
                           onTap: () {
                             setDeveloperFilter(ref, name);
-                            context.pop();
+                            context.go('/');
                           },
                           child: Text(
                             name,
@@ -510,7 +510,7 @@ class _Tags extends ConsumerWidget {
                   onTap: known.contains(tag.toLowerCase())
                       ? () {
                           includeTag(ref, vndbTagFilter(tag));
-                          context.pop();
+                          context.go('/');
                         }
                       : null,
                 ),

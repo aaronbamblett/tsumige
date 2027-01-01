@@ -7,12 +7,16 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:hooks_riverpod/misc.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tsumige_phone/src/phone_theme.dart';
 import 'package:tsumige_phone/src/library/cover_image.dart';
+import 'package:tsumige_phone/src/library/library_preferences.dart';
+import 'package:tsumige_phone/src/library/library_query.dart';
 import 'package:tsumige_phone/src/library/router.dart';
 import 'package:tsumige_phone/src/player/player.dart';
 import 'package:tsumige_phone/src/link/link_cache.dart';
@@ -43,6 +47,11 @@ LinkGame _shotGame({
   required String title,
   required double rating,
   String? lastPlayedAt,
+  List<String> userTags = const [],
+  List<String> vndbTags = const [],
+  String? status = 'Finished',
+  bool favourite = false,
+  bool adult = false,
 }) => LinkGame(
   id: id,
   title: title,
@@ -59,9 +68,11 @@ LinkGame _shotGame({
   language: 'English',
   description: null,
   tags: const [],
-  status: 'Finished',
-  favourite: false,
-  adult: false,
+  userTags: userTags,
+  vndbTags: vndbTags,
+  status: status,
+  favourite: favourite,
+  adult: adult,
   playtimeSeconds: 0,
   lastPlayedAt: lastPlayedAt,
   addedAt: '2026-01-01T00:00:00Z',
@@ -100,6 +111,8 @@ LinkLibrary _shotLibrary({LinkRunning? running}) {
         'Urban Fantasy',
         'NVL',
       ],
+      userTags: const ['Cozy Nights'],
+      vndbTags: const ['Urban Fantasy', 'NVL'],
       status: 'Playing',
       favourite: true,
       adult: false,
@@ -109,15 +122,37 @@ LinkLibrary _shotLibrary({LinkRunning? running}) {
       installed: true,
       refusal: null,
     ),
-    _shotGame(id: 'umineko', title: 'Umineko', rating: 9.6),
-    _shotGame(id: 'higurashi', title: 'Higurashi', rating: 9.5),
+    _shotGame(
+      id: 'umineko',
+      title: 'Umineko',
+      rating: 9.6,
+      vndbTags: const ['Horror'],
+      favourite: true,
+    ),
+    _shotGame(
+      id: 'higurashi',
+      title: 'Higurashi',
+      rating: 9.5,
+      vndbTags: const ['Horror'],
+      status: 'Dropped',
+    ),
     _shotGame(id: 'morgana', title: 'The House in Fata Morgana', rating: 8.7),
     _shotGame(id: 'mahoyo', title: 'Witch on the Holy Night', rating: 8.6),
     _shotGame(id: 'rewrite', title: 'Rewrite+', rating: 8.5),
-    _shotGame(id: 'summer', title: 'Summer Pockets', rating: 8.4),
+    _shotGame(
+      id: 'summer',
+      title: 'Summer Pockets',
+      rating: 8.4,
+      userTags: const ['Cozy Nights'],
+    ),
     _shotGame(id: 'ever17', title: 'Ever17', rating: 8.3),
     _shotGame(id: 's428', title: '428: Shibuya Scramble', rating: 8.2),
-    _shotGame(id: 'chaoschild', title: 'Chaos;Child', rating: 8.1),
+    _shotGame(
+      id: 'chaoschild',
+      title: 'Chaos;Child',
+      rating: 8.1,
+      adult: true,
+    ),
     _shotGame(id: 'stella', title: 'Stella of The End', rating: 8.0),
     _shotGame(id: 'sg0', title: 'Steins;Gate 0', rating: 7.9),
     for (var i = 2; i <= 8; i++)
@@ -127,6 +162,12 @@ LinkLibrary _shotLibrary({LinkRunning? running}) {
     pcName: 'My PC',
     running: running,
     games: games,
+    vndbTags: const [
+      ('Urban Fantasy', 4),
+      ('NVL', 3),
+      ('Horror', 2),
+      ('Mystery', 1),
+    ],
     groups: const [
       LinkGroup(
         id: 'higu',
@@ -149,8 +190,9 @@ LinkLibrary _shotLibrary({LinkRunning? running}) {
 Future<GoRouter> _pumpShot(
   WidgetTester tester,
   String tag,
-  LibraryState state,
-) async {
+  LibraryState state, {
+  List<Override> extraOverrides = const [],
+}) async {
   final router = buildPhoneRouter();
   final theme = phoneTheme();
   await tester.pumpWidget(
@@ -164,6 +206,7 @@ Future<GoRouter> _pumpShot(
         ),
         playerClientProvider.overrideWithValue(FakePlayerClient()),
         playProvider.overrideWithValue(FakePlay()),
+        ...extraOverrides,
       ],
       child: RepaintBoundary(
         key: _shotKey,
@@ -314,6 +357,52 @@ void main() {
       await tester.tap(find.text('Play'));
       await tester.pumpAndSettle();
       await captureShot(tester, 'switch');
+
+      await _pumpShot(
+        tester,
+        'filters',
+        LibraryState(library: _shotLibrary(), online: true),
+      );
+      await tester.tap(find.byIcon(FluentIcons.filter_24_regular));
+      await tester.pumpAndSettle();
+      await captureShot(tester, 'sheet');
+      final sheetView = find.byKey(const ValueKey('filterSheetScroll'));
+      final searchField = find.descendant(
+        of: find.byType(DraggableScrollableSheet),
+        matching: find.byType(TextField),
+      );
+      await tester.dragUntilVisible(
+        searchField,
+        sheetView,
+        const Offset(0, -200),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(searchField);
+      await tester.pumpAndSettle();
+      await tester.enterText(searchField, 'o');
+      await tester.pumpAndSettle();
+      await tester.dragUntilVisible(
+        find.descendant(
+          of: find.byType(DraggableScrollableSheet),
+          matching: find.text('VNDB tags'),
+        ),
+        sheetView,
+        const Offset(0, -200),
+      );
+      await tester.pumpAndSettle();
+      await captureShot(tester, 'tags');
+
+      await _pumpShot(
+        tester,
+        'filtered',
+        LibraryState(library: _shotLibrary(), online: true),
+        extraOverrides: [
+          tagIncludeProvider.overrideWith((_) => ['Cozy Nights']),
+          tagExcludeProvider.overrideWith((_) => ['vndb:Horror']),
+          adultFilterProvider.overrideWith((_) => AdultFilter.hide),
+        ],
+      );
+      await captureShot(tester, 'library');
     },
   );
 }

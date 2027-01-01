@@ -93,6 +93,7 @@ class _FilterSheetState extends ConsumerState<_FilterSheet> {
             ),
             Expanded(
               child: CustomScrollView(
+                key: const ValueKey('filterSheetScroll'),
                 controller: widget.scrollController,
                 slivers: [
                   SliverToBoxAdapter(

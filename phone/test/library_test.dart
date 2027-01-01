@@ -25,6 +25,56 @@ import 'package:tsumige_phone/src/player/player.dart';
 
 import 'test_support.dart';
 
+LinkGame _filteredGame({
+  required String id,
+  String? title,
+  List<String> tags = const [],
+  List<String> userTags = const [],
+  List<String> vndbTags = const [],
+  String? status,
+  bool favourite = false,
+  bool adult = false,
+  bool installed = true,
+  List<String> developers = const ['Dev One'],
+}) => LinkGame(
+  id: id,
+  title: title ?? 'Game $id',
+  originalTitle: null,
+  cover: 'cover-v1',
+  coverAlignment: const ArtAlignment(0.5, 0.25),
+  background: 'bg-v1',
+  backgroundAlignment: const ArtAlignment(0.5, 0.12),
+  rating: 8.0,
+  votes: 12,
+  released: '2021-08-26',
+  lengthMinutes: 600,
+  developers: developers,
+  language: 'English',
+  description: 'A tale.',
+  tags: tags,
+  userTags: userTags,
+  vndbTags: vndbTags,
+  status: status,
+  favourite: favourite,
+  adult: adult,
+  installed: installed,
+  playtimeSeconds: 0,
+  lastPlayedAt: null,
+  addedAt: '2026-01-01T00:00:00Z',
+  refusal: null,
+);
+
+LinkLibrary _filteredLibrary({
+  required List<LinkGame> games,
+  List<(String, int)> vndbTags = const [],
+}) => LinkLibrary(
+  pcName: 'My PC',
+  running: null,
+  games: games,
+  groups: const [],
+  vndbTags: vndbTags,
+);
+
 void main() {
   setUpAll(loadTestFonts);
   setUpAll(() => SharedPreferences.setMockInitialValues({}));
@@ -225,22 +275,33 @@ void main() {
         online: true,
       ),
     );
+    final sheetView = find.byKey(const ValueKey('filterSheetScroll'));
     await tester.tap(find.byIcon(FluentIcons.filter_24_regular));
+    await tester.pumpAndSettle();
+    await tester.dragUntilVisible(
+      find.text('Hide adult'),
+      sheetView,
+      const Offset(0, -200),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Hide adult'));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(
+    await tester.dragUntilVisible(
       find.text('Not installed'),
-      100,
-      scrollable: find.ancestor(
-        of: find.text('Not installed'),
-        matching: find.byType(Scrollable),
-      ),
+      sheetView,
+      const Offset(0, 200),
     );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Not installed'));
     await tester.pumpAndSettle();
-    Navigator.of(tester.element(find.text('Not installed'))).pop();
+    Navigator.of(
+      tester.element(
+        find.descendant(
+          of: find.byType(DraggableScrollableSheet),
+          matching: find.text('Not installed'),
+        ),
+      ),
+    ).pop();
     await tester.pumpAndSettle();
     expect(find.text('Cloud'), findsOneWidget);
     expect(find.text('Clean'), findsNothing);
@@ -894,9 +955,22 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byIcon(FluentIcons.filter_24_regular));
     await tester.pumpAndSettle();
+    await tester.dragUntilVisible(
+      find.text('Hide adult'),
+      find.byKey(const ValueKey('filterSheetScroll')),
+      const Offset(0, -200),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Hide adult'));
     await tester.pumpAndSettle();
-    Navigator.of(tester.element(find.text('Hide adult'))).pop();
+    Navigator.of(
+      tester.element(
+        find.descendant(
+          of: find.byType(DraggableScrollableSheet),
+          matching: find.text('Hide adult'),
+        ),
+      ),
+    ).pop();
     await tester.pumpAndSettle();
     expect(phone.library.refreshes, 0);
     final storedBefore = await SharedPreferences.getInstance();
@@ -1242,6 +1316,575 @@ void main() {
       find.text('Tsukihime is already running on this PC'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('tag filters match own and vndb tags separately', (
+    tester,
+  ) async {
+    Finder sheetText(String text) => find.descendant(
+      of: find.byType(DraggableScrollableSheet),
+      matching: find.text(text),
+    );
+    final lib = _filteredLibrary(
+      games: [
+        _filteredGame(id: 'own', title: 'Own Tag', userTags: ['Cozy']),
+        _filteredGame(id: 'vnd', title: 'Vndb Tag', vndbTags: ['Atmospheric']),
+        _filteredGame(
+          id: 'both',
+          title: 'Both Tags',
+          userTags: ['Cozy'],
+          vndbTags: ['Atmospheric'],
+        ),
+        _filteredGame(id: 'plain', title: 'Plain Game'),
+      ],
+      vndbTags: const [('Atmospheric', 2)],
+    );
+    await pumpPhone(
+      tester,
+      libraryState: LibraryState(library: lib, online: true),
+    );
+    await tester.tap(find.byIcon(FluentIcons.filter_24_regular));
+    await tester.pumpAndSettle();
+    await tester.dragUntilVisible(
+      sheetText('Cozy'),
+      find.byKey(const ValueKey('filterSheetScroll')),
+      const Offset(0, -200),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(sheetText('Cozy'));
+    await tester.pumpAndSettle();
+    Navigator.of(tester.element(sheetText('Cozy'))).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Own Tag'), findsOneWidget);
+    expect(find.text('Both Tags'), findsOneWidget);
+    expect(find.text('Vndb Tag'), findsNothing);
+    expect(find.text('Plain Game'), findsNothing);
+    expect(
+      find.bySemanticsLabel('Remove Cozy'),
+      findsOneWidget,
+    );
+    await tester.tap(find.byIcon(FluentIcons.filter_24_regular));
+    await tester.pumpAndSettle();
+    await tester.dragUntilVisible(
+      sheetText('Cozy'),
+      find.byKey(const ValueKey('filterSheetScroll')),
+      const Offset(0, -200),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(sheetText('Cozy'));
+    await tester.pumpAndSettle();
+    Navigator.of(tester.element(sheetText('Cozy'))).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Own Tag'), findsNothing);
+    expect(find.text('Both Tags'), findsNothing);
+    expect(find.text('Vndb Tag'), findsOneWidget);
+    expect(find.text('Plain Game'), findsOneWidget);
+    await tester.tap(find.byIcon(FluentIcons.filter_24_regular));
+    await tester.pumpAndSettle();
+    await tester.dragUntilVisible(
+      sheetText('Cozy'),
+      find.byKey(const ValueKey('filterSheetScroll')),
+      const Offset(0, -200),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(sheetText('Cozy'));
+    await tester.pumpAndSettle();
+    Navigator.of(tester.element(sheetText('Cozy'))).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Plain Game'), findsOneWidget);
+    await tester.tap(find.byIcon(FluentIcons.filter_24_regular));
+    await tester.pumpAndSettle();
+    await tester.dragUntilVisible(
+      sheetText('Atmospheric'),
+      find.byKey(const ValueKey('filterSheetScroll')),
+      const Offset(0, -200),
+    );
+    await tester.pumpAndSettle();
+    await tester.dragUntilVisible(
+      sheetText('Atmospheric'),
+      find.byKey(const ValueKey('filterSheetScroll')),
+      const Offset(0, -200),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(sheetText('Atmospheric'));
+    await tester.pumpAndSettle();
+    Navigator.of(tester.element(sheetText('Atmospheric'))).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Vndb Tag'), findsOneWidget);
+    expect(find.text('Both Tags'), findsOneWidget);
+    expect(find.text('Own Tag'), findsNothing);
+    expect(find.text('Plain Game'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('an own tag never matches a vndb tag of the same name', (
+    tester,
+  ) async {
+    Finder sheetText(String text) => find.descendant(
+      of: find.byType(DraggableScrollableSheet),
+      matching: find.text(text),
+    );
+    final lib = _filteredLibrary(
+      games: [
+        _filteredGame(id: 'own', title: 'Own Mood', userTags: ['Mood']),
+        _filteredGame(id: 'vnd', title: 'Vndb Mood', vndbTags: ['Mood']),
+      ],
+      vndbTags: const [('Mood', 1)],
+    );
+    await pumpPhone(
+      tester,
+      libraryState: LibraryState(library: lib, online: true),
+    );
+    await tester.tap(find.byIcon(FluentIcons.filter_24_regular));
+    await tester.pumpAndSettle();
+    await tester.dragUntilVisible(
+      sheetText('1'),
+      find.byKey(const ValueKey('filterSheetScroll')),
+      const Offset(0, -200),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(sheetText('Mood').first);
+    await tester.pumpAndSettle();
+    Navigator.of(tester.element(sheetText('Mood').first)).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Own Mood'), findsOneWidget);
+    expect(find.text('Vndb Mood'), findsNothing);
+    await tester.tap(find.bySemanticsLabel('Remove Mood'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(FluentIcons.filter_24_regular));
+    await tester.pumpAndSettle();
+    await tester.dragUntilVisible(
+      sheetText('1'),
+      find.byKey(const ValueKey('filterSheetScroll')),
+      const Offset(0, -200),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.ancestor(
+        of: sheetText('1'),
+        matching: find.byType(InkWell),
+      ),
+    );
+    await tester.pumpAndSettle();
+    Navigator.of(tester.element(sheetText('Mood').first)).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Own Mood'), findsNothing);
+    expect(find.text('Vndb Mood'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('status filters include, exclude and match no status', (
+    tester,
+  ) async {
+    Finder sheetText(String text) => find.descendant(
+      of: find.byType(DraggableScrollableSheet),
+      matching: find.text(text),
+    );
+    final lib = library(
+      games: [
+        _filteredGame(id: 'p', title: 'Playing Game', status: 'Playing'),
+        _filteredGame(id: 'f', title: 'Finished Game', status: 'Finished'),
+        _filteredGame(id: 'n', title: 'No Status Game'),
+      ],
+    );
+    await pumpPhone(
+      tester,
+      libraryState: LibraryState(library: lib, online: true),
+    );
+    await tester.tap(find.byIcon(FluentIcons.filter_24_regular));
+    await tester.pumpAndSettle();
+    await tester.dragUntilVisible(
+      sheetText('Playing'),
+      find.byKey(const ValueKey('filterSheetScroll')),
+      const Offset(0, -200),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(sheetText('Playing'));
+    await tester.pumpAndSettle();
+    Navigator.of(tester.element(sheetText('Playing'))).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Playing Game'), findsOneWidget);
+    expect(find.text('Finished Game'), findsNothing);
+    expect(find.text('No Status Game'), findsNothing);
+    expect(
+      find.bySemanticsLabel('Remove Playing'),
+      findsOneWidget,
+    );
+    await tester.tap(find.byIcon(FluentIcons.filter_24_regular));
+    await tester.pumpAndSettle();
+    await tester.dragUntilVisible(
+      sheetText('Playing'),
+      find.byKey(const ValueKey('filterSheetScroll')),
+      const Offset(0, -200),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(sheetText('Playing'));
+    await tester.pumpAndSettle();
+    Navigator.of(tester.element(sheetText('Playing'))).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Playing Game'), findsNothing);
+    expect(find.text('Finished Game'), findsOneWidget);
+    expect(find.text('No Status Game'), findsOneWidget);
+    await tester.tap(find.byIcon(FluentIcons.filter_24_regular));
+    await tester.pumpAndSettle();
+    await tester.dragUntilVisible(
+      sheetText('None'),
+      find.byKey(const ValueKey('filterSheetScroll')),
+      const Offset(0, -200),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(sheetText('None'));
+    await tester.pumpAndSettle();
+    Navigator.of(tester.element(sheetText('None'))).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Playing Game'), findsNothing);
+    expect(find.text('Finished Game'), findsNothing);
+    expect(find.text('No Status Game'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel('Remove No status'),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('favourites and developer filters narrow the grid', (
+    tester,
+  ) async {
+    Finder sheetText(String text) => find.descendant(
+      of: find.byType(DraggableScrollableSheet),
+      matching: find.text(text),
+    );
+    final lib = library(
+      games: [
+        _filteredGame(
+          id: 'fav',
+          title: 'Fav Game',
+          favourite: true,
+          developers: ['Dev One'],
+        ),
+        _filteredGame(
+          id: 'other',
+          title: 'Other Game',
+          developers: ['Dev Two'],
+        ),
+      ],
+    );
+    final phone = await pumpPhone(
+      tester,
+      libraryState: LibraryState(library: lib, online: true),
+      extraOverrides: [developerFilterProvider.overrideWith((_) => 'Dev Two')],
+    );
+    expect(find.text('Other Game'), findsOneWidget);
+    expect(find.text('Fav Game'), findsNothing);
+    expect(
+      find.bySemanticsLabel('Remove Developer: Dev Two'),
+      findsOneWidget,
+    );
+    await tester.tap(find.bySemanticsLabel('Remove Developer: Dev Two'));
+    await tester.pumpAndSettle();
+    expect(find.text('Fav Game'), findsOneWidget);
+    await tester.tap(find.byIcon(FluentIcons.filter_24_regular));
+    await tester.pumpAndSettle();
+    await tester.dragUntilVisible(
+      sheetText('Favourites'),
+      find.byKey(const ValueKey('filterSheetScroll')),
+      const Offset(0, -200),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(sheetText('Favourites'));
+    await tester.pumpAndSettle();
+    Navigator.of(tester.element(sheetText('Favourites'))).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Fav Game'), findsOneWidget);
+    expect(find.text('Other Game'), findsNothing);
+    expect(
+      find.bySemanticsLabel('Remove Favourites'),
+      findsOneWidget,
+    );
+    expect(phone.router.state.uri.toString(), '/');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('filters survive a restart except the developer', (
+    tester,
+  ) async {
+    await (await SharedPreferences.getInstance()).clear();
+    Finder sheetText(String text) => find.descendant(
+      of: find.byType(DraggableScrollableSheet),
+      matching: find.text(text),
+    );
+    final lib = library(
+      games: [
+        _filteredGame(
+          id: 'clean',
+          title: 'Clean Game',
+          favourite: true,
+          userTags: ['Cozy'],
+          status: 'Playing',
+        ),
+        _filteredGame(
+          id: 'spicy',
+          title: 'Spicy Game',
+          adult: true,
+          status: 'Finished',
+        ),
+      ],
+    );
+    final phone = await pumpPhone(
+      tester,
+      libraryState: LibraryState(library: lib, online: true),
+    );
+    await tester.tap(find.byIcon(FluentIcons.filter_24_regular));
+    await tester.pumpAndSettle();
+    await tester.dragUntilVisible(
+      sheetText('Favourites'),
+      find.byKey(const ValueKey('filterSheetScroll')),
+      const Offset(0, -200),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(sheetText('Favourites'));
+    await tester.pumpAndSettle();
+    await (await SharedPreferences.getInstance()).setInt(
+      'libraryInstalledFilter',
+      0,
+    );
+    await tester.pumpAndSettle();
+    await tester.dragUntilVisible(
+      sheetText('Hide adult'),
+      find.byKey(const ValueKey('filterSheetScroll')),
+      const Offset(0, -200),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(sheetText('Hide adult'));
+    await tester.pumpAndSettle();
+    await tester.dragUntilVisible(
+      sheetText('Cozy'),
+      find.byKey(const ValueKey('filterSheetScroll')),
+      const Offset(0, -200),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(sheetText('Cozy'));
+    await tester.pumpAndSettle();
+    await tester.dragUntilVisible(
+      sheetText('Playing'),
+      find.byKey(const ValueKey('filterSheetScroll')),
+      const Offset(0, -200),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(sheetText('Playing'));
+    await tester.pumpAndSettle();
+    Navigator.of(tester.element(sheetText('Playing'))).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Clean Game'), findsOneWidget);
+    expect(find.text('Spicy Game'), findsNothing);
+    await openGame(tester, phone.router, 'clean');
+    await tester.tap(find.text('Dev One'));
+    await tester.pumpAndSettle();
+    expect(phone.router.state.uri.toString(), '/');
+    expect(find.text('Developer: Dev One'), findsOneWidget);
+    await tester.pumpWidget(Container());
+    await tester.pumpAndSettle();
+    await pumpPhone(
+      tester,
+      libraryState: LibraryState(library: lib, online: true),
+      extraOverrides: await libraryPreferenceOverrides(),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Clean Game'), findsOneWidget);
+    expect(find.text('Spicy Game'), findsNothing);
+    expect(find.text('Developer: Dev One'), findsNothing);
+    expect(find.bySemanticsLabel('Remove Favourites'), findsOneWidget);
+    expect(find.bySemanticsLabel('Remove Cozy'), findsOneWidget);
+    expect(find.bySemanticsLabel('Remove Hide adult'), findsOneWidget);
+    expect(find.bySemanticsLabel('Remove Playing'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('clear all empties every filter', (tester) async {
+    Finder sheetText(String text) => find.descendant(
+      of: find.byType(DraggableScrollableSheet),
+      matching: find.text(text),
+    );
+    final lib = library(
+      games: [
+        _filteredGame(
+          id: 'kept',
+          title: 'Kept Game',
+          favourite: true,
+          userTags: ['Cozy'],
+          status: 'Playing',
+        ),
+        _filteredGame(id: 'gone', title: 'Gone Game', adult: true),
+      ],
+    );
+    await pumpPhone(
+      tester,
+      libraryState: LibraryState(library: lib, online: true),
+      extraOverrides: [
+        favouritesOnlyProvider.overrideWith((_) => true),
+        adultFilterProvider.overrideWith((_) => AdultFilter.hide),
+        tagIncludeProvider.overrideWith((_) => ['Cozy']),
+        statusExcludeProvider.overrideWith((_) => ['finished']),
+        developerFilterProvider.overrideWith((_) => 'Dev One'),
+      ],
+    );
+    expect(find.text('Kept Game'), findsOneWidget);
+    expect(find.text('Gone Game'), findsNothing);
+    expect(find.text('Clear all'), findsOneWidget);
+    await tester.dragUntilVisible(
+      find.text('Clear all'),
+      find.descendant(
+        of: find.byType(SingleChildScrollView),
+        matching: find.byType(Scrollable),
+      ),
+      const Offset(-200, 0),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Clear all'));
+    await tester.pumpAndSettle();
+    expect(find.text('Kept Game'), findsOneWidget);
+    expect(find.text('Gone Game'), findsOneWidget);
+    expect(find.text('Clear all'), findsNothing);
+    await tester.tap(find.byIcon(FluentIcons.filter_24_regular));
+    await tester.pumpAndSettle();
+    expect(sheetText('Clear all'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('game page taps filter the library', (tester) async {
+    final lib = _filteredLibrary(
+      games: [
+        _filteredGame(
+          id: 'one',
+          title: 'First Game',
+          tags: ['Mystery', 'No Such Tag'],
+          vndbTags: ['Mystery'],
+          developers: ['Dev One'],
+        ),
+        _filteredGame(
+          id: 'two',
+          title: 'Second Game',
+          developers: ['Dev Two'],
+        ),
+      ],
+      vndbTags: const [('Mystery', 1)],
+    );
+    final phone = await pumpPhone(
+      tester,
+      libraryState: LibraryState(library: lib, online: true),
+    );
+    await openGame(tester, phone.router, 'one');
+    await tester.scrollUntilVisible(find.text('Dev One'), 200);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Dev One'));
+    await tester.pumpAndSettle();
+    expect(phone.router.state.uri.toString(), '/');
+    expect(find.text('First Game'), findsOneWidget);
+    expect(find.text('Second Game'), findsNothing);
+    expect(find.text('Developer: Dev One'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Remove Developer: Dev One'));
+    await tester.pumpAndSettle();
+    await openGame(tester, phone.router, 'one');
+    await tester.scrollUntilVisible(find.text('Mystery'), 200);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Mystery'));
+    await tester.pumpAndSettle();
+    expect(phone.router.state.uri.toString(), '/');
+    expect(find.text('First Game'), findsOneWidget);
+    expect(find.text('Second Game'), findsNothing);
+    expect(find.text('Mystery'), findsOneWidget);
+    await openGame(tester, phone.router, 'one');
+    await tester.scrollUntilVisible(find.text('No Such Tag'), 200);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('No Such Tag'));
+    await tester.pumpAndSettle();
+    expect(phone.router.state.uri.toString(), '/game/one');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('sheet and chips fit a small scaled screen', (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+    });
+    final lib = _filteredLibrary(
+      games: [
+        _filteredGame(
+          id: 'kept',
+          title: 'Kept Game With A Long Title',
+          favourite: true,
+          installed: false,
+          userTags: ['A Rather Long Own Tag Name'],
+          status: 'Playing',
+        ),
+        _filteredGame(id: 'gone', title: 'Gone Game', adult: true),
+      ],
+      vndbTags: [
+        for (var i = 0; i < 150; i++) ('Vndb Tag Number $i', 150 - i),
+      ],
+    );
+    await pumpPhone(
+      tester,
+      libraryState: LibraryState(library: lib, online: true),
+      extraOverrides: [
+        favouritesOnlyProvider.overrideWith((_) => true),
+        adultFilterProvider.overrideWith((_) => AdultFilter.hide),
+        installedFilterProvider.overrideWith(
+          (_) => InstalledFilter.notInstalled,
+        ),
+        tagIncludeProvider.overrideWith(
+          (_) => ['A Rather Long Own Tag Name'],
+        ),
+        tagExcludeProvider.overrideWith((_) => ['vndb:Vndb Tag Number 1']),
+        statusIncludeProvider.overrideWith((_) => ['playing']),
+        statusExcludeProvider.overrideWith((_) => ['finished']),
+        developerFilterProvider.overrideWith((_) => 'Dev One'),
+      ],
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Kept Game With A Long Title'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byIcon(FluentIcons.filter_24_regular));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    final sheetView = find.byKey(const ValueKey('filterSheetScroll'));
+    await tester.dragUntilVisible(
+      find.descendant(
+        of: find.byType(DraggableScrollableSheet),
+        matching: find.text('VNDB tags'),
+      ),
+      sheetView,
+      const Offset(0, -200),
+    );
+    await tester.pumpAndSettle();
+    final searchField = find.descendant(
+      of: find.byType(DraggableScrollableSheet),
+      matching: find.byType(TextField),
+    );
+    await tester.dragUntilVisible(
+      searchField,
+      sheetView,
+      const Offset(0, 200),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(searchField);
+    await tester.pumpAndSettle();
+    await tester.enterText(searchField, 'number 1');
+    await tester.pumpAndSettle();
+    await tester.dragUntilVisible(
+      find.descendant(
+        of: find.byType(DraggableScrollableSheet),
+        matching: find.text('Vndb Tag Number 149'),
+      ),
+      sheetView,
+      const Offset(0, -200),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('failed quit that cleared the game still starts it', (
