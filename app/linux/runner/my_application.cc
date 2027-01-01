@@ -12,7 +12,8 @@ constexpr guint kOwnerWaitTimeoutSeconds = 20;
 constexpr guint kOwnerIdleTimeoutSeconds = 30;
 constexpr guint kDartReadyTimeoutSeconds = 30;
 constexpr const gchar* kPlayUsage =
-    "Usage: tsumige [--play <game-id> | --phone-play <width>x<height>]\n";
+    "Usage: tsumige [--background | --play <game-id> | --phone-play "
+    "<width>x<height>]\n";
 constexpr gint kMinPhoneDimension = 320;
 constexpr gint kMaxPhoneDimension = 7680;
 }  // namespace
@@ -43,6 +44,7 @@ struct _MyApplication {
   FlMethodChannel* app_instance_channel;
   GCancellable* channel_cancellable;
   gboolean window_requested;
+  gboolean resident;
   gboolean dart_ready;
   gboolean dart_ready_timed_out;
   gboolean owner_hold_active;
@@ -91,6 +93,14 @@ static gboolean has_play_owner_arg(gchar* const* arguments) {
     if (g_strcmp0(arguments[i], kPlayOwnerArg) == 0) {
       return TRUE;
     }
+  }
+  return FALSE;
+}
+
+static gboolean has_background_arg(gchar* const* arguments) {
+  if (arguments == nullptr) return FALSE;
+  for (int i = 1; arguments[i] != nullptr; ++i) {
+    if (g_strcmp0(arguments[i], "--background") == 0) return TRUE;
   }
   return FALSE;
 }
@@ -524,6 +534,7 @@ static void release_owner_hold(MyApplication* self) {
 }
 
 static gboolean should_quit_after_play(MyApplication* self) {
+  if (self->resident) return FALSE;
   const gboolean visible =
       self->window != nullptr &&
       gtk_widget_get_visible(GTK_WIDGET(self->window));
@@ -824,6 +835,15 @@ static void app_instance_method_call(FlMethodChannel*,
     fl_method_call_respond_success(method_call, nullptr, nullptr);
     return;
   }
+  if (g_strcmp0(method, "setResident") == 0) {
+    FlValue* args = fl_method_call_get_args(method_call);
+    if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_BOOL) {
+      self->resident = fl_value_get_bool(args) ? TRUE : FALSE;
+      if (!self->resident) maybe_quit_after_play(self);
+    }
+    fl_method_call_respond_success(method_call, nullptr, nullptr);
+    return;
+  }
   if (g_strcmp0(method, "phoneGameStarted") == 0) {
     self->phone_game_count++;
     g_application_hold(G_APPLICATION(self));
@@ -1018,6 +1038,7 @@ static gint my_application_command_line(GApplication* application,
   gint argc = 0;
   gchar** argv = g_application_command_line_get_arguments(cmdline, &argc);
   const gboolean is_owner = has_play_owner_arg(argv);
+  const gboolean is_background = has_background_arg(argv);
   PlayArgs play = {};
   const PlayArgResult parsed = parse_play_arg(argv, &play);
   g_autofree gchar* game_id = play.game_id;
@@ -1027,6 +1048,13 @@ static gint my_application_command_line(GApplication* application,
     g_application_command_line_printerr(cmdline, "%s", kPlayUsage);
     g_application_command_line_set_exit_status(cmdline, 2);
     return 2;
+  }
+
+  if (is_background) {
+    self->resident = TRUE;
+    ensure_window_and_engine(self, FALSE);
+    g_application_command_line_set_exit_status(cmdline, 0);
+    return 0;
   }
 
   if (is_owner) {
@@ -1083,6 +1111,28 @@ static gboolean my_application_local_command_line(GApplication* application,
     if (!g_application_register(application, nullptr, &error)) {
       g_printerr("tsumige: could not register background instance: %s\n",
                  error != nullptr ? error->message : "unknown error");
+      *exit_status = 1;
+      return TRUE;
+    }
+    if (g_application_get_is_remote(application)) {
+      *exit_status = 0;
+      return TRUE;
+    }
+    g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
+    return G_APPLICATION_CLASS(my_application_parent_class)
+        ->local_command_line(application, arguments, exit_status);
+  }
+
+  if (has_background_arg(*arguments)) {
+    if (parsed != PlayArgResult::kNone) {
+      g_printerr("%s", kPlayUsage);
+      *exit_status = 2;
+      return TRUE;
+    }
+    g_autoptr(GError) bg_error = nullptr;
+    if (!g_application_register(application, nullptr, &bg_error)) {
+      g_printerr("tsumige: could not register background instance: %s\n",
+                 bg_error != nullptr ? bg_error->message : "unknown error");
       *exit_status = 1;
       return TRUE;
     }
