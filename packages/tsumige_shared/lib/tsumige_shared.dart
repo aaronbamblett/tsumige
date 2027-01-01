@@ -13,6 +13,7 @@ export 'src/constants/app_sizes.dart';
 export 'src/constants/app_theme.dart';
 export 'src/utils/font_licenses.dart';
 export 'src/utils/format.dart';
+export 'src/utils/pairing_code.dart';
 export 'src/utils/theme/app_color_scheme.dart';
 export 'src/utils/theme/app_theme_builder.dart';
 export 'src/utils/theme/brand.dart';
