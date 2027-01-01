@@ -59,32 +59,6 @@ T _storedValue<T>(SharedPreferences prefs, String key, List<T> values, T or) {
   return values[index];
 }
 
-List<String> _storedTags(SharedPreferences prefs, String key) {
-  final stored = prefs.getStringList(key);
-  if (stored == null) return const [];
-  final seen = <String>{};
-  return [
-    for (final tag in stored)
-      if (seen.add(tag.toLowerCase())) tag,
-  ];
-}
-
-List<String> _storedStatuses(SharedPreferences prefs, String key) {
-  const valid = {
-    statusFilterNone,
-    'playing',
-    'finished',
-    'stalled',
-    'dropped',
-  };
-  final stored = prefs.getStringList(key);
-  if (stored == null) return const [];
-  final seen = <String>{};
-  return [
-    for (final status in stored)
-      if (valid.contains(status) && seen.add(status)) status,
-  ];
-}
 
 Future<List<Override>> libraryPreferenceOverrides() async {
   final prefs = await SharedPreferences.getInstance();
@@ -110,16 +84,16 @@ Future<List<Override>> libraryPreferenceOverrides() async {
       (_) => prefs.getBool(_favouritesKey) ?? false,
     ),
     tagIncludeProvider.overrideWith(
-      (_) => _storedTags(prefs, _tagIncludeKey),
+      (_) => _dedupeTags(prefs.getStringList(_tagIncludeKey)),
     ),
     tagExcludeProvider.overrideWith(
-      (_) => _storedTags(prefs, _tagExcludeKey),
+      (_) => _dedupeTags(prefs.getStringList(_tagExcludeKey)),
     ),
     statusIncludeProvider.overrideWith(
-      (_) => _storedStatuses(prefs, _statusIncludeKey),
+      (_) => _sanitizeStatuses(prefs.getStringList(_statusIncludeKey)),
     ),
     statusExcludeProvider.overrideWith(
-      (_) => _storedStatuses(prefs, _statusExcludeKey),
+      (_) => _sanitizeStatuses(prefs.getStringList(_statusExcludeKey)),
     ),
   ];
 }
@@ -169,10 +143,10 @@ void setFavouritesOnly(WidgetRef ref, bool value) {
   );
 }
 
-List<String> _dedupeTags(List<String> tags) {
+List<String> _dedupeTags(List<String>? tags) {
   final seen = <String>{};
   return [
-    for (final tag in tags)
+    for (final tag in tags ?? const <String>[])
       if (seen.add(tag.toLowerCase())) tag,
   ];
 }
@@ -227,17 +201,11 @@ void cycleTag(WidgetRef ref, String tag) {
   }
 }
 
-List<String> _sanitizeStatuses(List<String> statuses) {
-  const valid = {
-    statusFilterNone,
-    'playing',
-    'finished',
-    'stalled',
-    'dropped',
-  };
+List<String> _sanitizeStatuses(List<String>? statuses) {
+  final valid = {for (final row in statusFilterRows) row.key};
   final seen = <String>{};
   return [
-    for (final status in statuses)
+    for (final status in statuses ?? const <String>[])
       if (valid.contains(status) && seen.add(status)) status,
   ];
 }

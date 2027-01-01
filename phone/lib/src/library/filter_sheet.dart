@@ -17,21 +17,12 @@ Future<void> showFilterSheet(BuildContext context, WidgetRef ref) {
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
-    builder: (context) => DraggableScrollableSheet(
-      initialChildSize: 0.7,
-      minChildSize: 0.5,
-      maxChildSize: 0.95,
-      expand: false,
-      builder: (context, scrollController) =>
-          _FilterSheet(scrollController: scrollController),
-    ),
+    builder: (context) => const _FilterSheet(),
   );
 }
 
 class _FilterSheet extends ConsumerStatefulWidget {
-  const _FilterSheet({required this.scrollController});
-
-  final ScrollController scrollController;
+  const _FilterSheet();
 
   @override
   ConsumerState<_FilterSheet> createState() => _FilterSheetState();
@@ -40,10 +31,49 @@ class _FilterSheet extends ConsumerStatefulWidget {
 class _FilterSheetState extends ConsumerState<_FilterSheet> {
   static const _vndbListLimit = 40;
 
+  late final DraggableScrollableController _sheet =
+      DraggableScrollableController();
+  late final FocusNode _searchFocus = FocusNode();
   var _search = '';
 
   @override
+  void initState() {
+    super.initState();
+    _searchFocus.addListener(_growOnFocus);
+  }
+
+  void _growOnFocus() {
+    if (_searchFocus.hasFocus) {
+      _sheet.animateTo(
+        1,
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _searchFocus.removeListener(_growOnFocus);
+    _searchFocus.dispose();
+    _sheet.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    return DraggableScrollableSheet(
+      initialChildSize: 0.7,
+      minChildSize: 0.5,
+      maxChildSize: 0.95,
+      expand: false,
+      controller: _sheet,
+      builder: (context, scrollController) =>
+          _content(context, scrollController),
+    );
+  }
+
+  Widget _content(BuildContext context, ScrollController scrollController) {
     final ref = this.ref;
     final query = watchQuery(ref);
     final count = activeFilterCount(query);
@@ -70,9 +100,11 @@ class _FilterSheetState extends ConsumerState<_FilterSheet> {
         ),
         child: Column(
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 8, 8),
-              child: Row(
+            SizedBox(
+              height: 48,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(
                 children: [
                   const Expanded(
                     child: Text(
@@ -89,12 +121,13 @@ class _FilterSheetState extends ConsumerState<_FilterSheet> {
                       child: const Text('Clear all'),
                     ),
                 ],
+                ),
               ),
             ),
             Expanded(
               child: CustomScrollView(
                 key: const ValueKey('filterSheetScroll'),
-                controller: widget.scrollController,
+                controller: scrollController,
                 slivers: [
                   SliverToBoxAdapter(
                     child: Padding(
@@ -107,6 +140,7 @@ class _FilterSheetState extends ConsumerState<_FilterSheet> {
                       ),
                     ),
                   ),
+                  const SliverToBoxAdapter(child: _Divider()),
                   SliverToBoxAdapter(
                     child: _Section(
                       title: 'Installed',
@@ -178,6 +212,7 @@ class _FilterSheetState extends ConsumerState<_FilterSheet> {
                     child: _Section(
                       title: 'Tags',
                       child: _SearchBox(
+                        focusNode: _searchFocus,
                         onChanged: (text) =>
                             setState(() => _search = text),
                       ),
@@ -202,14 +237,15 @@ class _FilterSheetState extends ConsumerState<_FilterSheet> {
                     },
                   ),
                   if (shownVndb.isNotEmpty)
-                    const SliverToBoxAdapter(
+                    SliverToBoxAdapter(
                       child: Padding(
-                        padding: EdgeInsets.fromLTRB(26, 12, 16, 4),
+                        padding: const EdgeInsets.fromLTRB(26, 12, 16, 4),
                         child: Text(
                           'VNDB tags',
                           style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w600,
+                            color: Theme.of(context).colorScheme.onSurfaceVariant,
                           ),
                         ),
                       ),
@@ -262,27 +298,40 @@ class FilterRemoveChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Container(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(7),
-        border: Border.all(color: scheme.outlineVariant),
-      ),
-      padding: const EdgeInsets.only(left: 11),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (icon != null) ...[
-            Icon(icon, size: 14, color: iconColor ?? scheme.onSurfaceVariant),
-            const SizedBox(width: 4),
-          ],
-          Text(label, style: const TextStyle(fontSize: 12.5)),
-          const SizedBox(width: 4),
-          SizedBox(
-            width: 48,
-            height: 48,
-            child: InkWell(
-              customBorder: const CircleBorder(),
-              onTap: onRemove,
+    return Stack(
+      alignment: Alignment.centerRight,
+      children: [
+        Container(
+          height: 32,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(7),
+            border: Border.all(color: scheme.outlineVariant),
+          ),
+          padding: const EdgeInsets.only(left: 11),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (icon != null) ...[
+                Icon(
+                  icon,
+                  size: 14,
+                  color: iconColor ?? scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 4),
+              ],
+              Text(label, style: const TextStyle(fontSize: 12.5)),
+              const SizedBox(width: 4),
+              const SizedBox(width: 48, height: 32),
+            ],
+          ),
+        ),
+        SizedBox(
+          width: 48,
+          height: 48,
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: onRemove,
+            child: Center(
               child: Icon(
                 Icons.close_rounded,
                 size: 14,
@@ -291,8 +340,8 @@ class FilterRemoveChip extends StatelessWidget {
               ),
             ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
@@ -313,11 +362,7 @@ class _Section extends StatelessWidget {
         children: [
           Text(
             title,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 8),
           child,
@@ -493,9 +538,10 @@ class _OptionRow extends StatelessWidget {
 }
 
 class _SearchBox extends StatelessWidget {
-  const _SearchBox({required this.onChanged});
+  const _SearchBox({required this.onChanged, required this.focusNode});
 
   final ValueChanged<String> onChanged;
+  final FocusNode focusNode;
 
   @override
   Widget build(BuildContext context) {
@@ -518,6 +564,7 @@ class _SearchBox extends StatelessWidget {
           const SizedBox(width: 10),
           Expanded(
             child: TextField(
+              focusNode: focusNode,
               onChanged: onChanged,
               style: const TextStyle(fontSize: 14),
               decoration: InputDecoration.collapsed(

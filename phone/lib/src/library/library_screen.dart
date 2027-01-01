@@ -328,7 +328,7 @@ class _LibraryBody extends ConsumerWidget {
                     ],
                     const _LibraryRow(),
                     const _ActiveChips(),
-                    const SizedBox(height: 10),
+                    SizedBox(height: activeFilterCount(query) > 0 ? 2 : 10),
                   ],
                 ),
               ),

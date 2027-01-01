@@ -1751,6 +1751,39 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('tag search focus grows the sheet to its maximum', (
+    tester,
+  ) async {
+    await pumpPhone(
+      tester,
+      libraryState: LibraryState(
+        library: library(
+          games: [game(id: 'g1', title: 'Tsukihime')],
+        ),
+        online: true,
+      ),
+    );
+    await tester.tap(find.byIcon(FluentIcons.filter_24_regular));
+    await tester.pumpAndSettle();
+    final sheetView = find.byKey(const ValueKey('filterSheetScroll'));
+    final searchField = find.descendant(
+      of: find.byType(DraggableScrollableSheet),
+      matching: find.byType(TextField),
+    );
+    await tester.dragUntilVisible(
+      searchField,
+      sheetView,
+      const Offset(0, -200),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(searchField);
+    await tester.pumpAndSettle();
+    final sheet = tester.widget<DraggableScrollableSheet>(
+      find.byType(DraggableScrollableSheet),
+    );
+    expect(sheet.controller!.size, closeTo(0.95, 0.001));
+  });
+
   testWidgets('game page taps filter the library', (tester) async {
     final lib = _filteredLibrary(
       games: [

@@ -311,7 +311,6 @@ void main() {
 
       router.go('/game/tsukihime');
       await tester.pumpAndSettle();
-      await captureShot(tester, 'game');
 
       tester.view.physicalSize = const Size(915, 412);
       tester.view.devicePixelRatio = 1.0;
@@ -320,6 +319,10 @@ void main() {
       tester.view.physicalSize = const Size(824, 1830);
       tester.view.devicePixelRatio = 2.0;
       await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(find.text('VNDB tags'), 200);
+      await tester.pumpAndSettle();
+      await captureShot(tester, 'game');
 
       router = await _pumpShot(
         tester,
