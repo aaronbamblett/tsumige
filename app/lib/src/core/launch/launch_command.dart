@@ -184,8 +184,6 @@ String? _nonEmpty(String? value) =>
     value == null || value.isEmpty ? null : value;
 
 /// Why [game] cannot be started from a paired phone, or null when it can.
-/// Steam games and patcher tools have no phone path; the server reuses this
-/// text for its library and play answers so both stay identical.
 String? phonePlayRefusal(
   Game game,
   HostPlatform host, {

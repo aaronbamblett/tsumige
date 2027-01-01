@@ -108,7 +108,6 @@ class _BodyDropped implements Exception {
   const _BodyDropped();
 }
 
-/// PBKDF2 with HMAC-SHA256. Public so tests can check it against a vector.
 List<int> pbkdf2HmacSha256(
   List<int> password,
   List<int> salt,
@@ -118,10 +117,6 @@ List<int> pbkdf2HmacSha256(
 
 /// The pairing key for a manual code, without separators.
 List<int> pairingKey(String code) => PairingCodeCrypto.deriveKey(code);
-
-/// A manual code as the user may type it: case, spaces and dashes ignored.
-String normalizeManualCode(String input) =>
-    input.toUpperCase().replaceAll(RegExp(r'[ \-]'), '');
 
 /// The pairing key for one code, derived off the event loop. Top-level so
 /// the closure sent to the isolate never captures the server.

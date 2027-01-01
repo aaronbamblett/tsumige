@@ -26,8 +26,9 @@ abstract final class PairingCodeCrypto {
   ) {
     final out = <int>[];
     var block = 1;
+    final hmac = Hmac(sha256, password);
     while (out.length < length) {
-      var u = Hmac(sha256, password).convert([
+      var u = hmac.convert([
         ...salt,
         block >> 24 & 0xFF,
         block >> 16 & 0xFF,
@@ -36,7 +37,7 @@ abstract final class PairingCodeCrypto {
       ]).bytes;
       final x = List<int>.from(u);
       for (var i = 1; i < iterations; i++) {
-        u = Hmac(sha256, password).convert(u).bytes;
+        u = hmac.convert(u).bytes;
         for (var j = 0; j < x.length; j++) {
           x[j] ^= u[j];
         }

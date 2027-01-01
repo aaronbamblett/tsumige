@@ -1210,7 +1210,7 @@ void main() {
     );
     addTearDown(harness.close);
     final code = harness.link.newPairingCode();
-    final key = pairingKey(normalizeManualCode(code.manual));
+    final key = pairingKey(code.manual.replaceAll(' ', ''));
     final serverHash = sha256.convert(singleCertificateDer(_testCert)!).bytes;
     final phoneHash = sha256.convert(singleCertificateDer(_testCert)!).bytes;
     final nonce = List<int>.generate(16, (_) => Random().nextInt(256));
@@ -1239,7 +1239,7 @@ void main() {
     final harness = await _startHarness();
     addTearDown(harness.close);
     Future<_Response> pairCode(String manual, List<int> serverHash) {
-      final key = pairingKey(normalizeManualCode(manual));
+      final key = pairingKey(manual.replaceAll(' ', ''));
       final phoneHash = sha256.convert(singleCertificateDer(_testCert)!).bytes;
       final nonce = List<int>.generate(16, (_) => Random().nextInt(256));
       return harness.post('/v1/pair-code', {
@@ -1260,7 +1260,7 @@ void main() {
     wrong = await pairCode(code.manual, wrongHash);
     expect(wrong.status, 403);
     expect(wrong.json, {'error': 'code-expired'});
-    final key = pairingKey(normalizeManualCode(code.manual));
+    final key = pairingKey(code.manual.replaceAll(' ', ''));
     final phoneHash = sha256.convert(singleCertificateDer(_testCert)!).bytes;
     final nonce = List<int>.generate(16, (_) => Random().nextInt(256));
     final proof = _b64(_proofBytes(key, 'phone', serverHash, phoneHash, nonce));
