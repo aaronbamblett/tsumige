@@ -189,8 +189,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 @Override
                 public void onPad(int buttonFlags, byte leftTrigger, byte rightTrigger) {
                     if (controllerHandler != null) {
-                        controllerHandler.reportOscState(buttonFlags, 0, 0, 0, 0,
-                                leftTrigger, rightTrigger);
+                        controllerHandler.reportOscState(buttonFlags, (short) 0, (short) 0,
+                                (short) 0, (short) 0, leftTrigger, rightTrigger);
                     }
                 }
                 @Override
@@ -284,7 +284,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         }
         prefConfig.onscreenController = tsumigeGamepadOn;
         if (conn != null && controllerHandler != null) {
-            controllerHandler.reportOscState(0, 0, 0, 0, 0, 0, 0);
+            controllerHandler.reportOscState((short) 0, (short) 0, (short) 0, (short) 0,
+                    (short) 0, (byte) 0, (byte) 0);
         }
     }
 
