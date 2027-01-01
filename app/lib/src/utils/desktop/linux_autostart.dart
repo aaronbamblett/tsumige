@@ -103,7 +103,8 @@ class LinuxAutostart {
     StreamSubscription<DBusSignal>? second;
     try {
       client = _connect();
-      await client.ping();
+      // Ensure the client is connected and uniqueName is known before building the request path.
+      await client.getNameOwner('org.freedesktop.portal.Desktop');
       final token = 'tsumige${DateTime.now().microsecondsSinceEpoch}'
           '${Random().nextInt(1 << 32)}';
       var sender = client.uniqueName;
