@@ -2,8 +2,8 @@
 
 The Tsumige visual novel library as an Android app, with Moonlight's
 game-streaming player embedded so it can stream games from a PC running
-Sunshine. This folder is the app's shell: one placeholder screen plus the
-player module. The real screens and the player wiring are built on top.
+Sunshine. This folder is the app: library, setup and pairing screens,
+plus the player wiring.
 
 ## Licence
 
@@ -18,7 +18,7 @@ player module — stay **MPL 2.0** under their file headers.
 
 - `lib/`, `test/` — Dart app and widget test.
 - `android/app/` — Flutter host app (`app.tsumige.phone`), with the
-  native streaming bridge (`StreamBridge.kt`, `MainActivity.kt`).
+  native player bridge (`PlayerBridge.kt`, `MainActivity.kt`).
 - `android/moonlight/` — Gradle library module for the player. It builds
   from the submodule; our edits live whole in `overlay/` (see
   `MOONLIGHT-CHANGES.md`).

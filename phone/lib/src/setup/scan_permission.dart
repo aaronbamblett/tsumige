@@ -18,10 +18,8 @@ class ScanCameraPermission {
   /// Asks once; true when the camera is granted.
   final Future<bool> Function() requestCamera;
 
-  /// Reads the current status without asking.
   final Future<bool> Function() cameraStatus;
 
-  /// Opens the app settings page.
   final Future<void> Function() openSettings;
 }
 
