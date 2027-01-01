@@ -11,6 +11,8 @@ import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:tsumige_shared/tsumige_shared.dart' as shared;
+
 import 'link_cache.dart';
 import 'link_client.dart';
 import 'link_error.dart';
@@ -86,11 +88,6 @@ class LinkService {
     } catch (_) {}
   }
 
-  static String cleanDeviceName(String name) {
-    final cleaned = name.trim().replaceAll(RegExp(r'[\x00-\x1F\x7F]'), '');
-    return cleaned.length > 64 ? cleaned.substring(0, 64) : cleaned;
-  }
-
   Map<String, String> _authHeaders(PairedPc pc) => {
     'Authorization': 'Bearer ${pc.phoneId}.${pc.secret}',
   };
@@ -110,7 +107,7 @@ class LinkService {
         linkUri(info.address, info.port, '/v1/pair'),
         jsonBody: {
           'token': info.token,
-          'name': cleanDeviceName(name),
+          'name': shared.PairingCodeCrypto.cleanPhoneName(name),
           'certificate': certificatePem,
         },
       );
@@ -186,7 +183,7 @@ class LinkService {
           final response = await client.post(
             linkUri(target.address, target.port, '/v1/pair-code'),
             jsonBody: {
-              'name': cleanDeviceName(name),
+              'name': shared.PairingCodeCrypto.cleanPhoneName(name),
               'certificate': certificatePem,
               'nonce': PairingCodeCrypto.encodeUnpadded(nonce),
               'proof': PairingCodeCrypto.encodeUnpadded(

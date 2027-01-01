@@ -12,6 +12,7 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
+import 'package:tsumige_shared/tsumige_shared.dart';
 import 'package:uuid/uuid.dart';
 
 import 'app_update.dart';
@@ -87,16 +88,7 @@ String _shQuote(String value) => "'${value.replaceAll("'", r"'\''")}'";
 
 String _dq(String value) => '"$value"';
 
-/// A phone name as Sunshine and the link server store it: trimmed, without
-/// control characters, at most 64 characters, never empty.
-String cleanPhoneName(String name) {
-  var clean = name.trim().replaceAll(RegExp(r'[\x00-\x1F\x7F]'), '');
-  if (clean.length > 64) clean = clean.substring(0, 64);
-  return clean.isEmpty ? 'Phone' : clean;
-}
-
 /// The DER bytes of one PEM certificate, or null for anything else.
-/// The phone link server reuses this to check certificates and hash them.
 List<int>? singleCertificateDer(String pem) {
   final text = pem.trim();
   const begin = '-----BEGIN CERTIFICATE-----';
@@ -325,7 +317,7 @@ class PhoneHost {
       if (certificate == null) {
         throw const PhoneHostException('That certificate is not valid.');
       }
-      final clean = cleanPhoneName(name);
+      final clean = PairingCodeCrypto.cleanPhoneName(name);
       final devices = _namedDevices(root);
       for (final device in devices) {
         if (device['cert'] == certificate) {

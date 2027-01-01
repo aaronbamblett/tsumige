@@ -13,6 +13,7 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/widgets.dart';
 import 'package:path/path.dart' as p;
+import 'package:tsumige_shared/tsumige_shared.dart';
 
 import '../features/library/domain/cover_source.dart';
 import '../features/library/domain/library_query.dart';
@@ -30,10 +31,6 @@ const int _maxConnections = 32;
 const Duration _idleTimeout = Duration(seconds: 30);
 const Duration _defaultBodyTimeout = Duration(seconds: 10);
 const String _streamApp = 'Tsumige';
-const String _pairSalt = 'tsumige-pair-v1';
-const int _pairRounds = 200000;
-const int _pairKeyLength = 32;
-const String _manualAlphabet = 'ABCDEFGHJKMNPQRSTVWXYZ23456789';
 
 class PhoneLibraryData {
   PhoneLibraryData({
@@ -111,78 +108,20 @@ class _BodyDropped implements Exception {
   const _BodyDropped();
 }
 
-/// PBKDF2 with HMAC-SHA256. Public so tests can check it against a vector.
 List<int> pbkdf2HmacSha256(
   List<int> password,
   List<int> salt,
   int rounds,
   int dkLength,
-) {
-  final out = <int>[];
-  var block = 1;
-  while (out.length < dkLength) {
-    var u = Hmac(sha256, password).convert([
-      ...salt,
-      block >> 24 & 0xFF,
-      block >> 16 & 0xFF,
-      block >> 8 & 0xFF,
-      block & 0xFF,
-    ]).bytes;
-    final x = List<int>.from(u);
-    for (var i = 1; i < rounds; i++) {
-      u = Hmac(sha256, password).convert(u).bytes;
-      for (var j = 0; j < x.length; j++) {
-        x[j] ^= u[j];
-      }
-    }
-    out.addAll(x);
-    block++;
-  }
-  return out.sublist(0, dkLength);
-}
+) => PairingCodeCrypto.pbkdf2(password, salt, rounds, dkLength);
 
 /// The pairing key for a manual code, without separators.
-List<int> pairingKey(String code) => pbkdf2HmacSha256(
-      utf8.encode(code),
-      utf8.encode(_pairSalt),
-      _pairRounds,
-      _pairKeyLength,
-    );
-
-/// A manual code as the user may type it: case, spaces and dashes ignored.
-String normalizeManualCode(String input) =>
-    input.toUpperCase().replaceAll(RegExp(r'[ \-]'), '');
+List<int> pairingKey(String code) => PairingCodeCrypto.deriveKey(code);
 
 /// The pairing key for one code, derived off the event loop. Top-level so
 /// the closure sent to the isolate never captures the server.
 Future<List<int>> _derivePairingKey(String code) =>
     Isolate.run(() => pairingKey(code));
-
-String _base64(List<int> bytes) =>
-    base64Url.encode(bytes).replaceAll('=', '');
-
-bool _constantTimeEquals(List<int> a, List<int> b) {
-  var diff = a.length ^ b.length;
-  for (var i = 0; i < a.length && i < b.length; i++) {
-    diff |= a[i] ^ b[i];
-  }
-  return diff == 0;
-}
-
-List<int> _pairProof(
-  List<int> key,
-  String tag,
-  List<int> serverHash,
-  List<int> phoneHash,
-  List<int> nonce,
-) {
-  return Hmac(sha256, key).convert([
-    ...utf8.encode(tag),
-    ...serverHash,
-    ...phoneHash,
-    ...nonce,
-  ]).bytes;
-}
 
 ContentType _artContentType(String path) {
   switch (p.extension(path).toLowerCase()) {
@@ -301,7 +240,7 @@ class PhoneLink {
     }
     server.idleTimeout = _idleTimeout;
     _certDer = der;
-    _certHash = _base64(sha256.convert(der).bytes);
+    _certHash = PairingCodeCrypto.encodeUnpadded(sha256.convert(der).bytes);
     _address = address;
     _server = server;
     _subscription = server.listen(_serve, onError: (_) {});
@@ -325,14 +264,14 @@ class PhoneLink {
     if (server == null || address == null || certHash == null) {
       throw const PhoneHostException('The phone link is not running.');
     }
-    final token = _base64(
+    final token = PairingCodeCrypto.encodeUnpadded(
       List<int>.generate(32, (_) => random.nextInt(256)),
     );
     final code = String.fromCharCodes(
       List<int>.generate(
         8,
-        (_) => _manualAlphabet.codeUnitAt(
-          random.nextInt(_manualAlphabet.length),
+        (_) => PairingCodeCrypto.alphabet.codeUnitAt(
+          random.nextInt(PairingCodeCrypto.alphabet.length),
         ),
       ),
     );
@@ -400,7 +339,9 @@ class PhoneLink {
   }
 
   String _newSecret() {
-    return _base64(List<int>.generate(32, (_) => random.nextInt(256)));
+    return PairingCodeCrypto.encodeUnpadded(
+      List<int>.generate(32, (_) => random.nextInt(256)),
+    );
   }
 
   Future<void> _sendJson(
@@ -570,10 +511,16 @@ class PhoneLink {
     }
     final actual = sha256.convert(utf8.encode(secret)).toString();
     if (expected == null) {
-      _constantTimeEquals(utf8.encode(actual), List<int>.filled(64, 48));
+      PairingCodeCrypto.constantTimeEquals(
+        utf8.encode(actual),
+        List<int>.filled(64, 48),
+      );
       return false;
     }
-    return _constantTimeEquals(utf8.encode(actual), utf8.encode(expected));
+    return PairingCodeCrypto.constantTimeEquals(
+      utf8.encode(actual),
+      utf8.encode(expected),
+    );
   }
 
   Future<void> _drop(HttpRequest request) async {
@@ -651,7 +598,10 @@ class PhoneLink {
     final now = clock();
     if (pairing == null ||
         now.isAfter(pairing.expiresAt) ||
-        !_constantTimeEquals(utf8.encode(token), utf8.encode(pairing.token))) {
+        !PairingCodeCrypto.constantTimeEquals(
+          utf8.encode(token),
+          utf8.encode(pairing.token),
+        )) {
       if (pairing != null) _countWrongToken(pairing);
       throw const _HttpError(HttpStatus.forbidden, 'code-expired');
     }
@@ -698,13 +648,25 @@ class PhoneLink {
     }
     final serverHash = sha256.convert(certDer).bytes;
     final phoneHash = sha256.convert(phoneDer).bytes;
-    final expected = _pairProof(key, 'phone', serverHash, phoneHash, nonce);
-    if (!_constantTimeEquals(proof, expected)) {
+    final expected = PairingCodeCrypto.phoneProof(
+      key: key,
+      seenCertificateHash: serverHash,
+      phoneCertificateHash: phoneHash,
+      nonce: nonce,
+    );
+    if (!PairingCodeCrypto.constantTimeEquals(proof, expected)) {
       _countWrongToken(pairing);
       throw const _HttpError(HttpStatus.forbidden, 'code-expired');
     }
     _spendPairing(pairing);
-    final replyProof = _base64(_pairProof(key, 'pc', serverHash, phoneHash, nonce));
+    final replyProof = PairingCodeCrypto.encodeUnpadded(
+      PairingCodeCrypto.pcProof(
+        key: key,
+        seenCertificateHash: serverHash,
+        phoneCertificateHash: phoneHash,
+        nonce: nonce,
+      ),
+    );
     await _storeAndAnswer(request, name, certificate, proof: replyProof);
   }
 
@@ -716,7 +678,10 @@ class PhoneLink {
   }) async {
     final PhoneDevice device;
     try {
-      device = await phones.add(cleanPhoneName(name), certificate);
+      device = await phones.add(
+        PairingCodeCrypto.cleanPhoneName(name),
+        certificate,
+      );
     } catch (_) {
       throw const _HttpError(HttpStatus.internalServerError, 'pair-failed');
     }
