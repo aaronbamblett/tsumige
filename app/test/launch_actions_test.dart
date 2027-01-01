@@ -26,6 +26,7 @@ import 'package:tsumige/src/core/vndb.dart' as core;
 import 'package:tsumige/src/features/library/data/library_repository.dart';
 import 'package:tsumige/src/features/library/domain/cover_source.dart';
 import 'package:tsumige/src/features/library/domain/launch_actions.dart';
+import 'package:tsumige/src/features/library/domain/running_games.dart';
 import 'package:tsumige/src/utils/platform/platform_runtime.dart';
 import 'package:tsumige/src/utils/prefs/prefs_mixin.dart';
 import 'package:tsumige_shared/tsumige_shared.dart';
@@ -58,12 +59,15 @@ class FakeRepository implements LibraryRepository {
 }
 
 class _FakeStore implements SessionStore {
-  @override
-  Future<core.LoadedLibrary> load() async =>
-      core.LoadedLibrary(library: core.Library(games: []));
+  _FakeStore(this.repository);
+
+  final FakeRepository repository;
 
   @override
-  Future<void> save(core.LoadedLibrary loaded) async {}
+  Future<core.LoadedLibrary> load() => repository.load();
+
+  @override
+  Future<void> save(core.LoadedLibrary loaded) => repository.save(loaded);
 }
 
 class _NeverStarter implements ProcessStarter {
@@ -78,10 +82,10 @@ class _EmptyTable implements ProcessTable {
 }
 
 class FakeRunner extends GameRunner {
-  FakeRunner()
+  FakeRunner({core.DataDir? dir, FakeRepository? repo})
       : super(
-          dir: core.DataDir('fake'),
-          store: _FakeStore(),
+          dir: dir ?? core.DataDir('fake'),
+          store: _FakeStore(repo ?? FakeRepository([])),
           starter: _NeverStarter(),
           processTable: _EmptyTable(),
         );
@@ -179,6 +183,15 @@ class FakePhoneHost extends PhoneScreenHost {
     return closeResult;
   }
 
+  bool running = false;
+  final ended = Completer<void>();
+
+  @override
+  Future<bool> gameRunning() async => running;
+
+  @override
+  Future<void> gameEnded() => ended.future;
+
   var releaseCalls = 0;
   bool releaseResult = true;
 
@@ -204,10 +217,12 @@ Future<ProviderContainer> launchContainer(
   FakePhoneSelection? selection,
   FakePhoneHost? phoneHost,
   Future<void> Function(Future<void>, Duration)? phoneSlotWait,
+  Directory? dataDir,
 }) async {
   SharedPreferences.setMockInitialValues({});
-  final temp = Directory.systemTemp.createTempSync('tsumige_launch_test_');
-  addTearDown(() => temp.deleteSync(recursive: true));
+  final temp = dataDir ??
+      Directory.systemTemp.createTempSync('tsumige_launch_test_');
+  if (dataDir == null) addTearDown(() => temp.deleteSync(recursive: true));
   final container = ProviderContainer(overrides: [
     sharedPreferencesProvider
         .overrideWithValue(await SharedPreferences.getInstance()),
@@ -1204,6 +1219,75 @@ void main() {
     runner.gate!.complete();
     await Future<void>.delayed(Duration.zero);
     expect(actions.phoneGameId, isNull);
+  });
+
+  group('a phone game left by a crash', () {
+    late Directory temp;
+    late core.DataDir dir;
+    late FakeRepository repo;
+    final started = DateTime.now().toUtc().subtract(const Duration(hours: 1));
+
+    setUp(() async {
+      temp = Directory.systemTemp.createTempSync('tsumige_launch_test_');
+      dir = core.DataDir(temp.path);
+      repo = FakeRepository([protonGame('g1', 'Alpha')]);
+      await writeRunningMarker(
+          dir, 'g1', started, started.add(const Duration(minutes: 5)),
+          phone: true);
+    });
+    tearDown(() => temp.deleteSync(recursive: true));
+
+    Future<(ProviderContainer, FakeRunner)> start(FakePhoneHost host) async {
+      final runner = FakeRunner(dir: dir, repo: repo);
+      final container = await launchContainer(
+        runner,
+        repo: repo,
+        selection: FakePhoneSelection()..next = 'g1',
+        phoneHost: host,
+        dataDir: temp,
+      );
+      return (container, runner);
+    }
+
+    List<core.PlaySession> sessions() => repo.games.single.playSessions;
+
+    test('is taken over, also twice, and saved once at its end', () async {
+      for (var crash = 0; crash < 2; crash++) {
+        final host = FakePhoneHost()..running = true;
+        final (container, runner) = await start(host);
+        expect(await container.read(startupRecoveryProvider.future), 0);
+        final actions = container.read(launchActionsProvider);
+        expect(actions.phoneGameId, 'g1');
+        expect(
+            container.read(runningGamesProvider), {'g1': LaunchPhase.running});
+        expect(await actions.playOnPhone(1280, 800), 0);
+        expect(host.attachCalls, 1);
+        expect(runner.calls, isEmpty);
+        expect(sessions(), isEmpty);
+        expect((await latestPhoneMarker(dir))?.startedAt, started);
+        if (crash == 0) continue;
+
+        host.ended.complete();
+        for (var i = 0; i < 100 && actions.phoneGameId != null; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(actions.phoneGameId, isNull);
+        expect(container.read(runningGamesProvider), isEmpty);
+      }
+      final (container, _) = await start(FakePhoneHost());
+      expect(await container.read(startupRecoveryProvider.future), 0);
+      expect(sessions().single.startedAt, started);
+      expect(sessions().single.durationSeconds, closeTo(3600, 30));
+    });
+
+    test('is saved up to the last heartbeat when it has ended', () async {
+      final (container, _) = await start(FakePhoneHost());
+      expect(await container.read(startupRecoveryProvider.future), 1);
+      expect(container.read(launchActionsProvider).phoneGameId, isNull);
+      expect(sessions().single.startedAt, started);
+      expect(sessions().single.durationSeconds, 300);
+      expect(await latestPhoneMarker(dir), isNull);
+    });
   });
 
   test(

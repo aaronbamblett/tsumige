@@ -708,8 +708,13 @@ void main() {
       scriptPath: '/phone/phone-screen.sh',
     );
     final store = storeWith(nativeGame());
+    ({String gameId, DateTime startedAt})? phoneMarker;
     final starter = FakeStarter((command, log) async {
       Future<int> exit() async {
+        while (!markerFile().existsSync()) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        phoneMarker = await latestPhoneMarker(DataDir(temp.path));
         now = now.add(const Duration(seconds: 90));
         return 0;
       }
@@ -739,6 +744,7 @@ void main() {
     expect(result.exitCode, 0);
     expect(result.quickFailure, isFalse);
     expect(result.sessionSeconds, 90);
+    expect(phoneMarker?.gameId, 'g1');
     expect(store.current.library.games.single.playSessions, hasLength(1));
     expect(markerFile().existsSync(), isFalse);
   });

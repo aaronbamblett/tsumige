@@ -7,6 +7,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:path/path.dart' as p;
+
 import '../host_platform.dart';
 import '../model.dart';
 import '../paths.dart';
@@ -277,11 +279,11 @@ class GameRunner {
       // not write a recoverable running marker either.
       if (overrideExe == null) {
         await writeRunningMarker(dir, game.id, startedAt, startedAt,
-            seen: !isSteam);
+            seen: !isSteam, phone: phoneScreen != null);
         wroteMarker = true;
         heartbeat = _RunningHeartbeat(
             dir, game.id, startedAt, clock, heartbeatInterval,
-            seen: !isSteam);
+            seen: !isSteam, phone: phoneScreen != null);
       }
       if (isSteam) {
         // Track launcher exit non-blocking: `steam -applaunch` normally exits
@@ -363,6 +365,35 @@ class GameRunner {
     }
   }
 
+  /// If saving fails, the marker stays for the next start.
+  Future<LaunchResult> resume(
+    String gameId,
+    DateTime startedAt,
+    Future<void> ended, {
+    void Function()? onSessionRecorded,
+  }) async {
+    final heartbeat = _RunningHeartbeat(
+        dir, gameId, startedAt, clock, heartbeatInterval,
+        phone: true);
+    await heartbeat.flushNow();
+    await ended;
+    await heartbeat.flushNow();
+    await heartbeat.stop();
+    var seconds = clock().difference(startedAt).inSeconds;
+    if (seconds < 0) seconds = 0;
+    await recordSession(store, gameId, startedAt, seconds);
+    onSessionRecorded?.call();
+    try {
+      await deleteRunningMarker(dir, gameId);
+    } catch (_) {}
+    return LaunchResult(
+      logFile: File(p.join(dir.logs.path, 'latest.log')),
+      exitCode: 0,
+      quickFailure: false,
+      sessionSeconds: seconds,
+    );
+  }
+
   /// Polls for a process with `SteamAppId=<id>`: the session starts when one
   /// first appears (up to 3 minutes) and ends when none remains.
   /// [onFirstSeen] fires once the game process is visible, so the UI can
@@ -426,7 +457,7 @@ Future<void> flushActiveRunningMarkers() async {
 class _RunningHeartbeat {
   _RunningHeartbeat(
       this.dir, this.gameId, this.startedAt, this.clock, this.interval,
-      {this.seen = true}) {
+      {this.seen = true, this.phone = false}) {
     _activeHeartbeats.add(this);
     _timer = Timer.periodic(interval, (_) => unawaited(_tick()));
   }
@@ -435,6 +466,7 @@ class _RunningHeartbeat {
   final String gameId;
   DateTime startedAt;
   bool seen;
+  final bool phone;
   final DateTime Function() clock;
   final Duration interval;
   late final Timer _timer;
@@ -457,7 +489,7 @@ class _RunningHeartbeat {
       if (_stopped) return;
       try {
         await writeRunningMarker(dir, gameId, started, lastSeen,
-            seen: wasSeen);
+            seen: wasSeen, phone: phone);
       } catch (_) {}
     });
     return _chain;

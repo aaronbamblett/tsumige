@@ -229,7 +229,17 @@ Future<void> main() async {
   runApp(
     UncontrolledProviderScope(container: container, child: const TsumigeApp()),
   );
-  unawaited(remotePlay().startup());
+  unawaited(() async {
+    if (Platform.isLinux) {
+      // The library screen recovers too, but a hidden start may not build it.
+      try {
+        await container.read(startupRecoveryProvider.future);
+      } catch (e) {
+        debugPrint('Startup recovery failed: $e');
+      }
+    }
+    await remotePlay().startup();
+  }());
   appReadyToShow.complete();
   if (Platform.isLinux && showWindowOnStartup) {
     await ensureDesktopWindowVisible();
