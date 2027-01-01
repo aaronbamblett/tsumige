@@ -169,6 +169,7 @@ class _Header extends ConsumerWidget {
             _HeaderButton(
               tooltip: 'Filter',
               icon: FluentIcons.filter_24_regular,
+              badge: activeFilterCount(watchQuery(ref)),
               onPressed: () => showFilterSheet(context, ref),
             ),
             _HeaderButton(
@@ -188,21 +189,54 @@ class _HeaderButton extends StatelessWidget {
     required this.tooltip,
     required this.icon,
     required this.onPressed,
+    this.badge = 0,
   });
 
   final String tooltip;
   final IconData icon;
   final VoidCallback onPressed;
+  final int badge;
 
   @override
   Widget build(BuildContext context) {
-    return IconButton(
-      iconSize: 24,
-      tooltip: tooltip,
-      constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-      padding: EdgeInsets.zero,
-      onPressed: onPressed,
-      icon: Icon(icon),
+    final scheme = Theme.of(context).colorScheme;
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        IconButton(
+          iconSize: 24,
+          tooltip: tooltip,
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          padding: EdgeInsets.zero,
+          onPressed: onPressed,
+          icon: Icon(icon),
+        ),
+        if (badge > 0)
+          Positioned(
+            right: 4,
+            top: 4,
+            child: Container(
+              width: 18,
+              height: 18,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: scheme.primary,
+              ),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  '$badge',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: scheme.onPrimary,
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }
@@ -293,6 +327,7 @@ class _LibraryBody extends ConsumerWidget {
                       ),
                     ],
                     const _LibraryRow(),
+                    const _ActiveChips(),
                     const SizedBox(height: 10),
                   ],
                 ),
@@ -413,6 +448,104 @@ class _LibraryRow extends ConsumerWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _ActiveChips extends ConsumerWidget {
+  const _ActiveChips();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final query = watchQuery(ref);
+    final scheme = Theme.of(context).colorScheme;
+    final chips = <Widget>[
+      if (query.favouritesOnly)
+        FilterRemoveChip(
+          label: 'Favourites',
+          onRemove: () => setFavouritesOnly(ref, false),
+        ),
+      if (query.developer != null)
+        FilterRemoveChip(
+          label: 'Developer: ${query.developer}',
+          onRemove: () => setDeveloperFilter(ref, null),
+        ),
+      if (query.installed != InstalledFilter.all)
+        FilterRemoveChip(
+          label: installedFilterLabels[query.installed]!,
+          onRemove: () => setInstalledFilter(ref, InstalledFilter.all),
+        ),
+      for (final status in query.includeStatuses)
+        FilterRemoveChip(
+          label: statusChipLabel(status),
+          icon: Icons.check_box_rounded,
+          iconColor: scheme.primary,
+          onRemove: () => setStatusInclude(ref, [
+            for (final s in query.includeStatuses)
+              if (s != status) s,
+          ]),
+        ),
+      for (final status in query.excludeStatuses)
+        FilterRemoveChip(
+          label: statusChipLabel(status),
+          icon: Icons.disabled_by_default_rounded,
+          iconColor: scheme.error,
+          onRemove: () => setStatusExclude(ref, [
+            for (final s in query.excludeStatuses)
+              if (s != status) s,
+          ]),
+        ),
+      for (final tag in query.includeTags)
+        FilterRemoveChip(
+          label: tagChipLabel(tag),
+          icon: Icons.check_box_rounded,
+          iconColor: scheme.primary,
+          onRemove: () => setTagInclude(ref, [
+            for (final t in query.includeTags)
+              if (t != tag) t,
+          ]),
+        ),
+      for (final tag in query.excludeTags)
+        FilterRemoveChip(
+          label: tagChipLabel(tag),
+          icon: Icons.disabled_by_default_rounded,
+          iconColor: scheme.error,
+          onRemove: () => setTagExclude(ref, [
+            for (final t in query.excludeTags)
+              if (t != tag) t,
+          ]),
+        ),
+      if (query.adult != AdultFilter.all)
+        FilterRemoveChip(
+          label: adultFilterLabels[query.adult]!,
+          onRemove: () => setAdultFilter(ref, AdultFilter.all),
+        ),
+    ];
+    if (chips.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            for (var i = 0; i < chips.length; i++) ...[
+              if (i > 0) const SizedBox(width: 8),
+              chips[i],
+            ],
+            const SizedBox(width: 8),
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: TextButton(
+                style: TextButton.styleFrom(
+                  foregroundColor: scheme.primary,
+                ),
+                onPressed: () => clearAllFilters(ref),
+                child: const Text('Clear all'),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

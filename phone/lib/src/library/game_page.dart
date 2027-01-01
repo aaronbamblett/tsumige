@@ -14,6 +14,7 @@ import '../link/link_models.dart';
 import '../player/player.dart';
 import 'cover_image.dart';
 import 'library_preferences.dart';
+import 'library_query.dart';
 import 'play_blocked.dart';
 
 class GamePage extends ConsumerWidget {
@@ -314,13 +315,13 @@ class _CircleIcon extends StatelessWidget {
   }
 }
 
-class _Facts extends StatelessWidget {
+class _Facts extends ConsumerWidget {
   const _Facts({required this.game});
 
   final LinkGame game;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final entries = <(String, String)>[];
     if (game.status != null && game.status!.isNotEmpty) {
       entries.add(('Status', game.status!));
@@ -339,13 +340,12 @@ class _Facts extends StatelessWidget {
         minutes < 60 ? '<1 h' : '~${(minutes / 60).round()} h',
       ));
     }
-    if (game.developers.isNotEmpty) {
-      entries.add(('Developer', game.developers.join(', ')));
-    }
     if (game.language != null && game.language!.isNotEmpty) {
       entries.add(('Language', game.language!));
     }
-    if (entries.isEmpty) return const SizedBox.shrink();
+    if (entries.isEmpty && game.developers.isEmpty) {
+      return const SizedBox.shrink();
+    }
     final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
@@ -356,29 +356,80 @@ class _Facts extends StatelessWidget {
           for (final entry in entries)
             SizedBox(
               width: (MediaQuery.sizeOf(context).width - 40 - 24) / 3,
+              child: _Fact(label: entry.$1, value: entry.$2),
+            ),
+          if (game.developers.isNotEmpty)
+            SizedBox(
+              width: (MediaQuery.sizeOf(context).width - 40 - 24) / 3,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    entry.$1,
+                    'Developer',
                     style: TextStyle(
                       fontSize: 11.5,
                       color: scheme.onSurfaceVariant,
                     ),
                   ),
                   const SizedBox(height: 3),
-                  Text(
-                    entry.$2,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 14),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 4,
+                    children: [
+                      for (final name in game.developers)
+                        InkWell(
+                          onTap: () {
+                            setDeveloperFilter(ref, name);
+                            context.pop();
+                          },
+                          child: Text(
+                            name,
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: scheme.primary,
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ],
               ),
             ),
         ],
       ),
+    );
+  }
+}
+
+class _Fact extends StatelessWidget {
+  const _Fact({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          value,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 14),
+        ),
+      ],
     );
   }
 }
@@ -427,14 +478,18 @@ class _Description extends StatelessWidget {
   }
 }
 
-class _Tags extends StatelessWidget {
+class _Tags extends ConsumerWidget {
   const _Tags({required this.game});
 
   final LinkGame game;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     if (game.tags.isEmpty) return const SizedBox.shrink();
+    final known = {
+      for (final tag in watchLibrary(ref).library?.vndbTags ?? const [])
+        tag.$1.toLowerCase(),
+    };
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20),
       child: Column(
@@ -448,7 +503,18 @@ class _Tags extends StatelessWidget {
           Wrap(
             spacing: 6,
             runSpacing: 6,
-            children: [for (final tag in game.tags) _TagChip(label: tag)],
+            children: [
+              for (final tag in game.tags)
+                _TagChip(
+                  label: tag,
+                  onTap: known.contains(tag.toLowerCase())
+                      ? () {
+                          includeTag(ref, vndbTagFilter(tag));
+                          context.pop();
+                        }
+                      : null,
+                ),
+            ],
           ),
         ],
       ),
@@ -571,14 +637,15 @@ class _FooterShell extends StatelessWidget {
 }
 
 class _TagChip extends StatelessWidget {
-  const _TagChip({required this.label});
+  const _TagChip({required this.label, this.onTap});
 
   final String label;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Container(
+    final chip = Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
         color: const Color(0x1FE8C468),
@@ -589,6 +656,12 @@ class _TagChip extends StatelessWidget {
         label,
         style: TextStyle(fontSize: 12.5, color: scheme.onSurface),
       ),
+    );
+    if (onTap == null) return chip;
+    return InkWell(
+      borderRadius: BorderRadius.circular(11),
+      onTap: onTap,
+      child: chip,
     );
   }
 }
