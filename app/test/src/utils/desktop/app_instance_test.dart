@@ -325,6 +325,30 @@ void main() {
     },
   );
 
+  test('setResident forwards a plain bool argument', () async {
+    final calls = <MethodCall>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      if (call.method == 'ready') {
+        return <String, Object?>{'showWindow': true};
+      }
+      return null;
+    });
+    final instance = AppInstance(
+      onPlayWithLog: (_, _) async => 0,
+      onShowWindow: () async {},
+    );
+    addTearDown(instance.dispose);
+    await instance.init();
+    calls.clear();
+
+    await instance.setResident(true);
+
+    expect(calls, hasLength(1));
+    expect(calls.single.method, 'setResident');
+    expect(calls.single.arguments, isTrue);
+  });
+
   test('flushMarkers quits before a showWindow right behind it', () async {
     final calls = <String>[];
     final instance = AppInstance(

@@ -73,6 +73,12 @@ class AppInstance {
     }
   }
 
+  Future<void> setResident(bool value) async {
+    try {
+      await _channel.invokeMethod<void>('setResident', value);
+    } catch (_) {}
+  }
+
   void dispose() {
     _channel.setMethodCallHandler(null);
   }

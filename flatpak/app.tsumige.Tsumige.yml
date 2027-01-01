@@ -18,6 +18,7 @@ finish-args:
   - --device=dri               # GPU-accelerated rendering
   # Games launch on the host through flatpak-spawn --host.
   - --talk-name=org.freedesktop.Flatpak
+  - --talk-name=org.kde.StatusNotifierWatcher
   - --filesystem=host          # games can live anywhere on disk
 
 modules:

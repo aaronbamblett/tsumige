@@ -22,10 +22,12 @@ class WindowGeometryListener with WindowListener {
     this._prefs, {
     this.shouldHideOnClose,
     this.onAppQuit,
+    this.onHide,
   });
   final SharedPreferences _prefs;
   final bool Function()? shouldHideOnClose;
   final Future<void> Function()? onAppQuit;
+  final Future<void> Function()? onHide;
   Timer? _debounce;
   bool _persisting = false;
   Future<void>? _inFlight;
@@ -99,6 +101,7 @@ class WindowGeometryListener with WindowListener {
     if (shouldHideOnClose?.call() ?? false) {
       var destroyed = false;
       try {
+        await onHide?.call();
         await windowManager.hide();
         if (!(shouldHideOnClose?.call() ?? false)) {
           final visible = await windowManager.isVisible();
@@ -139,12 +142,14 @@ void attachWindowGeometryListener(
   SharedPreferences prefs, {
   bool Function()? shouldHideOnClose,
   Future<void> Function()? onAppQuit,
+  Future<void> Function()? onHide,
 }) {
   windowManager.addListener(
     WindowGeometryListener(
       prefs,
       shouldHideOnClose: shouldHideOnClose,
       onAppQuit: onAppQuit,
+      onHide: onHide,
     ),
   );
 }

@@ -17,6 +17,7 @@ import '../../../utils/theme/brand.dart';
 import 'sections/about_section.dart';
 import 'sections/advanced_section.dart';
 import 'sections/appearance_section.dart';
+import 'sections/general_section.dart';
 import 'sections/launching_section.dart';
 import 'sections/library_section.dart';
 import '../../remote_play/presentation/remote_play_section.dart';
@@ -26,6 +27,7 @@ export 'sections/settings_widgets.dart'
     show folderOpenerProvider, pickFolderOrNull;
 
 enum SettingsSection {
+  general('General', FluentIcons.settings_24_regular),
   appearance('Appearance', FluentIcons.color_24_regular),
   library('Library', FluentIcons.folder_24_regular),
   launching('Launching', FluentIcons.rocket_24_regular),
@@ -86,6 +88,7 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
   void _close() => Navigator.of(context).pop();
 
   Widget _content() => switch (_section) {
+    SettingsSection.general => const GeneralSection(),
     SettingsSection.appearance => const AppearanceSection(),
     SettingsSection.library => const LibrarySection(),
     SettingsSection.launching => const LaunchingSection(),
@@ -99,11 +102,13 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
     bool remoteSupported,
   ) => [
     for (final section in SettingsSection.values)
-      if (section == SettingsSection.remotePlay
-          ? isLinux && remoteSupported
-          : isLinux ||
-              (section != SettingsSection.launching &&
-                  section != SettingsSection.advanced))
+      if (switch (section) {
+        SettingsSection.remotePlay => isLinux && remoteSupported,
+        SettingsSection.general ||
+        SettingsSection.launching ||
+        SettingsSection.advanced => isLinux,
+        _ => true,
+      })
         section,
   ];
 
