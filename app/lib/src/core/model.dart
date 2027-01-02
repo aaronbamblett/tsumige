@@ -64,6 +64,32 @@ LaunchMode? parseLaunchMode(String? s) => switch (s) {
       _ => null,
     };
 
+/// Display names for the original-language codes, shared by the desktop
+/// info tab and the phone link server.
+const Map<String, String> languageNames = {
+  'ja': 'Japanese',
+  'en': 'English',
+  'zh': 'Chinese',
+  'zh-Hant': 'Chinese (Traditional)',
+  'ko': 'Korean',
+  'ru': 'Russian',
+  'de': 'German',
+  'fr': 'French',
+  'es': 'Spanish',
+  'it': 'Italian',
+  'pt-br': 'Portuguese (Brazil)',
+  'pl': 'Polish',
+  'uk': 'Ukrainian',
+  'vi': 'Vietnamese',
+  'th': 'Thai',
+  'id': 'Indonesian',
+};
+
+String? languageName(String? code) {
+  if (code == null || code.isEmpty) return null;
+  return languageNames[code] ?? code;
+}
+
 class Library {
   int schemaVersion;
   List<Game> games;

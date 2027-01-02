@@ -67,7 +67,11 @@ enum PrefKey {
   customThemeColor('appearance.customColor', null),
   steamGridDbKey('artSources.steamGridDbKey', ''),
   checkForUpdatesOnLaunch('updates.checkOnLaunch', true),
-  dismissedUpdateVersion('updates.dismissedVersion', null);
+  dismissedUpdateVersion('updates.dismissedVersion', null),
+  remotePlayEnabled('remotePlay.enabled', false),
+  minimizeToTray('general.minimizeToTray', true),
+  runAtStartup('general.runAtStartup', null),
+  startupEntryApplied('general.startupEntryApplied', false);
 
   const PrefKey(this.key, this.defaultValue);
 

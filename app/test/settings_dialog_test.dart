@@ -20,6 +20,7 @@ import 'package:tsumige/src/core/paths.dart' as core;
 import 'package:tsumige/src/constants/pref_keys.dart' as keys;
 import 'package:tsumige/src/core/store.dart' as core;
 import 'package:tsumige/src/core/vndb.dart' as core;
+import 'package:tsumige/src/core/host_platform.dart';
 import 'package:tsumige/src/features/library/data/library_repository.dart';
 import 'package:tsumige/src/features/library/domain/game_editor.dart';
 import 'package:tsumige/src/features/library/domain/runner_detection.dart';
@@ -30,7 +31,8 @@ import 'package:tsumige/src/features/settings/widgets/app_theme_mode_tile/app_th
 import 'package:tsumige/src/l10n/generated/app_localizations.dart';
 import 'package:tsumige/src/utils/prefs/app_prefs.dart';
 import 'package:tsumige/src/utils/prefs/prefs_mixin.dart';
-import 'package:tsumige/src/utils/theme/brand.dart';
+import 'package:tsumige/src/utils/platform/platform_runtime.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 
 class SettingsFakeRepository implements LibraryRepository {
   SettingsFakeRepository({
@@ -99,6 +101,7 @@ Future<ProviderContainer> pumpSettings(
   pathPicker,
   List<Uri>? openedUris,
   Size windowSize = const Size(1400, 980),
+  HostPlatform? platform,
 }) async {
   setWindowSize(tester, windowSize);
   SharedPreferences.setMockInitialValues({});
@@ -108,6 +111,8 @@ Future<ProviderContainer> pumpSettings(
     ProviderScope(
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
+        if (platform != null)
+          hostPlatformProvider.overrideWithValue(platform),
         dataDirProvider.overrideWithValue(dir ?? core.DataDir('/tmp/tsumige_test')),
         libraryRepositoryProvider.overrideWithValue(repo),
         protonRunnersProvider.overrideWith(
@@ -725,5 +730,70 @@ void main() {
       find.byKey(const Key('settings-locale')),
     );
     expect(field, closeTo(dropdown + 4, 1));
+  });
+
+  testWidgets('general shows both switches first on Linux', (tester) async {
+    await pumpSettings(tester, SettingsFakeRepository());
+    expect(
+      find.byKey(const Key('settings-nav-general')),
+      findsOneWidget,
+    );
+    await openSection(tester, 'general');
+    expect(
+      tester.widget<Switch>(
+        find.byKey(const Key('settings-run-at-startup')),
+      ).value,
+      isFalse,
+    );
+    expect(
+      tester.widget<Switch>(
+        find.byKey(const Key('settings-minimize-to-tray')),
+      ).value,
+      isTrue,
+    );
+  });
+
+  testWidgets('general is hidden off Linux', (tester) async {
+    await pumpSettings(
+      tester,
+      SettingsFakeRepository(),
+      platform: const HostPlatform(HostOs.macos),
+    );
+    expect(find.byKey(const Key('settings-nav-general')), findsNothing);
+  });
+
+  testWidgets('startup switch follows Remote Play until set', (tester) async {
+    final container = await pumpSettings(tester, SettingsFakeRepository());
+    await openSection(tester, 'general');
+    final startup = find.byKey(const Key('settings-run-at-startup'));
+    Switch startupSwitch() => tester.widget<Switch>(startup);
+
+    expect(startupSwitch().value, isFalse);
+    container.read(remotePlayEnabledProvider.notifier).set(true);
+    await tester.pump();
+    expect(startupSwitch().value, isTrue);
+    expect(
+      container
+          .read(sharedPreferencesProvider)
+          .getBool(keys.PrefKey.runAtStartup.key),
+      isNull,
+    );
+
+    await tester.tap(startup);
+    await tester.pump();
+    expect(startupSwitch().value, isFalse);
+    expect(container.read(runAtStartupProvider), isFalse);
+
+    container.read(remotePlayEnabledProvider.notifier).set(false);
+    await tester.pump();
+    container.read(remotePlayEnabledProvider.notifier).set(true);
+    await tester.pump();
+    expect(startupSwitch().value, isFalse);
+    expect(
+      container
+          .read(sharedPreferencesProvider)
+          .getBool(keys.PrefKey.runAtStartup.key),
+      isFalse,
+    );
   });
 }

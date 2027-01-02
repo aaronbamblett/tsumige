@@ -593,6 +593,261 @@ void main() {
     expect(await latestFile().readAsString(), 'steam says hi\n');
     expect(phases, [LaunchPhase.starting, LaunchPhase.ended]);
   });
+
+  test('IoProcessStarter drains closed pipes right away without 5 s lag',
+      () async {
+    final starter = IoProcessStarter(
+      hostEnv: Platform.environment,
+      platform: const HostPlatform(HostOs.linux),
+    );
+    final log = File(p.join(temp.path, 'logs', 'fast.log'));
+    final started = await starter.start(
+      const LaunchCommand(
+        executable: '/bin/sh',
+        args: ['-c', 'echo fast-out; echo fast-err >&2'],
+        env: {},
+      ),
+      log,
+    );
+    final code = await started.exitCode;
+    final sw = Stopwatch()..start();
+    await started.logClosed;
+    sw.stop();
+
+    expect(code, 0);
+    expect(sw.elapsedMilliseconds, lessThan(1000));
+    final text = await log.readAsString();
+    expect(text, contains('fast-out'));
+    expect(text, contains('fast-err'));
+  }, onPlatform: const {'windows': Skip('POSIX /bin/sh test')});
+
+  test('IoProcessStarter still caps log drain when a child holds pipes open',
+      () async {
+    final starter = IoProcessStarter(
+      hostEnv: Platform.environment,
+      platform: const HostPlatform(HostOs.linux),
+      logDrainTimeout: const Duration(milliseconds: 200),
+    );
+    final log = File(p.join(temp.path, 'logs', 'held.log'));
+    final started = await starter.start(
+      const LaunchCommand(
+        executable: '/bin/sh',
+        args: ['-c', '(sleep 2) & echo parent-out; exit 0'],
+        env: {},
+      ),
+      log,
+    );
+    final code = await started.exitCode;
+    final sw = Stopwatch()..start();
+    await started.logClosed;
+    sw.stop();
+
+    expect(code, 0);
+    expect(sw.elapsedMilliseconds, greaterThanOrEqualTo(150));
+    expect(sw.elapsedMilliseconds, lessThan(1500));
+    expect(await log.readAsString(), contains('parent-out'));
+  }, onPlatform: const {'windows': Skip('POSIX /bin/sh test')});
+
+  test(
+      'marker is deleted as soon as session is saved, before drain, and late '
+      'heartbeats or flushes do not recreate it', () async {
+    final sessionSaved = Completer<void>();
+    final drainGate = Completer<void>();
+    final exit = Completer<int>();
+    final store = FakeStore(
+      LoadedLibrary(library: Library(games: [nativeGame()])),
+      onSave: () {
+        if (!sessionSaved.isCompleted) sessionSaved.complete();
+      },
+    );
+    final gameRunner = GameRunner(
+      dir: dir,
+      store: store,
+      starter: FakeStarter((command, log) async => FakeStartedProcess(
+            pid: 7,
+            exitCode: exit.future,
+            logClosed: drainGate.future,
+          )),
+      processTable: FakeTable(() => false),
+      hostEnv: const {},
+      clock: () => now,
+      heartbeatInterval: const Duration(milliseconds: 15),
+    );
+
+    final launchFuture = gameRunner.launch(nativeGame(), defaults);
+    for (var i = 0; i < 200 && !markerFile().existsSync(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(markerFile().existsSync(), isTrue);
+
+    now = now.add(const Duration(seconds: 45));
+    exit.complete(0);
+    await sessionSaved.future;
+    // Let clearMarker() finish after recordSession() while logClosed (drainGate) is still blocked.
+    for (var i = 0; i < 100 && markerFile().existsSync(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(drainGate.isCompleted, isFalse);
+    expect(markerFile().existsSync(), isFalse);
+
+    await flushActiveRunningMarkers();
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(markerFile().existsSync(), isFalse);
+
+    drainGate.complete();
+    final result = await launchFuture;
+    expect(result.sessionSeconds, 45);
+    expect(store.current.library.games.single.playSessions, hasLength(1));
+    expect(markerFile().existsSync(), isFalse);
+  });
+
+  test('phone play starts the script run and records one session', () async {
+    const phone = PhoneScreen(
+      width: 2856,
+      height: 1280,
+      scriptPath: '/phone/phone-screen.sh',
+    );
+    final store = storeWith(nativeGame());
+    ({String gameId, DateTime startedAt})? phoneMarker;
+    final starter = FakeStarter((command, log) async {
+      Future<int> exit() async {
+        while (!markerFile().existsSync()) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        phoneMarker = await latestPhoneMarker(DataDir(temp.path));
+        now = now.add(const Duration(seconds: 90));
+        return 0;
+      }
+
+      return FakeStartedProcess(pid: 7, exitCode: exit());
+    });
+    final result = await runner(store: store, starter: starter).launch(
+      nativeGame(),
+      defaults,
+      phoneScreen: phone,
+    );
+    expect(
+      starter.started.single,
+      const LaunchCommand(
+        executable: '/phone/phone-screen.sh',
+        args: [
+          'run',
+          '2856',
+          '1280',
+          '--',
+          '/games/g/start.sh',
+        ],
+        env: {},
+        workingDirectory: '/games/g',
+      ),
+    );
+    expect(result.exitCode, 0);
+    expect(result.quickFailure, isFalse);
+    expect(result.sessionSeconds, 90);
+    expect(phoneMarker?.gameId, 'g1');
+    expect(store.current.library.games.single.playSessions, hasLength(1));
+    expect(markerFile().existsSync(), isFalse);
+  });
+
+  test('a phone launch that exits 0 within the window is a quick failure',
+      () async {
+    const phone = PhoneScreen(
+      width: 2856,
+      height: 1280,
+      scriptPath: '/phone/phone-screen.sh',
+    );
+    final store = storeWith(nativeGame());
+    final starter = FakeStarter((command, log) async {
+      Future<int> exit() async {
+        now = now.add(const Duration(seconds: 1));
+        return 0;
+      }
+
+      return FakeStartedProcess(pid: 7, exitCode: exit());
+    });
+    final result = await runner(store: store, starter: starter).launch(
+      nativeGame(),
+      defaults,
+      phoneScreen: phone,
+    );
+    expect(result.exitCode, 0);
+    expect(result.quickFailure, isTrue);
+    expect(result.sessionSeconds, isNull);
+    expect(store.current.library.games.single.playSessions, isEmpty);
+    expect(markerFile().existsSync(), isFalse);
+  });
+
+  test('a phone launch that exits 125 after a long run saves no session',
+      () async {
+    const phone = PhoneScreen(
+      width: 2856,
+      height: 1280,
+      scriptPath: '/phone/phone-screen.sh',
+    );
+    final store = storeWith(nativeGame());
+    final starter = FakeStarter((command, log) async {
+      Future<int> exit() async {
+        now = now.add(const Duration(seconds: 90));
+        return phoneSupervisorFailureExitCode;
+      }
+
+      return FakeStartedProcess(pid: 7, exitCode: exit());
+    });
+    final result = await runner(store: store, starter: starter).launch(
+      nativeGame(),
+      defaults,
+      phoneScreen: phone,
+    );
+    expect(result.exitCode, phoneSupervisorFailureExitCode);
+    expect(result.quickFailure, isTrue);
+    expect(result.sessionSeconds, isNull);
+    expect(store.current.library.games.single.playSessions, isEmpty);
+    expect(markerFile().existsSync(), isFalse);
+  });
+
+  test('a desktop launch that exits 0 within the window still records',
+      () async {
+    final store = storeWith(nativeGame());
+    final starter = FakeStarter((command, log) async {
+      Future<int> exit() async {
+        now = now.add(const Duration(seconds: 1));
+        return 0;
+      }
+
+      return FakeStartedProcess(pid: 7, exitCode: exit());
+    });
+    final result = await runner(store: store, starter: starter)
+        .launch(nativeGame(), defaults);
+    expect(result.exitCode, 0);
+    expect(result.quickFailure, isFalse);
+    expect(result.sessionSeconds, 1);
+    expect(store.current.library.games.single.playSessions, hasLength(1));
+  });
+
+  test('a refused phone launch starts no process and writes no marker',
+      () async {
+    const phone = PhoneScreen(
+      width: 2856,
+      height: 1280,
+      scriptPath: '/phone/phone-screen.sh',
+    );
+    final store = storeWith(steamGame());
+    final starter = FakeStarter((command, log) async =>
+        FakeStartedProcess(pid: 7, exitCode: Future.value(0)));
+    await expectLater(
+      runner(store: store, starter: starter).launch(
+        steamGame(),
+        defaults,
+        phoneScreen: phone,
+      ),
+      throwsA(isA<LaunchConfigError>().having((e) => e.message, 'message',
+          "Steam games can't be played from your phone yet")),
+    );
+    expect(starter.started, isEmpty);
+    expect(markerFile().existsSync(), isFalse);
+    expect(Directory(p.join(temp.path, 'logs')).existsSync(), isFalse);
+    expect(store.current.library.games.single.playSessions, isEmpty);
+  });
 }
 
 Future<(DateTime, DateTime)> logStartedAndSeen(File marker) async {

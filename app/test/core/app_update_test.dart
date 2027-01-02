@@ -6,10 +6,10 @@
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:http/http.dart' as http;
@@ -19,7 +19,11 @@ import 'package:path/path.dart' as p;
 import 'package:pub_semver/pub_semver.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tsumige/src/core/app_update.dart';
+import 'package:tsumige/src/core/launch/game_runner.dart';
+import 'package:tsumige/src/features/library/domain/running_games.dart';
 import 'package:tsumige/src/features/settings/presentation/sections/about_section.dart';
+import 'package:tsumige/src/features/settings/presentation/sections/app_update_dialog.dart';
+import 'package:tsumige/src/utils/desktop/app_instance.dart';
 import 'package:tsumige/src/utils/prefs/app_prefs.dart';
 import 'package:tsumige/src/utils/prefs/prefs_mixin.dart';
 
@@ -324,6 +328,199 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Update available'), findsOneWidget);
       expect(find.text('Tsumige v0.9.0 is available.'), findsOneWidget);
+    });
+  });
+
+  group('AppUpdateDialog self-update guard during play', () {
+    late Directory temp;
+    late File pendingFile;
+    late AppUpdateInfo update;
+    final windowCalls = <String>[];
+
+    setUp(() {
+      temp = Directory.systemTemp.createTempSync('tsumige_update_dialog_');
+      final bytes = Uint8List.fromList([0x7F, 0x45, 0x4C, 0x46, 1, 2, 3]);
+      pendingFile = File(p.join(temp.path, 'update.AppImage'))
+        ..writeAsBytesSync(bytes);
+      update = AppUpdateInfo(
+        version: Version(0, 9, 0),
+        asset: AppUpdateAsset(
+          downloadUrl: 'https://example.com/Tsumige-v0.9.0-x86_64.AppImage',
+          size: bytes.length,
+          digest: _sha256Digest(bytes),
+        ),
+      );
+      windowCalls.clear();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('window_manager'),
+        (call) async {
+          windowCalls.add(call.method);
+          return true;
+        },
+      );
+    });
+
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('window_manager'),
+        null,
+      );
+      if (temp.existsSync()) temp.deleteSync(recursive: true);
+    });
+
+    Future<ProviderContainer> pumpUpdateDialog(
+      WidgetTester tester, {
+      Future<File?> Function()? appImageTarget,
+      Future<bool> Function(File, File, String)? appImageReplacer,
+    }) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            inAppSelfUpdateProvider.overrideWith((ref) async => true),
+            pendingAppUpdateFinderProvider.overrideWithValue(
+              ({required version, required asset}) async => pendingFile,
+            ),
+            if (appImageTarget != null)
+              appImageTargetForUpdateProvider.overrideWithValue(appImageTarget),
+            if (appImageReplacer != null)
+              appImageReplacerForUpdateProvider.overrideWithValue(
+                  appImageReplacer),
+          ],
+          child: MaterialApp(
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: TextButton(
+                  onPressed: () =>
+                      showAppUpdateDialog(context: context, update: update),
+                  child: const Text('Open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      return ProviderScope.containerOf(
+        tester.element(find.text('Update available')),
+      );
+    }
+
+    testWidgets('blocks install with message while a game is running',
+        (tester) async {
+      final container = await pumpUpdateDialog(tester);
+      container
+          .read(runningGamesProvider.notifier)
+          .setPhase('g1', LaunchPhase.running);
+      await tester.pump();
+
+      expect(
+        find.text('Close the running game before updating.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Install and restart'));
+      await tester.pump();
+
+      expect(find.text('Install and restart'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(windowCalls, isEmpty);
+      expect(pendingFile.existsSync(), isTrue);
+
+      container.read(runningGamesProvider.notifier).remove('g1');
+      await tester.pump();
+      expect(
+        find.text('Close the running game before updating.'),
+        findsNothing,
+      );
+    });
+
+    testWidgets('re-checks before replacing the AppImage', (tester) async {
+      late ProviderContainer container;
+      final replacerCalls = <String>[];
+      await pumpUpdateDialog(
+        tester,
+        appImageTarget: () async {
+          container.read(pendingPlayCountProvider.notifier).setCount(1);
+          return File(p.join(temp.path, 'Tsumige.AppImage'));
+        },
+        appImageReplacer: (downloaded, target, digest) async {
+          replacerCalls.add(target.path);
+          return true;
+        },
+      );
+      container = ProviderScope.containerOf(
+        tester.element(find.text('Update available')),
+      );
+      await tester.tap(find.text('Install and restart'));
+      await tester.pump();
+      await tester.pump();
+
+      expect(replacerCalls, isEmpty);
+      expect(
+        find.text('Close the running game before updating.'),
+        findsOneWidget,
+      );
+      expect(find.text('Install and restart'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(windowCalls, isEmpty);
+      expect(pendingFile.existsSync(), isTrue);
+    });
+
+    testWidgets('re-checks before relaunching after the replace',
+        (tester) async {
+      late ProviderContainer container;
+      await pumpUpdateDialog(
+        tester,
+        appImageTarget: () async => File(p.join(temp.path, 'Tsumige.AppImage')),
+        appImageReplacer: (downloaded, target, digest) async {
+          container
+              .read(runningGamesProvider.notifier)
+              .setPhase('g1', LaunchPhase.running);
+          return true;
+        },
+      );
+      container = ProviderScope.containerOf(
+        tester.element(find.text('Update available')),
+      );
+      await tester.tap(find.text('Install and restart'));
+      await tester.pump();
+      await tester.pump();
+
+      expect(
+        find.text('Close the running game before updating.'),
+        findsOneWidget,
+      );
+      expect(find.text('Install and restart'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(windowCalls, isEmpty);
+    });
+
+    testWidgets('blocks install with message while a --play request is pending',
+        (tester) async {
+      final container = await pumpUpdateDialog(tester);
+      container.read(pendingPlayCountProvider.notifier).setCount(1);
+      await tester.pump();
+
+      expect(
+        find.text('Close the running game before updating.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Install and restart'));
+      await tester.pump();
+
+      expect(find.text('Install and restart'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(windowCalls, isEmpty);
+      expect(pendingFile.existsSync(), isTrue);
+
+      container.read(pendingPlayCountProvider.notifier).setCount(0);
+      await tester.pump();
+      expect(
+        find.text('Close the running game before updating.'),
+        findsNothing,
+      );
     });
   });
 }

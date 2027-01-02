@@ -7,6 +7,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:path/path.dart' as p;
+
 import '../host_platform.dart';
 import '../model.dart';
 import '../paths.dart';
@@ -19,6 +21,10 @@ import 'steam_registry.dart';
 
 const steamUntrackedOnMacOSMessage =
     "Started in Steam. Playtime isn't tracked for Steam games on macOS.";
+
+// Exit code the phone supervisor uses for its own failures, so Tsumige can
+// tell them apart from the game's exit code.
+const phoneSupervisorFailureExitCode = 125;
 
 /// A started game process. `exitCode` completes as soon as the OS process
 /// exits. `logClosed` completes when the output streams have drained and the
@@ -49,13 +55,17 @@ class _IoStartedProcess implements StartedProcess {
 }
 
 class IoProcessStarter implements ProcessStarter {
-  IoProcessStarter({Map<String, String>? hostEnv, HostPlatform? platform})
-      : hostEnv = hostEnv ?? Platform.environment,
+  IoProcessStarter({
+    Map<String, String>? hostEnv,
+    HostPlatform? platform,
+    this.logDrainTimeout = const Duration(seconds: 5),
+  })  : hostEnv = hostEnv ?? Platform.environment,
         platform = platform ??
             HostPlatform.fromEnvironment(hostEnv ?? Platform.environment);
 
   final Map<String, String> hostEnv;
   final HostPlatform platform;
+  final Duration logDrainTimeout;
 
   @override
   Future<StartedProcess> start(LaunchCommand command, File log) async {
@@ -79,23 +89,34 @@ class IoProcessStarter implements ProcessStarter {
       } catch (_) {}
       rethrow;
     }
-    final stdoutSub =
-        process.stdout.listen(sink.add, onError: (_) {}, cancelOnError: false);
-    final stderrSub =
-        process.stderr.listen(sink.add, onError: (_) {}, cancelOnError: false);
-    // `exitCode` fires at OS exit. Draining starts only after that: Wine
-    // and Proton children can inherit the pipes and hold them open long
-    // after the game quits, so the drain waits at most 5 s past exit, then
-    // cancels the subscriptions and closes the sink.
+    final stdoutDone = Completer<void>();
+    final stderrDone = Completer<void>();
+    final stdoutSub = process.stdout.listen(
+      sink.add,
+      onError: (_) {},
+      onDone: () {
+        if (!stdoutDone.isCompleted) stdoutDone.complete();
+      },
+      cancelOnError: false,
+    );
+    final stderrSub = process.stderr.listen(
+      sink.add,
+      onError: (_) {},
+      onDone: () {
+        if (!stderrDone.isCompleted) stderrDone.complete();
+      },
+      cancelOnError: false,
+    );
+    // Cap the post-exit drain: Wine/Proton children can hold pipes open.
     final logClosed = () async {
       try {
         await process.exitCode;
       } catch (_) {}
       try {
         await Future.wait<void>([
-          stdoutSub.asFuture<void>(),
-          stderrSub.asFuture<void>(),
-        ]).timeout(const Duration(seconds: 5));
+          stdoutDone.future,
+          stderrDone.future,
+        ]).timeout(logDrainTimeout);
       } catch (_) {
         // Timeout or stream error — cancel both below before closing sink.
       } finally {
@@ -191,6 +212,7 @@ class GameRunner {
     String? overrideExe,
     String? umuRunPath,
     bool flatpakSteam = false,
+    PhoneScreen? phoneScreen,
     void Function(LaunchPhase phase)? onPhase,
     void Function()? onSessionRecorded,
   }) async {
@@ -210,11 +232,23 @@ class GameRunner {
       umuRunPath: umuRunPath,
       flatpakSteam: flatpakSteam,
       platform: platform,
+      phoneScreen: phoneScreen,
     );
     final startedAt = clock();
     final logFile = newLaunchLog(dir, game, startedAt);
     _RunningHeartbeat? heartbeat;
     var wroteMarker = false;
+    var markerCleared = false;
+    Future<void> clearMarker() async {
+      if (markerCleared) return;
+      markerCleared = true;
+      await heartbeat?.stop();
+      if (wroteMarker) {
+        try {
+          await deleteRunningMarker(dir, game.id);
+        } catch (_) {}
+      }
+    }
     try {
       emit(LaunchPhase.starting);
       final process = await starter.start(command, logFile);
@@ -245,11 +279,11 @@ class GameRunner {
       // not write a recoverable running marker either.
       if (overrideExe == null) {
         await writeRunningMarker(dir, game.id, startedAt, startedAt,
-            seen: !isSteam);
+            seen: !isSteam, phone: phoneScreen != null);
         wroteMarker = true;
         heartbeat = _RunningHeartbeat(
             dir, game.id, startedAt, clock, heartbeatInterval,
-            seen: !isSteam);
+            seen: !isSteam, phone: phoneScreen != null);
       }
       if (isSteam) {
         // Track launcher exit non-blocking: `steam -applaunch` normally exits
@@ -281,9 +315,10 @@ class GameRunner {
           await recordSession(store, game.id, session.start, session.seconds);
           onSessionRecorded?.call();
         }
+        await clearMarker();
         // If `steam -applaunch` started the Steam client itself, `logClosed`
         // stays open until the user quits Steam; bound the drain so session
-        // teardown and marker cleanup never hang.
+        // teardown never hangs.
         try {
           await process.logClosed.timeout(const Duration(seconds: 2));
         } catch (_) {}
@@ -304,13 +339,16 @@ class GameRunner {
       final elapsed = clock().difference(startedAt);
       var seconds = elapsed.inSeconds;
       if (seconds < 0) seconds = 0;
-      final quickFailure = code != 0 && elapsed < quickFailWindow;
+      final quickFailure = (code != 0 || phoneScreen != null) &&
+              elapsed < quickFailWindow ||
+          (phoneScreen != null && code == phoneSupervisorFailureExitCode);
       int? recorded;
       if (overrideExe == null && !quickFailure) {
         await recordSession(store, game.id, startedAt, seconds);
         recorded = seconds;
         onSessionRecorded?.call();
       }
+      await clearMarker();
       await process.logClosed;
       try {
         await updateLatestLog(dir, logFile);
@@ -323,13 +361,37 @@ class GameRunner {
       );
     } finally {
       emit(LaunchPhase.ended);
-      await heartbeat?.stop();
-      if (wroteMarker) {
-        try {
-          await deleteRunningMarker(dir, game.id);
-        } catch (_) {}
-      }
+      await clearMarker();
     }
+  }
+
+  /// If saving fails, the marker stays for the next start.
+  Future<LaunchResult> resume(
+    String gameId,
+    DateTime startedAt,
+    Future<void> ended, {
+    void Function()? onSessionRecorded,
+  }) async {
+    final heartbeat = _RunningHeartbeat(
+        dir, gameId, startedAt, clock, heartbeatInterval,
+        phone: true);
+    await heartbeat.flushNow();
+    await ended;
+    await heartbeat.flushNow();
+    await heartbeat.stop();
+    var seconds = clock().difference(startedAt).inSeconds;
+    if (seconds < 0) seconds = 0;
+    await recordSession(store, gameId, startedAt, seconds);
+    onSessionRecorded?.call();
+    try {
+      await deleteRunningMarker(dir, gameId);
+    } catch (_) {}
+    return LaunchResult(
+      logFile: File(p.join(dir.logs.path, 'latest.log')),
+      exitCode: 0,
+      quickFailure: false,
+      sessionSeconds: seconds,
+    );
   }
 
   /// Polls for a process with `SteamAppId=<id>`: the session starts when one
@@ -395,7 +457,7 @@ Future<void> flushActiveRunningMarkers() async {
 class _RunningHeartbeat {
   _RunningHeartbeat(
       this.dir, this.gameId, this.startedAt, this.clock, this.interval,
-      {this.seen = true}) {
+      {this.seen = true, this.phone = false}) {
     _activeHeartbeats.add(this);
     _timer = Timer.periodic(interval, (_) => unawaited(_tick()));
   }
@@ -404,10 +466,11 @@ class _RunningHeartbeat {
   final String gameId;
   DateTime startedAt;
   bool seen;
+  final bool phone;
   final DateTime Function() clock;
   final Duration interval;
   late final Timer _timer;
-  var _inFlight = 0;
+  var _stopped = false;
   var _chain = Future<void>.value();
 
   Future<void> markSeen(DateTime at) {
@@ -421,23 +484,21 @@ class _RunningHeartbeat {
   Future<void> _tick() => _write(startedAt, seen, clock());
 
   Future<void> _write(DateTime started, bool wasSeen, DateTime lastSeen) {
-    _inFlight++;
+    if (_stopped) return Future<void>.value();
     _chain = _chain.then((_) async {
+      if (_stopped) return;
       try {
         await writeRunningMarker(dir, gameId, started, lastSeen,
-            seen: wasSeen);
+            seen: wasSeen, phone: phone);
       } catch (_) {}
-    }).whenComplete(() {
-      _inFlight--;
     });
     return _chain;
   }
 
   Future<void> stop() async {
+    _stopped = true;
     _activeHeartbeats.remove(this);
     _timer.cancel();
-    while (_inFlight > 0) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await _chain;
   }
 }

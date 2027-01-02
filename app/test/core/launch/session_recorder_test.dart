@@ -106,6 +106,26 @@ void main() {
         File(p.join(temp.path, 'running', 'g1.json')).existsSync(), isFalse);
   });
 
+  test('recovery leaves the phone game that still runs', () async {
+    final dir = DataDir(temp.path);
+    final store = FakeStore(LoadedLibrary(library: Library(games: [
+      for (final id in ['old', 'live', 'pc']) Game(id: id, title: id),
+    ])));
+    final started = DateTime.utc(2026, 10, 17, 12);
+    DateTime at(int minutes) => started.add(Duration(minutes: minutes));
+    await writeRunningMarker(dir, 'old', at(0), at(5), phone: true);
+    await writeRunningMarker(dir, 'live', at(10), at(15), phone: true);
+    await writeRunningMarker(dir, 'pc', at(20), at(25));
+    final marker = await latestPhoneMarker(dir);
+    expect(marker, (gameId: 'live', startedAt: at(10)));
+    expect(await recoverSessions(dir, store, stillRunning: 'live'), 2);
+    expect({
+      for (final game in store.current.library.games)
+        game.id: game.playSessions.length,
+    }, {'old': 1, 'live': 0, 'pc': 1});
+    expect(await latestPhoneMarker(dir), marker);
+  });
+
   test('recovery with no markers returns zero', () async {
     final store = FakeStore(LoadedLibrary(library: Library(games: [])));
     expect(await recoverSessions(DataDir(temp.path), store), 0);

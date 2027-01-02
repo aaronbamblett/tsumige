@@ -16,7 +16,7 @@ import '../../../../core/model.dart';
 import '../../../../core/paths.dart';
 import '../../../../core/vndb.dart';
 import '../../../../utils/platform/platform_runtime.dart';
-import '../../../../utils/theme/brand.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 import '../../../../utils/toast.dart';
 import '../../../settings/presentation/sections/settings_widgets.dart';
 import '../../data/library_repository.dart';

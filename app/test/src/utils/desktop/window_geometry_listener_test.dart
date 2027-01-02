@@ -19,12 +19,14 @@ void main() {
   var throwOnIsMaximized = false;
   var minimized = false;
   var fullScreen = false;
+  var visible = true;
 
   setUp(() {
     calls.clear();
     throwOnIsMaximized = false;
     minimized = false;
     fullScreen = false;
+    visible = true;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
           calls.add(call.method);
@@ -33,6 +35,11 @@ void main() {
               return minimized;
             case 'isFullScreen':
               return fullScreen;
+            case 'isVisible':
+              return visible;
+            case 'hide':
+              visible = false;
+              return true;
             case 'isMaximized':
               if (throwOnIsMaximized) {
                 throw PlatformException(code: 'unavailable');
@@ -136,5 +143,143 @@ void main() {
     await listener2.onWindowClose();
     expect(loadWindowGeometry(prefs).size, const Size(1200, 900));
     expect(loadWindowGeometry(prefs).maximized, isTrue);
+  });
+
+  test('close hides instead of destroying when a play is pending', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    var pending = true;
+    final listener = WindowGeometryListener(
+      prefs,
+      shouldHideOnClose: () => pending,
+    );
+
+    await listener.onWindowClose();
+
+    expect(
+      calls,
+      ['isMinimized', 'isFullScreen', 'isMaximized', 'getBounds', 'hide'],
+    );
+    expect(loadWindowGeometry(prefs).size, const Size(800, 600));
+
+    pending = false;
+    visible = true;
+    calls.clear();
+    await listener.onWindowClose();
+
+    expect(
+      calls,
+      ['isMinimized', 'isFullScreen', 'isMaximized', 'getBounds', 'destroy'],
+    );
+  });
+
+  test('close quits when no play is pending', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final listener = WindowGeometryListener(
+      prefs,
+      shouldHideOnClose: () => false,
+    );
+
+    await listener.onWindowClose();
+
+    expect(
+      calls,
+      ['isMinimized', 'isFullScreen', 'isMaximized', 'getBounds', 'destroy'],
+    );
+  });
+
+  test('new play arriving during isVisible after hide prevents destroy',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    var pending = true;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          calls.add(call.method);
+          switch (call.method) {
+            case 'isMinimized':
+              return false;
+            case 'isFullScreen':
+              return false;
+            case 'isMaximized':
+              return false;
+            case 'getBounds':
+              return <String, double>{
+                'x': 0.0,
+                'y': 0.0,
+                'width': 800.0,
+                'height': 600.0,
+              };
+            case 'hide':
+              // First play ends during hide; second arrives while awaiting visibility.
+              pending = false;
+              visible = false;
+              return true;
+            case 'isVisible':
+              pending = true;
+              return visible;
+            default:
+              return null;
+          }
+        });
+
+    final listener = WindowGeometryListener(
+      prefs,
+      shouldHideOnClose: () => pending,
+    );
+
+    await listener.onWindowClose();
+
+    expect(
+      calls,
+      [
+        'isMinimized',
+        'isFullScreen',
+        'isMaximized',
+        'getBounds',
+        'hide',
+        'isVisible',
+      ],
+    );
+    expect(calls, isNot(contains('destroy')));
+  });
+
+  test('close runs onHide before hiding', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final listener = WindowGeometryListener(
+      prefs,
+      shouldHideOnClose: () => true,
+      onHide: () async => calls.add('onHide'),
+    );
+
+    await listener.onWindowClose();
+
+    expect(calls, [
+      'isMinimized',
+      'isFullScreen',
+      'isMaximized',
+      'getBounds',
+      'onHide',
+      'hide',
+    ]);
+  });
+
+  test('a play that ends while the window hides still runs the quit hook',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    visible = false;
+    final answers = [true, false, false];
+    final listener = WindowGeometryListener(
+      prefs,
+      shouldHideOnClose: () => answers.removeAt(0),
+      onAppQuit: () async => calls.add('quit'),
+    );
+
+    await listener.onWindowClose();
+
+    expect(calls.sublist(calls.length - 2), ['quit', 'destroy']);
   });
 }

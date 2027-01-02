@@ -18,12 +18,12 @@ import 'package:window_manager/window_manager.dart';
 import '../../../constants/app_distribution.dart';
 import '../../../core/app_update.dart';
 import '../../../core/launch/launch_modes.dart';
-import '../../../core/launch/session_recorder.dart';
 import '../../../core/model.dart' as core;
 import '../../../utils/platform/platform_runtime.dart';
 import '../../../utils/prefs/app_prefs.dart';
 import '../../../utils/startup_time.dart';
 import '../../../utils/toast.dart';
+import '../../remote_play/remote_play_controller.dart';
 import '../../settings/presentation/sections/app_update_dialog.dart';
 import '../data/library_repository.dart';
 import '../domain/cover_source.dart';
@@ -117,6 +117,7 @@ class LibraryScreen extends HookConsumerWidget {
       if (!isDesktopPlatform) return null;
       final listener = _FocusInstalledRefreshListener(() {
         unawaited(ref.read(installedStatesProvider.notifier).refresh());
+        unawaited(ref.read(remotePlayControllerProvider.notifier).recheckAddress());
       });
       windowManager.addListener(listener);
       return () => windowManager.removeListener(listener);
@@ -132,13 +133,9 @@ class LibraryScreen extends HookConsumerWidget {
             'startup_ms=${DateTime.now().difference(entry).inMilliseconds}',
           );
         }
-        final recovered = await recoverSessions(
-          ref.read(dataDirProvider),
-          ref.read(sessionStoreProvider),
-        );
+        final recovered = await ref.read(startupRecoveryProvider.future);
         if (!context.mounted) return;
         if (recovered > 0) {
-          ref.invalidate(libraryProvider);
           Toast(context).show(
             recovered == 1
                 ? 'Recovered 1 play session'

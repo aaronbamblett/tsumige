@@ -343,6 +343,36 @@ class CheckForUpdatesOnLaunch extends _$CheckForUpdatesOnLaunch
   void set(bool value) => state = value;
 }
 
+@riverpod
+class RemotePlayEnabled extends _$RemotePlayEnabled with PrefsMixin<bool> {
+  @override
+  bool build() => initBool(keys.PrefKey.remotePlayEnabled);
+
+  void set(bool value) => state = value;
+}
+
+@riverpod
+class MinimizeToTray extends _$MinimizeToTray with PrefsMixin<bool> {
+  @override
+  bool build() => initBool(keys.PrefKey.minimizeToTray);
+
+  void set(bool value) => state = value;
+}
+
+@riverpod
+class RunAtStartup extends _$RunAtStartup with PrefsMixin<bool> {
+  @override
+  bool build() {
+    return prefs.getBool(keys.PrefKey.runAtStartup.key) ??
+        ref.watch(remotePlayEnabledProvider);
+  }
+
+  void set(bool value) {
+    prefs.setBool(keys.PrefKey.runAtStartup.key, value);
+    state = value;
+  }
+}
+
 /// Version string the user chose to skip from launch update prompts.
 @riverpod
 class DismissedUpdateVersion extends _$DismissedUpdateVersion

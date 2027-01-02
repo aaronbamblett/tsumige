@@ -11,24 +11,29 @@ import 'package:flutter/services.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'src/constants/app_theme.dart';
 import 'src/core/http_overrides.dart';
 import 'src/core/legacy_migration.dart';
 import 'src/features/library/data/library_repository.dart';
+import 'src/features/library/domain/launch_actions.dart';
+import 'src/features/remote_play/remote_play_controller.dart';
 import 'src/features/settings/presentation/appearance/widgets/app_theme_selector/app_theme_providers.dart';
 import 'src/features/settings/widgets/app_theme_mode_tile/app_theme_mode_tile.dart';
 import 'src/l10n/generated/app_localizations.dart';
 import 'src/routes/router.dart';
 import 'src/utils/app_scroll_behavior.dart';
+import 'src/utils/desktop/app_instance.dart';
 import 'src/utils/desktop/desktop_fullscreen.dart';
 import 'src/utils/desktop/desktop_window.dart';
-import 'src/utils/font_licenses.dart';
+import 'src/utils/desktop/linux_autostart.dart';
+import 'src/utils/desktop/linux_tray.dart';
 import 'src/utils/platform/platform_runtime.dart';
+import 'src/utils/prefs/app_prefs.dart';
 import 'src/utils/prefs/prefs_mixin.dart';
 import 'src/utils/startup_time.dart';
-import 'src/utils/theme/app_theme_builder.dart';
+import 'package:tsumige_shared/tsumige_shared.dart';
 import 'src/widgets/app_error_app.dart';
 import 'src/widgets/desktop/linux_window_frame.dart';
 import 'src/widgets/tsumige_logo.dart';
@@ -90,6 +95,35 @@ class _DesktopWindowHostState extends State<_DesktopWindowHost> {
   }
 }
 
+Future<int> playRequestedGame(
+  ProviderContainer container,
+  String gameId, {
+  void Function(String message)? log,
+}) => container.read(launchActionsProvider).playById(gameId, log: log);
+
+Future<int> playRequestedOnPhone(
+  ProviderContainer container,
+  int width,
+  int height, {
+  void Function(String message)? log,
+}) =>
+    container.read(launchActionsProvider).playOnPhone(width, height, log: log);
+
+// Installed beside the executable, not bundled as a Flutter asset.
+Future<Uint8List> loadTrayIcon() async {
+  try {
+    return await File(
+      p.join(
+        p.dirname(Platform.resolvedExecutable),
+        'data',
+        'tsumige-256.png',
+      ),
+    ).readAsBytes();
+  } catch (_) {
+    return Uint8List(0);
+  }
+}
+
 /// App entry. Never loads the library: the root widget does that through
 /// [libraryProvider] so startup always lands on a loading, error, or library
 /// screen instead of failing before the first frame.
@@ -118,14 +152,98 @@ Future<void> main() async {
       debugPrint('Legacy prefix migration failed: $e');
     }
   }
-  await initDesktopWindow(prefs);
+  final container = ProviderContainer(
+    overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+  );
+  RemotePlayController remotePlay() =>
+      container.read(remotePlayControllerProvider.notifier);
+  var showWindowOnStartup = true;
+  final appReadyToShow = Completer<void>();
+  Future<void> showTsumigeWindow() async {
+    await appReadyToShow.future;
+    unawaited(remotePlay().startup());
+    await showDesktopWindow();
+  }
+
+  AppInstance? appInstance;
+  LinuxTray? tray;
+  if (Platform.isLinux) {
+    appInstance = AppInstance(
+      onPlayWithLog: (gameId, log) =>
+          playRequestedGame(container, gameId, log: log),
+      onPhonePlay: (width, height, log) async {
+        final code = await playRequestedOnPhone(
+          container,
+          width,
+          height,
+          log: log,
+        );
+        unawaited(remotePlay().pokeAfterPhonePlay());
+        return code;
+      },
+      onShowWindow: showTsumigeWindow,
+      onPendingChanged: (count) =>
+          container.read(pendingPlayCountProvider.notifier).setCount(count),
+      onAppQuit: () => remotePlay().shutdown(),
+    );
+    showWindowOnStartup = await appInstance.init();
+    tray = LinuxTray(
+      iconPng: await loadTrayIcon(),
+      onOpen: (_) => showTsumigeWindow(),
+      onQuit: () => quitDesktopApp(),
+    );
+    unawaited(tray.start());
+    final startupEntry = StartupEntry(
+      prefs: prefs,
+      autostart: LinuxAutostart(
+        platform: container.read(hostPlatformProvider),
+      ),
+      wanted: () => container.read(runAtStartupProvider),
+      onRefused: () =>
+          container.read(runAtStartupProvider.notifier).set(false),
+    );
+    unawaited(startupEntry.sync());
+    container.listen(runAtStartupProvider, (_, _) {
+      unawaited(startupEntry.sync());
+    });
+  }
+  bool staysInTray() =>
+      !desktopQuitRequested &&
+      container.read(minimizeToTrayProvider) &&
+      (tray?.isShown ?? false);
+  await initDesktopWindow(
+    prefs,
+    showOnStartup: showWindowOnStartup,
+    shouldHideOnClose: appInstance == null
+        ? null
+        : () =>
+              appInstance!.hasPendingPlay ||
+              container.read(launchActionsProvider).phoneGameId != null ||
+              staysInTray(),
+    onAppQuit: () => remotePlay().shutdown(),
+    onHide: appInstance == null
+        ? null
+        : () => appInstance!.setResident(staysInTray()),
+  );
   registerFontLicenses();
   runApp(
-    ProviderScope(
-      overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
-      child: const TsumigeApp(),
-    ),
+    UncontrolledProviderScope(container: container, child: const TsumigeApp()),
   );
+  unawaited(() async {
+    if (Platform.isLinux) {
+      // The library screen recovers too, but a hidden start may not build it.
+      try {
+        await container.read(startupRecoveryProvider.future);
+      } catch (e) {
+        debugPrint('Startup recovery failed: $e');
+      }
+    }
+    await remotePlay().startup();
+  }());
+  appReadyToShow.complete();
+  if (Platform.isLinux && showWindowOnStartup) {
+    await ensureDesktopWindowVisible();
+  }
 }
 
 class TsumigeApp extends ConsumerWidget {

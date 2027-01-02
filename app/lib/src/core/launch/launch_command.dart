@@ -37,6 +37,32 @@ class LaunchDefaults {
   });
 }
 
+/// Runs the game under the supervisor at the phone size.
+class PhoneScreen {
+  const PhoneScreen({
+    required this.width,
+    required this.height,
+    required this.scriptPath,
+  });
+
+  final int width;
+  final int height;
+  final String scriptPath;
+
+  @override
+  bool operator ==(Object other) =>
+      other is PhoneScreen &&
+      other.width == width &&
+      other.height == height &&
+      other.scriptPath == scriptPath;
+
+  @override
+  int get hashCode => Object.hash(width, height, scriptPath);
+
+  @override
+  String toString() => 'PhoneScreen(${width}x$height, script: $scriptPath)';
+}
+
 class LaunchCommand {
   final String executable;
   final List<String> args;
@@ -157,6 +183,20 @@ String expandTilde(String value, Map<String, String> hostEnv) {
 String? _nonEmpty(String? value) =>
     value == null || value.isEmpty ? null : value;
 
+/// Why [game] cannot be started from a paired phone, or null when it can.
+String? phonePlayRefusal(
+  Game game,
+  HostPlatform host, {
+  String? overrideExe,
+}) {
+  final mode = effectiveLaunchMode(game, host);
+  if (mode == LaunchMode.steam) {
+    return "Steam games can't be played from your phone yet";
+  }
+  if (overrideExe != null) return "Patchers can't be run from your phone";
+  return null;
+}
+
 LaunchCommand buildLaunchCommand(
   Game game,
   LaunchDefaults defaults, {
@@ -165,9 +205,18 @@ LaunchCommand buildLaunchCommand(
   String? umuRunPath,
   bool flatpakSteam = false,
   HostPlatform? platform,
+  PhoneScreen? phoneScreen,
 }) {
   final host = platform ?? HostPlatform.fromEnvironment(hostEnv);
   final mode = effectiveLaunchMode(game, host);
+  if (phoneScreen != null) {
+    if (host.os != HostOs.linux) {
+      throw const LaunchConfigError('Phone play needs Linux');
+    }
+    final refusal =
+        phonePlayRefusal(game, host, overrideExe: overrideExe);
+    if (refusal != null) throw LaunchConfigError(refusal);
+  }
   final unavailable = launchModeUnavailableMessage(mode, host);
   if (unavailable != null) throw LaunchConfigError(unavailable);
   final extraEnv = parseEnv(game.launch.environment ?? '');
@@ -297,6 +346,21 @@ LaunchCommand buildLaunchCommand(
       case LaunchMode.steam:
         throw StateError('unreachable');
     }
+  }
+  if (phoneScreen != null) {
+    command = LaunchCommand(
+      executable: phoneScreen.scriptPath,
+      args: [
+        'run',
+        '${phoneScreen.width}',
+        '${phoneScreen.height}',
+        '--',
+        command.executable,
+        ...command.args,
+      ],
+      env: command.env,
+      workingDirectory: command.workingDirectory,
+    );
   }
   if (!inFlatpak) return command;
   final wrapped = <String>['--host'];

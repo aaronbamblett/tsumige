@@ -672,6 +672,80 @@ class _DigestSink implements Sink<Digest> {
   void close() {}
 }
 
+/// Downloads [url] (following https redirects) into [output], checking the
+/// size and sha256 digest while streaming. [output] stays open: the caller
+/// closes it. [throwIfCancelled] must throw to abort the download.
+Future<void> streamVerifiedDownload({
+  required http.Client client,
+  required Uri url,
+  required int expectedSize,
+  required String expectedDigest,
+  required IOSink output,
+  required void Function(int received, int total) onProgress,
+  required void Function() throwIfCancelled,
+  Duration timeout = const Duration(seconds: 30),
+}) async {
+  if (url.scheme != 'https') {
+    throw StateError('Update URL must be https: $url');
+  }
+  if (expectedSize <= 0 || expectedSize > maxUpdateAssetBytes) {
+    throw StateError('Refusing asset of $expectedSize bytes');
+  }
+  var current = url;
+  http.StreamedResponse? response;
+  for (var i = 0; i < 10; i++) {
+    throwIfCancelled();
+    final request = http.Request('GET', current)..followRedirects = false;
+    final streamed = await client.send(request).timeout(timeout);
+    if (streamed.isRedirect) {
+      await streamed.stream.drain<void>();
+      final location = streamed.headers['location'];
+      if (location == null) throw StateError('Redirect without location');
+      final next = current.resolve(location);
+      if (next.scheme != 'https') {
+        throw StateError('Redirect left https: $next');
+      }
+      current = next;
+      continue;
+    }
+    response = streamed;
+    break;
+  }
+  final body = response;
+  if (body == null) throw StateError('Too many redirects');
+  if (body.statusCode != 200) {
+    await body.stream.drain<void>();
+    throw StateError('Download failed: HTTP ${body.statusCode}');
+  }
+  final digests = _DigestSink();
+  final hash = sha256.startChunkedConversion(digests);
+  var received = 0;
+  try {
+    await for (final chunk in body.stream.timeout(timeout)) {
+      throwIfCancelled();
+      received += chunk.length;
+      if (received > expectedSize) {
+        throw StateError('Download grew past asset size');
+      }
+      hash.add(chunk);
+      output.add(chunk);
+      onProgress(received, expectedSize);
+    }
+    throwIfCancelled();
+    hash.close();
+  } catch (_) {
+    hash.close();
+    rethrow;
+  }
+  if (received != expectedSize) {
+    throw StateError('Size mismatch: got $received, want $expectedSize');
+  }
+  final actual = digests.value.toString();
+  if (actual != _digestHex(expectedDigest)) {
+    throw StateError('Digest mismatch');
+  }
+}
+
 class AppUpdateDownloadTask {
   AppUpdateDownloadTask({http.Client? client})
     : _client = client ?? http.Client();
@@ -698,72 +772,27 @@ class AppUpdateDownloadTask {
     required Directory dir,
     required void Function(int received, int total) onProgress,
   }) async {
-    if (url.scheme != 'https') {
-      throw StateError('Update URL must be https: $url');
-    }
-    if (expectedSize <= 0 || expectedSize > maxUpdateAssetBytes) {
-      throw StateError('Refusing asset of $expectedSize bytes');
-    }
     try {
-      var current = url;
-      http.StreamedResponse? response;
-      for (var i = 0; i < 10; i++) {
-        _throwIfCancelled();
-        final request = http.Request('GET', current)..followRedirects = false;
-        final streamed = await _client.send(request).timeout(_timeout);
-        if (streamed.isRedirect) {
-          await streamed.stream.drain<void>();
-          final location = streamed.headers['location'];
-          if (location == null) throw StateError('Redirect without location');
-          final next = current.resolve(location);
-          if (next.scheme != 'https') {
-            throw StateError('Redirect left https: $next');
-          }
-          current = next;
-          continue;
-        }
-        response = streamed;
-        break;
-      }
-      final body = response;
-      if (body == null) throw StateError('Too many redirects');
-      if (body.statusCode != 200) {
-        await body.stream.drain<void>();
-        throw StateError('Download failed: HTTP ${body.statusCode}');
-      }
       final fileName = appUpdateFileName();
       final part = File(p.join(dir.path, '$fileName.part'));
       var ok = false;
       try {
         final output = part.openWrite();
-        final digests = _DigestSink();
-        final hash = sha256.startChunkedConversion(digests);
-        var received = 0;
         try {
-          await for (final chunk in body.stream.timeout(_timeout)) {
-            _throwIfCancelled();
-            received += chunk.length;
-            if (received > expectedSize) {
-              throw StateError('Download grew past asset size');
-            }
-            hash.add(chunk);
-            output.add(chunk);
-            onProgress(received, expectedSize);
-          }
-          _throwIfCancelled();
-          hash.close();
+          await streamVerifiedDownload(
+            client: _client,
+            url: url,
+            expectedSize: expectedSize,
+            expectedDigest: expectedDigest,
+            output: output,
+            onProgress: onProgress,
+            throwIfCancelled: _throwIfCancelled,
+            timeout: _timeout,
+          );
           await output.close();
         } catch (_) {
-          hash.close();
           await output.close();
           rethrow;
-        }
-        if (received != expectedSize) {
-          throw StateError('Size mismatch: got $received, want $expectedSize');
-        }
-        final actual = digests.value.toString();
-        if (actual != _digestHex(expectedDigest)) {
-          throw StateError('Digest mismatch');
         }
         final sidecar = File(p.join(dir.path, 'update.json'));
         if (await sidecar.exists()) await sidecar.delete();

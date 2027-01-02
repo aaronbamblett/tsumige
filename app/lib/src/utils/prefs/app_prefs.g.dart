@@ -1080,6 +1080,161 @@ abstract class _$CheckForUpdatesOnLaunch extends $Notifier<bool> {
   }
 }
 
+@ProviderFor(RemotePlayEnabled)
+final remotePlayEnabledProvider = RemotePlayEnabledProvider._();
+
+final class RemotePlayEnabledProvider
+    extends $NotifierProvider<RemotePlayEnabled, bool> {
+  RemotePlayEnabledProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'remotePlayEnabledProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$remotePlayEnabledHash();
+
+  @$internal
+  @override
+  RemotePlayEnabled create() => RemotePlayEnabled();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(bool value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<bool>(value),
+    );
+  }
+}
+
+String _$remotePlayEnabledHash() => r'472013468ab7b722bd15322661602a10bfefda0e';
+
+abstract class _$RemotePlayEnabled extends $Notifier<bool> {
+  bool build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<bool, bool>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<bool, bool>,
+              bool,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}
+
+@ProviderFor(MinimizeToTray)
+final minimizeToTrayProvider = MinimizeToTrayProvider._();
+
+final class MinimizeToTrayProvider
+    extends $NotifierProvider<MinimizeToTray, bool> {
+  MinimizeToTrayProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'minimizeToTrayProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$minimizeToTrayHash();
+
+  @$internal
+  @override
+  MinimizeToTray create() => MinimizeToTray();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(bool value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<bool>(value),
+    );
+  }
+}
+
+String _$minimizeToTrayHash() => r'3975f67f163bfd93a9def13fc2b6ce4f9bb6d4e0';
+
+abstract class _$MinimizeToTray extends $Notifier<bool> {
+  bool build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<bool, bool>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<bool, bool>,
+              bool,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}
+
+@ProviderFor(RunAtStartup)
+final runAtStartupProvider = RunAtStartupProvider._();
+
+final class RunAtStartupProvider extends $NotifierProvider<RunAtStartup, bool> {
+  RunAtStartupProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'runAtStartupProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$runAtStartupHash();
+
+  @$internal
+  @override
+  RunAtStartup create() => RunAtStartup();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(bool value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<bool>(value),
+    );
+  }
+}
+
+String _$runAtStartupHash() => r'44b5d4f3fcc3bc42a14610554cb87c7ed829831e';
+
+abstract class _$RunAtStartup extends $Notifier<bool> {
+  bool build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<bool, bool>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<bool, bool>,
+              bool,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}
+
 /// Version string the user chose to skip from launch update prompts.
 
 @ProviderFor(DismissedUpdateVersion)

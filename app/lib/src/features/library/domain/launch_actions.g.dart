@@ -155,6 +155,44 @@ final class SessionStoreProvider
 
 String _$sessionStoreHash() => r'cf11a73a6e8bdb26abefb50822e3e75285813c1a';
 
+/// Once per process: a mid-game rerun would double-count sessions.
+
+@ProviderFor(startupRecovery)
+final startupRecoveryProvider = StartupRecoveryProvider._();
+
+/// Once per process: a mid-game rerun would double-count sessions.
+
+final class StartupRecoveryProvider
+    extends $FunctionalProvider<AsyncValue<int>, int, FutureOr<int>>
+    with $FutureModifier<int>, $FutureProvider<int> {
+  /// Once per process: a mid-game rerun would double-count sessions.
+  StartupRecoveryProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: _noStartupRetry,
+        name: r'startupRecoveryProvider',
+        isAutoDispose: false,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$startupRecoveryHash();
+
+  @$internal
+  @override
+  $FutureProviderElement<int> $createElement($ProviderPointer pointer) =>
+      $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<int> create(Ref ref) {
+    return startupRecovery(ref);
+  }
+}
+
+String _$startupRecoveryHash() => r'add27a828834fa918a0c9f4e83fd68a2cb96b71f';
+
 /// Picks an exe to run inside the game's prefix, starting in the game exe's
 /// folder when one exists. Null means the dialog was cancelled.
 
@@ -264,20 +302,17 @@ final class FlatpakSteamDetectorProvider
 String _$flatpakSteamDetectorHash() =>
     r'21cce30cceaaf1118563128f25f72a3f152bff86';
 
-/// Keep-alive: a launch runs for the whole play session, and `_run` reports
-/// its end through this ref. An auto-dispose ref could be dead by then.
+/// Keep-alive: auto-dispose could drop the ref before the play ends.
 
 @ProviderFor(launchActions)
 final launchActionsProvider = LaunchActionsProvider._();
 
-/// Keep-alive: a launch runs for the whole play session, and `_run` reports
-/// its end through this ref. An auto-dispose ref could be dead by then.
+/// Keep-alive: auto-dispose could drop the ref before the play ends.
 
 final class LaunchActionsProvider
     extends $FunctionalProvider<LaunchActions, LaunchActions, LaunchActions>
     with $Provider<LaunchActions> {
-  /// Keep-alive: a launch runs for the whole play session, and `_run` reports
-  /// its end through this ref. An auto-dispose ref could be dead by then.
+  /// Keep-alive: auto-dispose could drop the ref before the play ends.
   LaunchActionsProvider._()
     : super(
         from: null,
